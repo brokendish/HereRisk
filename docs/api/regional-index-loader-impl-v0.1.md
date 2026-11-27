@@ -1,0 +1,372 @@
+# Regional Index Loader 実装仕様 v0.1（Phase 4-N.4）
+
+- 状態: **実装済み・製品から未使用**。`hererisk.common.loader`（`layout`・`resources`・`control`・`loader`）、津波の新しい索引 `hererisk.tsunami.index_v2`（`hererisk-tsunami-index-v0.2`）。津波・洪水・住所Provider、Location Resolver、Source Resolver、Location API からは呼び出していない（テストで確認）。津波Providerの切替は Phase 4-N.5（OWNERの承認後）。
+- 作成: 2026-11-27（Claude）。基準コミット `bfa6f4834782ca4afacd4d81debcf9f112e213c5`
+- 契約: [Location Resolver / Source Resolver / Regional Index Loader 契約 v0.1](location-resolver-contract-v0.1.md) 第4章（IL-1〜IL-17）。設計: [全国対応の設計 v0.1](../architecture/nationwide-location-index-design-v0.1.md) 第6章 方式D・9.3〜9.5節・第14〜15章
+- 計測の記録: [loader-4n4-summary.json](../research/nationwide-v0.1/loader-4n4-summary.json)（MiB は 2²⁰ バイト）
+- 資源の設定: [`conf/common/location-resources.json`](../../conf/common/location-resources.json)（定義・型・範囲・既定値、**OWNER承認待ち**）、環境の値のサンプル [`env/samples/`](../../env/samples/)
+
+## 1. 責務
+
+| する | しない |
+|---|---|
+| Source Resolver が選んだソースの索引（ソース×世代）だけを開く、形式・世代・`status`・SHA-256 の照合、地点の候補の構成だけを R-tree から読む、必要な形状だけを WKB から展開、上限つきの形状キャッシュ、同時実行・接続・一時メモリの上限、属性の行の読出し | 内外の判定（Polygon Engine）、属性の解釈・提示（Provider）、ソースの選択（Source Resolver）、行政区域の関係（Location Resolver）、全件メモリロードへの退避 |
+
+依存: `hererisk.common` だけ（`hererisk.common.polygon.relation.Candidate` を返す）。ハザードのパッケージをimportしない。Polygon Engine は Loader をimportしない（テストで確認）。
+
+## 2. 索引の形式
+
+### 2.1 共通のレイアウト `hererisk-source-index-layout-v0.1`（`hererisk.common.loader.layout`）
+
+1ファイル＝**1ソース（データセット）×1世代**。都道府県で Polygon を切断・複製しない（県境をまたぐソースも1ファイル）。
+
+| 表 | 内容 |
+|---|---|
+| `components` | 構成（component polygon）1件につき1行: `id`（R-tree の鍵）、`feature_ref`（ハザードの参照。一意）、`validity`・`detail`（共通 `validity` の分類）、**倍精度の正確な外接矩形**、`vertices`、**原典のGeometry（WKB、解析したまま）** |
+| `component_rtree` | SQLite R-tree（`id`・外接矩形）。32ビット浮動小数で外側に丸められる |
+| `attributes` | `id`（＝`components.id`）とハザード固有の列。Loader は解釈しない |
+| `meta` | `layout`、`index_format`（ハザードの形式名）、`source_id`、`generation`、`generation_kind: local_build`、`publish_state: local_verification_only`、`built_at`、`components`、`max_wkb_bytes`、`max_vertices`、`wkb_bytes_total`、ハザード固有の出典・整合性情報、最後に `status: complete` |
+
+構築（`create` → 行の書込み → `finish` → `publish_file`）:
+
+- 一時ファイルに書き、`finish` で **R-tree・属性の行数と対応、全行で「R-tree の矩形が正確な矩形を含む」こと、`PRAGMA quick_check`** を確かめてから `status: complete` を書く。
+- `publish_file` は既存のファイルを置き換えない（`os.link` で配置、同じ世代名があれば拒否）。構築に失敗しても、旧世代のファイルは変わらない（テストで確認）。
+- `generation` はローカルの構築ID（構築時刻＋原典のSHA-256の要約）。**公開世代・承認状態ではない**（`publish_state: local_verification_only`）。Registry が未実装のため、公開済みの世代や承認を記録しない。
+
+### 2.2 津波 `hererisk-tsunami-index-v0.2`（`hererisk.tsunami.index_v2`）
+
+```sh
+python -m hererisk.tsunami build-v2 --regions <regions.json> --output-dir <dir>
+# -> <dir>/<source_id>/<generation>.sqlite（登録したソースごとに1ファイル）
+```
+
+- 行は v0.1 と**同じ導出**（`hererisk.tsunami.index.component_rows`: 登録したZIPの全Feature、共通 `validity` で分類、修復・簡略化・地域による選択なし、`A40_003` は原典のまま）。v0.1 の構築も同じ関数を使う（v0.1 の出力は変わらない）。
+- `attributes`: `source_id`・`file_name`・`zip_sha256`・`member`・`feature_index`・`fid`・`polygon_index`・`kind`・都道府県名・都道府県コード・`depth_label`。`meta`: 登録の写し（`registration`）、ファイルごとの SHA-256・台帳との一致・製品仕様書の版、`validator`、`limitations`、集計。
+- 無効な構成は `validity` のまま保存し、Engine で判定保留（`pending_geometry`）になる。
+- **形式を混同しない**: v0.1 の読込み（`tsunami.index.read_meta`）は v0.2 を拒否し、v0.2 の読込み（`index_v2.read_meta`）は v0.1 を拒否する（テストで確認）。既存の v0.1 索引・津波Provider・Compose の構成は変えていない。
+
+実データ（東京都 A40、1GBのコンテナではなく Mac で構築）: 33,124構成（有効33,048・無効76）、**全行が v0.1 と WKB・分類・`detail`・`kind`・外接矩形・属性・順序（`id` = v0.1 の `rowid`）まで一致**。構築 1.7秒、17.6MB（v0.1 15.7MB）、最大WKB 22,469バイト・最大1,403頂点。
+
+### 2.3 既存の契約との関係
+
+| 対象 | 関係 |
+|---|---|
+| v0.1 の津波索引・洪水の正式索引・洪水の診断索引 | 変更しない。Loader は読まない（レイアウトが違えば `index_not_usable`） |
+| Dataset Registry・Data Publish | 未実装。`IndexRef`（`source_id`・`generation`・`path`・`sha256`・`index_format`）は呼び出し側が渡す。ローカル検証では `layout.describe(path)` で作る（**公開済みの世代にはならない**）。将来は Registry の公開済みエントリから同じ `IndexRef` を作る |
+| Source Resolver | `SourceEntry.index` に、呼び出し側が `IndexRef` を入れる（4-N.5 で接続。現在は `None` のまま） |
+
+## 3. Python API
+
+```python
+from hererisk.common.loader import layout, resources
+from hererisk.common.loader.loader import RegionalIndexLoader
+from hererisk.common.polygon import relation
+
+settings = resources.load(repo_root, env_file=None)        # conf/common + env/。予算の式を満たさなければ ResourceSettingsError
+loader = RegionalIndexLoader(settings)
+ref = layout.describe(path)                                 # ローカル検証用の IndexRef
+with loader.session([ref, ...], deadline=time.monotonic() + 2.0) as s:
+    cands = s.candidates(lon, lat)                          # -> list[relation.Candidate]
+    found = relation.ComponentIndex(cands).search(lon, lat) # 正式な判定（Engine は変えない）
+    attrs = s.attributes(ref.source_id, [f["feature_ref"] for f in found["features"]])
+loader.handles()        # 開いている世代と参照数（旧世代のファイルを消してよいかの確認用）
+loader.stats()          # 計数（開いた数、解析数、命中率、予約・接続の最大、待ちの超過 …）
+loader.close()
+```
+
+| 例外（`LoaderError` の派生、`reason` は固定の語） | 意味 | Provider の扱い |
+|---|---|---|
+| `IndexUnavailable` | `index_missing`・`index_unreadable`・`index_not_usable`（レイアウト・`status`）・`index_sha256_mismatch`・`index_generation_mismatch`（ソース・世代・形式）・`index_exceeds_transient_budget` | そのセクションを `error`（起動時なら起動しない） |
+| `LoaderBusy` | `search_busy`・`index_open_busy`・`open_index_limit`・`connection_busy`・`transient_budget_busy`・`geometry_load_busy`・`deadline` | `error`（O-11: `timeout` に寄せるか、新しい誤りコードにするかは未決定） |
+| `LoaderLimit` | `too_many_candidates`・`candidate_bytes_exceeded`・`transient_budget_exceeded` | `error` |
+| `LoaderError` | `read_failed`・`memory`・`attributes_incomplete`・`source_given_twice`・`source_not_in_session` | `error` |
+
+どの失敗でも、候補の一部・属性の一部を返さない。`no_match` にしない（契約 3.4節 S-1）。
+
+## 4. 地点の候補の取得
+
+1. `Session` の開始: 検索の枠（`search.max_concurrent`）を取り、各ソースのハンドルの参照を取る。**同じソースを2回渡すと拒否**（1リクエストで1ソース1世代、IL-13）。
+2. ソースごとに R-tree を引き、`length(wkb)`・倍精度の矩形・`validity` を**1行ずつ**読む（`fetchall` しない）。
+3. **倍精度の矩形が地点を含む行だけ**を候補にする（辺・角を含む）。R-tree の32ビットの矩形は外側に丸められるので取りこぼさない（構築時に全行で検査）。R-tree の一致は判定に使わない。判定保留の矩形の判定も倍精度（IL-2）。
+4. 候補の数が `search.max_candidates`、WKBの合計が `search.max_candidate_wkb_bytes` を超えたら、その時点で `LoaderLimit`（数え終わる前に読むのをやめる）。
+5. キャッシュにある形状は固定（pin）する。ない形状について `k × WKB + 固定分` を、キャッシュにあるものについて固定分を、**WKB を読む前に** `R_transient` の枠から予約する。
+6. ない形状を1件ずつ読み、展開する（single-flight）。キャッシュに入れば、その分の予約をキャッシュの計上へ移す。入らなければ（上限より大きい、固定中の要素ばかり）このリクエストだけで使う。
+7. 候補を `relation.Candidate(source_id, feature_ref, 形状, validity, detail)` で、参照の順・`id` の順に返す。Provider が `ComponentIndex(cands).search` で判定する。判定保留の構成も原典の形状のまま渡す（Engine は `bounds` だけを使う。倍精度の矩形と同じ値）。
+
+## 5. メモリ・同時アクセスの制御（`hererisk.common.loader.control`）
+
+| 部品 | 規則 | 契約 |
+|---|---|---|
+| `Slots`（検索の枠・オープンの枠） | 上限つき。**到着順（FIFO）に与える**。待ちは `min(設定の待ち, リクエストの残り)`、超えたら `LoaderBusy` | IL-14 |
+| `ByteBudget`（`R_transient`） | 読む前に予約、終了時に返す。到着順。枠全体より大きい要求は即 `LoaderLimit` | IL-15 |
+| `ConnectionPool` | プロセス全体の接続数の上限。接続はハンドルごとに貸し出し、使う間だけ1スレッドが持つ。上限なら他のハンドルの空いた接続を閉じて作る。`PRAGMA cache_size` は設定値。リクエストの期限で SQLite の処理を中断する | IL-8、`S_sqlite` |
+| `GeometryCache`（`C_hazard`） | 展開後の推定バイト数で上限。鍵は（ソース、世代、`feature_ref`）。LRU で**固定のない要素だけ**を追い出す。固定中の要素ばかりで空きが作れなければキャッシュに入れない。single-flight（同じ鍵の解析は1回、他は待って共有） | IL-4・IL-11・IL-12・IL-17 |
+| ハンドルの表 | ソース×世代ごとに1つ。オープンは single-flight・同時数の上限つき。参照数0のものだけを閉じる（`idle_close_s`・`max_open_indexes`）。閉じるときにその世代のキャッシュも捨てる | IL-7・IL-10・IL-12 |
+
+- 共有するのは不変のもの（解析済みの形状、ハンドル、読取専用の接続）だけ。候補の列・Engine の索引・結果はリクエストごと（IL-16）。
+- 世代の切替: 新しい `IndexRef` を渡すだけで新しいハンドルが開く。旧世代は、それを参照するリクエストが終わるまで閉じない。`handles()` で確認できる（IL-7）。
+- `MemoryError`: そのセクションを `error`（`memory`）にし、予約を返し、固定のないキャッシュを捨てる。強制終了（OOM kill）は `error` にできないので、予算の式で起きない側に置く（設計 9.4節）。
+
+実装中に直した問題（実データの比較で発見）:
+
+- `threading.Semaphore` は順序を保証しないため、16スレッドの飽和負荷で、待ちの上限1.9秒を超えて待たされるリクエストが出た（6万件中88件が `search_busy`）。枠と予約を到着順にして0件になった。
+- キャッシュの追い出しが全要素を走査していた（キャッシュありの方が遅い）。固定中のバイト数を保持し、LRU の先頭から必要な分だけ追い出すようにした。
+
+## 6. 資源の設定（`hererisk.common.loader.resources`）
+
+### 6.1 配置と読込み
+
+- 定義・型・範囲・既定値: `conf/common/location-resources.json`（Schema: `location-resources.schema.json`）。共通 Configuration Manager の `common` スコープで読む（今回追加。`conf/common/<kind>.json` だけを解決し、許可集合にない識別子は拒否）。
+- 環境ごとの値: `env/` のファイル（Schema: `conf/common/location-resources-env.schema.json`）。定義で `env: true` の項目だけを変えられる（`search.expansion_factor` 等の計測値は環境で変えられない）。実環境のファイルは `env/<環境>/location-resources.local.json` に置き、Gitで追跡しない（既存の `.gitignore`）。サンプルは `env/samples/location-resources.local-verification.json`。
+- 起動時に1回だけ解決して固定する（`ResourceSettings` は不変）。リクエストで上書きしない。
+- 起動時の検査（`ResourceSettings.check`、MB-7）: `M_base + C_hazard + C_admin + S_sqlite + R_transient + F > B_process`、`B_process > L_container × r`、待ちの上限 ≥ リクエストの期限（2秒、Location API 第7章の契約値で設定にしない）、`k < 1` のどれかなら `ResourceSettingsError`（起動しない）。撤回した当初案（同時16×64MiB、32×4×8MiB）は検査で拒否される（テスト）。
+- 索引ごとの検査（オープン時）: `k × その索引の最大のWKB + 固定分 > R_transient` なら開かない。
+
+### 6.2 既定値（**案。OWNER承認待ち**、`status: proposed_pending_owner_approval`）
+
+対象の構成: **1GBのコンテナ、住所＋洪水（4-N.6 までは全件メモリのまま）＋津波を Loader で（4-N.5 の構成）**。設計 9.5節の順に計測から導いた。
+
+| 項目 | 値 | 根拠（第8章） |
+|---|---|---|
+| `memory.container_limit_bytes`（`L`） | 1GiB | Compose の `location-api` の `mem_limit` |
+| `memory.headroom_ratio`（`r`） | 0.7 | 設計 9.5節の目安。**O-10 で OWNER が決める** |
+| `memory.process_budget_bytes`（`B`） | 716MiB | `L × r` = 716.8MiB 以下 |
+| `memory.base_bytes`（`M_base`） | 512MiB | MB-1: 4-N.5 の構成（住所＋洪水＋Location Resolver＋Loader で津波のハンドル）が 502.2MiB。16MiB 単位に切り上げ |
+| `memory.fragmentation_bytes`（`F`） | 80MiB | MB-5（8.6節）: 32スレッドで約71MiB（スタックとスレッドごとのメモリ領域）、時間とともに増えない。切り上げ |
+| `loader.geometry_cache_bytes`（`C_hazard`） | 16MiB | MB-9: 東京の津波の検査点の作業集合が 9.7MiB（16MiB で命中率が上限の85%に達する） |
+| `resolver.reserved_bytes`（`C_admin`） | 16MiB | Location Resolver（キャッシュなし）: 接続4 ×（既定のページキャッシュ約2MiB ＋ 1地点の候補の展開 2×770KB、4-N.2 の MB-3）≒ 14.2MiB |
+| `loader.max_connections` × `loader.sqlite_cache_kib` | 24 × 512KiB | MB-4: 1接続のメモリ ≒ `cache_size` の全量＋最大233KiB。`S_sqlite` = 24 ×（512＋256）KiB = 18MiB。小さいページキャッシュ（OS のページキャッシュが下支え）で接続を多くし、ソースが増えたときの接続の作り直しを減らす（8接続×2MiB との比較で、47ソース・32スレッドの中央値 33 → 22ms、L-12） |
+| `loader.connection_fixed_bytes` | 256KiB | MB-4 の固定分の最大（233KiB）を切り上げ |
+| `search.transient_budget_bytes`（`R_transient`） | 16MiB | MB-3: 津波の1地点の候補のWKBは最大52.5KB（展開 105KB）。同時8件でも 1MiB 未満。洪水の最大の構成（5.8MB）1件 ≒ 11.7MB も入る大きさ。**洪水（4-N.6）には不足**（8.3節） |
+| `search.expansion_factor`（`k`）・`search.expansion_fixed_bytes` | 2.0・1,024バイト | MB-2: 展開後 ≤ 1.903 × WKB ＋ 302バイト（865構成、最大 5.8MB）。Engine の項目 約80バイト/候補、Python のオブジェクトの頭部（mallinfo に出ない）を固定分に含めた |
+| `search.max_concurrent` | 8 | スレッドを増やしても処理量は増えない（8.4節: 47倍の索引で逐次 5,570件/秒、8並列 2,099件/秒、32並列 1,831件/秒。全件メモリの方式も同じ傾向で GIL による）。CPU の並列はプロセス・インスタンスの数で増やす（設計 第16章）。メモリは予約で抑える |
+| `search.acquire_wait_s`・`loader.open_wait_s` | 0.5秒・1.0秒 | リクエストの期限2秒の内側 |
+| `search.max_candidates`・`search.max_candidate_wkb_bytes` | 2,000・32MiB | MB-3: 津波 最大7件・52.5KB、洪水 最大20件・23.2MB。正当な地点を上限で落とさない値 |
+| `loader.max_open_indexes`・`loader.max_concurrent_opens`・`loader.idle_close_s` | 64・2・600秒 | MB-1: 開いたハンドル47個で常駐の増加なし |
+
+合計: 512 + 16 + 16 + 18 + 16 + 80 = **658MiB ≤ B 716MiB**（残り58MiB）。決めた値で MB-6（30分）を行い、最大 RSS 669.5MiB で `B` 以内（8.7節）。
+
+ローカル検証用の暫定値と運用向けの既定値の区別: `conf/common` の値は上の**運用向けの案**（1GBのコンテナ、計測から導出、未承認）。ローカル検証用は `env/samples/` のサンプル（同じ項目を環境として上書きする形）。運用で使うのは OWNER の承認（`status: approved`）の後。
+
+## 7. 検証
+
+### 7.1 正式判定の一致（実データ: 東京都 A40、`python -m hererisk.research.loader_compare`、1GBのコンテナ）
+
+比較の基準は、現行の全件メモリの方式（v0.1 索引の全構成を1つの `relation.ComponentIndex` に入れる＝現在の津波Providerと同じ）。Loader の候補を `ComponentIndex(cands).search` で判定した結果（区域・境界上・判定保留の各構成、順序、`complete`）が全件で一致すること。
+
+| 試験 | 地点 | 結果 |
+|---|---|---|
+| Phase 4-M の独立検証（GMLを shapely なしで読む期待値）を、**Loader を通る Provider** で実行 | 9,366（比較 9,297） | 独立検証 `point_equals_independent` 9,297・失敗0。各地点の Loader と全件メモリの結果 9,297/9,297 一致 |
+| 全構成の全頂点・外接矩形の4角と倍精度の内外1ステップ・R-tree（32ビット）の角・辺の中点と両側（キャッシュなし） | 813,222 | 差異0（`inside` 298,476・`on_boundary` 504,999・`pending_geometry` 74,331）、Loader の誤り0 |
+| 同上（キャッシュあり、64MiB） | 813,222 | 差異0、命中率97.8% |
+| 16スレッド同時、キャッシュ256KiB（追い出し106,548回）、接続4・検索の枠8 | 60,000 | 差異0、誤り0（FIFO化の後） |
+| 2ソース（同じ形状を別の `source_id` で複製した計測用の索引）を1つの Session で | 40,000 | 差異0 |
+| 巨大な構成（洪水の有効な最大の構成、22,715頂点・WKB 365KB）を1構成の索引に。キャッシュ1MiB（入らない） | 500 | 差異0、全件キャッシュに入れずに処理。予約の枠を必要量より1バイト小さくすると索引を開かない（`index_exceeds_transient_budget`） |
+
+- R-tree の丸めの境界: 構築時に全行で「R-tree の矩形 ⊇ 倍精度の矩形」を検査（実データの33,124行すべて成立）。倍精度の矩形の外側1ステップの地点（132,496点）は、判定保留の構成でも候補にならない（全件メモリの `bounds` の判定と同じ）。
+- 判定保留（無効76構成）: 原典の形状と分類のまま保存し、`pending_geometry` として全件メモリと同じ地点で返る。
+
+### 7.2 合成データの契約テスト（`tests/contract/test_regional_index_loader.py`、35件。20回の繰返しで安定）
+
+レイアウト（R-tree が正確な矩形を含む・丸めが実際に起きている、構築中・他の形式・同じ世代の再構築の拒否、旧世代の保持）、津波 v0.2 と v0.1 の行の一致・形式の相互拒否・構築失敗時の旧世代の保持、全件メモリとの一致（キャッシュなし／あり、頂点・辺・角・倍精度1ステップ・格子、2ソース、区域・境界上・判定保留のすべて）、判定保留の矩形を倍精度で判定、属性（欠けがあれば誤り）、同じソースの2世代を1リクエストに混ぜない、候補数・WKBの合計・予約の枠の上限、予約の枠より大きい構成の索引を開かない、キャッシュより大きい構成は一時だけ使う、開けない索引（なし・SHA-256・世代・形式・構築中）、読込み失敗・`MemoryError`、期限切れ・検索の枠の混雑、固定中の要素を追い出さない、枠と予約の到着順、固定中のバイト数の整合、同じ地点への32並列（オープン・SHA-256の計算がソースごとに1回、解析が構成ごとに1回）、地域を散らした12並列と極小のキャッシュ（全件一致、上限を超えない、終了時に固定0）、世代の切替（旧世代の参照中は閉じない、並行の切替で各応答が1世代だけ）、`prepare`、資源の設定（`conf/common` の読込み、撤回した当初案 16×64MiB・32×4×8MiB を含む不整合な設定で起動しない、環境で変えられない項目、範囲外、未知の項目、環境ファイルの厳格な検査）、依存の向き（Loader は `hererisk.common` だけをimport、Engine は Loader をimportしない、Provider・Location API は Loader・v0.2 を使わない）。
+
+### 7.3 既存機能の回帰
+
+全テスト: 1,425 passed・3 skipped（既存の全件と追加分35件）。津波Provider・洪水Provider・住所Provider・Location Resolver・Source Resolver・Polygon Engine・Location API の応答は変えていない。変えた既存のコードは3か所だけ:
+
+- `tsunami.index`: 構成の行の導出を `component_rows` に切り出した（v0.1 の出力は同じ。v0.1 の既存テストがすべて通る）。`build-v2` サブコマンドを追加。
+- `common.config`: Configuration Manager に `common` スコープ（`conf/common/<kind>.json`）を追加し、許可集合に `location-resources` を加えた（既存の `api` スコープの解決は同じ）。
+- `tests/contract/test_polygon_validity_relation.py`: Polygon Engine の利用者の許可集合に、v0.2 の構築と Loader を加えた（洪水は引き続き使わないことを検査）。
+
+## 8. 計測
+
+条件: `docker run -m 1g --memory-swap 1g`（`hererisk-app:local`、Python 3.14.3・shapely 2.2.0・GEOS 3.14.1、aarch64 Linux on Mac、10 CPU）。1計測1プロセス。メモリは `VmRSS`／`VmHWM` と cgroup v2 の `memory.current`・`memory.peak`・`memory.stat`（`anon`・`file`）。ツール: `python -m hererisk.research.loader_measure`（`synth`・`points`・`run`・`mbase`・`kfactor`・`candsum`・`sqlite`・`soak`・`sweep`）。合成ソースは東京の津波の行を経度方向に1ソースあたり4度ずらした計測専用の複製（登録しない）。全数値は [loader-4n4-summary.json](../research/nationwide-v0.1/loader-4n4-summary.json)。
+
+### 8.1 索引の構築・大きさ
+
+| 索引 | 構築（コンテナ） | ファイル | 構成 | 最大WKB |
+|---|---|---|---|---|
+| 津波 v0.1（既存） | 2.3秒 | 15.7MB | 33,124 | 22,469バイト |
+| 津波 v0.2（R-tree、ソース×世代） | 3.5秒（SHA-256・行の検査・`quick_check` を含む） | 17.6MB | 33,124 | 22,469バイト |
+| 合成 47ソース | 35.8秒（Mac） | 計 573MB（12.2MB × 47） | 1,556,828 | — |
+
+### 8.2 登録量の拡大（M-2・C-1）
+
+各ソースの地点 2,000点（検査点から抽出、ソースごとにずらす）。`start` は Loader の作成または全件メモリの索引の作成。`warm` は2周目の逐次検索の後。HWM は32並列の後のピーク（測定用の地点の列を含む）。
+
+| 登録 | 索引 | 方式 | 起動 | 起動後RSS | 逐次の後 | 32並列後 HWM | 逐次 中央値 / p95（温） | 
+|---|---|---|---|---|---|---|---|
+| 1倍 | 11.6MiB | Loader | 0.03秒 | 52.4MiB | 52.9MiB | 69.5MiB | 0.106 / 0.149ms |
+| 1倍 | | 全件メモリ | 0.15秒 | 83.6MiB | 83.9MiB | 84.8MiB | 0.014 / 0.022ms |
+| 5倍 | 58.2MiB | Loader | 0.08秒 | 52.5MiB | 72.6MiB | 109.4MiB | 0.094 / 0.131ms |
+| 5倍 | | 全件メモリ | 0.69秒 | 227.4MiB | 227.7MiB | 232.0MiB | 0.013 / 0.021ms |
+| 10倍 | 116.3MiB | Loader | 0.14秒 | 53.3MiB | 96.6MiB | 136.8MiB | 0.125 / 0.411ms |
+| 10倍 | | 全件メモリ | 1.32秒 | 404.4MiB | 404.8MiB | 416.8MiB | 0.014 / 0.026ms |
+| 47倍 | 546.8MiB | Loader | 0.61秒 | 61.3MiB | 138.3MiB | 244.7MiB | 0.180 / 0.370ms |
+| 47倍 | | 全件メモリ | — | — | — | — | **1GBのコンテナで強制終了（exit 137）** |
+
+- Loader の起動後の常駐は登録量によらず 52〜61MiB（47倍の差 8.9MiB は測定用の地点の列 94,000点）。逐次の後の増加は形状キャッシュ（上限 64MiB の設定で計測。47倍で上限に達し 64.0MiB）で、上限で止まる。全件メモリは登録量に比例し（1倍 84 → 10倍 404MiB）、47倍は起動できない。
+- **同じ地点の集合**（ソース01の2,000点だけ）で登録量だけを変えると、Loader は 1倍 52.5 → 47倍 52.7MiB（逐次の後 53.6 → 53.7MiB、HWM 72.2 → 72.3MiB）。全件メモリは 10倍で 403.3MiB。
+- 並列の HWM の増加の一部は glibc のスレッドごとのメモリ領域（arena）: 47倍・32並列で `MALLOC_ARENA_MAX=2` にすると HWM 244.7 → 180.4MiB（計測だけ。採用しない。8.6節）。
+- 512MBのコンテナ（47倍・32並列）でも強制終了しない。cgroup の `file`（索引のページキャッシュ）は 450 → 123MiB に回収された（`anon` 383MiB は同程度）。待ちの超過が 32並列で 12件／94,000（0.013%）。
+- 結果は全条件で逐次と全件一致（8・32並列とも、誤り0）。
+
+### 8.3 MB-1〜MB-4
+
+**MB-1 `M_base`（起動後・検索前、1構成1プロセス）**
+
+| 構成 | RSS | HWM | cgroup anon |
+|---|---|---|---|
+| Python＋ライブラリ（import のみ） | 52.5MiB | 52.5 | 30.9 |
+| 住所（Location API） | 172.4 | 186.9 | 149.0 |
+| 住所＋洪水（全件メモリ） | 500.4 | 500.4 | 476.0 |
+| 住所＋津波（現行の全件メモリ） | 259.0 | 294.1 | 234.5 |
+| 住所＋洪水＋津波（現行の全構成） | 611.3 | 645.2 | 586.9 |
+| Location Resolver（東京＋神奈川のN03索引）＋ Loader（ハンドル1） | 52.7 | 55.0 | 30.6 |
+| Location Resolver ＋ Loader（ハンドル47） | 52.7 | 55.1 | 30.7 |
+| **4-N.5 の構成**: 住所＋洪水＋Location Resolver＋Loader（津波 v0.2） | **502.2** | 502.2 | 477.8 |
+
+- 津波を Loader に切り替えると、現行の全構成より約109MiB（HWM 143MiB）下がる見込み（津波Providerの全件メモリと N03 の結合の分）。残る 500MiB の大半は洪水（4-N.6 で Loader に移す）と住所。
+
+**MB-2 展開の倍率 `k`（glibc `mallinfo2`、各形状を複数個同時に保持して計測。津波と洪水の索引から頂点数の区分ごとに抽出、有効・無効の両方）**
+
+| 頂点数 | 件数 | WKB の最大 | 展開/WKB 中央値 | 最大 | `prepare` あり 最大 |
+|---|---|---|---|---|---|
+| 100未満 | 300 | 1,341バイト | 3.61 | 5.14（小さい形状は固定分が支配） | 5.61 |
+| 100〜1,000 | 300 | 15.7KB | 1.59 | 1.90 | 1.97 |
+| 1,000〜1万 | 152 | 155KB | 1.59 | 1.83 | 1.88 |
+| 1万〜10万 | 105 | 1.55MB | 1.67 | 1.90 | 1.93 |
+| 10万以上 | 8 | 5.85MB（洪水の最大、無効） | 1.71 | 1.73 | 1.74 |
+
+- 包絡: **展開後 ≤ 1.903 × WKB ＋ 302バイト**（865構成すべて）。Engine の `ComponentIndex` は候補1件あたり約80バイト。採用: `k` = 2.0、固定分 1,024バイト。`prepare` は使わない（現在の Engine と同じ。使うと最大で約3%増）。
+- WKB のバイト数と展開後のメモリは別の量として扱う（予約・キャッシュは展開後の推定で数える）。
+
+**MB-3 地点ごとの候補のWKBの合計（倍精度の矩形が地点を含む構成）**
+
+| 地点 | 件数 | 候補 中央値 / p95 / 最大 | WKB 中央値 / p95 / p99 / 最大 |
+|---|---|---|---|
+| 津波の検査点 | 9,366 | 1 / 4 / 7 | 282B / 8.9KB / 39.9KB / 52.5KB |
+| 津波の構成の矩形内の一様乱数 | 5,000 | 1 / 3 / 6 | 189B / 8.7KB / 40.0KB / 52.4KB |
+| 洪水の601地点（洪水の正式索引、読取専用） | 601 | 6 / 14 / 20 | 1.40MB / 17.6MB / 21.6MB / **23.2MB** |
+| N03（4-N.2 の計測、東京＋神奈川） | 60,601 | 2 / 4 / 16 | 157KB / 735KB / — / 752KB |
+
+**MB-4 SQLite のページキャッシュ（47ソース、接続ごとに自分のソースの全ページを読む）**
+
+| 接続 × `cache_size` | 開いた直後の増加/接続 | 読込み後の増加/接続 | anon の増加 |
+|---|---|---|---|
+| 8 × 2MiB | 0KiB | 1,596KiB | 12.5MiB |
+| 8 × 8MiB | 0KiB | 7,977KiB | 62.3MiB |
+| 32 × 2MiB | 4KiB | 2,041KiB | 63.8MiB |
+| 32 × 8MiB | 15KiB | 8,426KiB | **263.3MiB** |
+
+- 1接続のメモリは `cache_size` の全量まで増える（＋最大233KiB）。だから `S_sqlite` は「プロセス全体の接続数 × 1接続のキャッシュ」で数える。撤回した当初案（32×4×8MiB）は 1GiB 相当になる。
+- 索引のファイルのページキャッシュは cgroup の `file` に計上される（`memory.current` に含まれる）が、上限の下では回収され、強制終了の原因にならなかった（8.2節の512MBのコンテナ）。予算の式は回収されないメモリ（`anon`、RSS）を対象にし、ページキャッシュを含めない。
+
+### 8.4 応答時間（キャッシュの有無・並列）
+
+| 条件 | 中央値 | p95 | p99 | 最大 |
+|---|---|---|---|---|
+| 全件メモリ（1ソース、温） | 0.014ms | 0.022ms | — | 0.10ms |
+| Loader キャッシュなし（1ソース、MB-9） | 0.153ms | 0.320ms | 0.495ms | 14.1ms |
+| Loader キャッシュ 16MiB（1ソース、命中率85%） | 0.081ms | 0.181ms | 0.271ms | 17.9ms |
+| Loader キャッシュ 16MiB（10ソース、命中率37%） | 0.183ms | 0.489ms | 0.629ms | 11.1ms |
+| Loader 初回（冷えた状態、索引のオープンと SHA-256 を含む） | — | — | — | 14.9〜24.9ms |
+
+- 省メモリ化に伴う速度の低下: 温まった状態で全件メモリの約6〜11倍（0.014 → 0.08〜0.15ms）。1ハザードの目標（p95 100ms、設計 9.1節の案）の内側で、Orchestrator の期限2秒に対して無視できる。**応答時間を理由に全件メモリロードに戻さない。**
+- 最大値の10〜25ms は最初の1回（索引のオープン・SHA-256）。起動時に `prepare` すれば要求の経路から外れる。
+- 並列の処理量（47倍、温）: 逐次 5,570件/秒、8並列 2,099件/秒、32並列 1,831件/秒（全件メモリも逐次 71,000件/秒 → 並列 約20,000件/秒）。PythonのGILのため、スレッドでは処理量が増えない。
+
+### 8.5 MB-9 形状キャッシュの大きさ
+
+| ソース | ストリーム | キャッシュ | 0 | 1MiB | 4MiB | 8MiB | 16MiB | 64MiB |
+|---|---|---|---|---|---|---|---|---|
+| 1 | 28,098（検査点を3周分の無作為の順） | 命中率 | 0% | 14% | 47% | 79% | **85%（上限）** | 85% |
+| | | 中央値 | 0.153ms | 0.146 | 0.116 | 0.093 | 0.081 | 0.079 |
+| 10 | 60,000 | 命中率 | 0% | — | 10% | — | 37% | 76%（上限、41.4MiB） |
+| | | 中央値 | 0.256ms | — | 0.253 | — | 0.183 | 0.148 |
+
+- キャッシュは補助で、命中率0%でも中央値 0.15〜0.26ms。結果はキャッシュの大きさによらず同じ（7.1節）。
+- 登録したソースが増えたら、命中率と RSS を見て `loader.geometry_cache_bytes` を環境の値で増やす（コードは変えない）。
+
+### 8.6 MB-5 断片化・返らないメモリ `F`
+
+47ソース、32スレッド、形状キャッシュ 1MiB（追い出し 799,252回）、10分、接続24。生きているデータの見積り（キャッシュ 1.0MiB ＋ 予約の最大 231KiB）は一定。
+
+| 時点 | RSS | 備考 |
+|---|---|---|
+| スレッド開始前（Loader・期待値の計算の後） | 105.0MiB | |
+| 開始後の最初の採取（15秒） | 175MiB | |
+| 10分後 | 176.3MiB（HWM 175.5、anon 153.1） | 659,507検索、差異0、誤り0 |
+
+- **時間とともに増えない**（175 → 176MiB）。スレッド開始で増える約71MiB が、32スレッドのスタックと glibc のスレッドごとのメモリ領域（`MALLOC_ARENA_MAX=2` では約10MiB、8.2節）で、これを `F` とし、切り上げて **80MiB** とした（第6章）。
+- 計測中に直した計測側の問題: 最初の MB-5 は 10分で 173 → 212MiB 増えたが、原因は**計測ツールが検索ごとに応答時間を1件ずつリストに保持していたこと**（増加量が検索数 × 約40バイトに一致）。保持する件数を固定（20,000件の無作為抽出）にした後は一定（上表）。Loader の漏れではない。
+- 47ソースを地域を散らして検索した10分（C-2、キャッシュ 16MiB）も 177 → 179MiB で一定、685,046検索、差異0、誤り0。
+
+### 8.7 MB-6 決めた既定値での負荷試験（30分）・C の試験
+
+**MB-6**: 第6章の既定値、1GBのコンテナ。**4-N.5 の構成のプロセス**（Location API の住所＋洪水を全件メモリで保持し、要求の20%で呼ぶ）で、全要求が実データの津波 v0.2 を Loader で検索。32スレッド、30%を50の地点に集中、30分。
+
+| 項目 | 結果 |
+|---|---|
+| Loader の検索 | 2,888,360件、**逐次の結果と全件一致**、誤り0（待ちの超過・予約の超過 0） |
+| Location API の要求 | 579,592件、すべて HTTP 200 |
+| RSS | 開始前 563.5MiB → 最大 **669.5MiB**（30分間 664 → 669MiB で一定）。**`B_process` 716MiB 以内** |
+| cgroup | `anon` 最大 644.6MiB。`memory.current`・`memory.peak` は 1,024MiB に達したが、差は索引・原典のページキャッシュ（`file` 369MiB、回収される）で、強制終了なし |
+| Loader | 開いた索引1、接続8（作り直しなし）、キャッシュ 9.9MiB・命中率 99.86%、予約の最大 105.8KiB |
+| 応答時間（飽和の負荷） | 中央値 18.7ms、p95 31.0ms、p99 44.0ms、最大 409ms（32スレッドが休まず要求する GIL の競合。8.4節） |
+
+- 予算の式の合計 658MiB に対し、実測の最大 669.5MiB（計測ツールの地点の列・期待値の表 約20〜30MiB を含む）。
+- 9.1節の既存の不具合を避けるため、ツールの側で並列の前に1回だけ要求した。
+
+**C の試験（1GBのコンテナ、すべて結果は逐次と全件一致、差異0）**。C-5・C-6・接続の混雑は計測ツールの修正（8.6節）の前の実行で、結果と誤りの件数は有効、RSS は参考にしない。
+
+| No | 試験 | 条件 | 結果 |
+|---|---|---|---|
+| C-1 | 登録量の拡大 | 8.2節 | 起動後の常駐が登録量によらない |
+| C-2 | 異なる地域への分散 | 47ソース・32スレッド・10分 | 685,046検索、RSS 一定（177〜179MiB）、誤り0 |
+| C-3 | 同じ地点への集中 | 契約テスト（32並列）、MB-6（30%集中） | オープン・SHA-256 はソースごとに1回、解析は構成ごとに1回（single-flight） |
+| C-4 | 小さいキャッシュ | 1MiB・47ソース・32スレッド・10分（MB-5） | 659,507検索、追い出し 799,252回、上限超過なし |
+| C-5 | 索引の切替中 | 10ソース、ソース01の世代を2秒ごとに切替、32スレッド・3分 | 294,309検索、両世代で各約11,300件、各応答は1世代だけ、旧世代は参照中に閉じない |
+| C-6 | 同時検索の枠を超える | 予約の枠 96KiB・同時16・待ち0.05秒、2分 | 120,282件成功・差異0。`transient_budget_exceeded` 102・`search_busy` 48・`connection_busy` 132 はすべて明示的な誤り。予約の最大は 96.0KiB ちょうど（超えない） |
+| — | 接続プールの混雑 | 接続2・同時16、2分 | 80,000件成功・差異0、`connection_busy` 28、接続の最大2 |
+| — | 読込み失敗 | 契約テスト（WKB の解析失敗・`MemoryError`・索引なし・壊れた索引） | `LoaderError`、部分的な結果なし、予約・固定が残らない |
+| C-7 | 2インスタンス | 未実施（同じ索引を読む別プロセスは互いに独立。Redis 等なし） | 4-N.8 以降 |
+
+## 9. 未解決事項・制約
+
+| No | 事項 | 扱い |
+|---|---|---|
+| L-1 | 第6章の既定値・`r` = 0.7 は**案**（O-10）。承認まで `status: proposed_pending_owner_approval` | OWNER判断 |
+| L-2 | **洪水（4-N.6）の `R_transient`**: 地点ごとの候補のWKBは最大23.2MB（展開 約47MB）、p95 17.6MB。同時8件を p95 で受けるには約280MiB。洪水を Loader に移すと `M_base` から洪水の全件メモリ（約330MiB）が外れるので、1GBで成立する見込みだが**未検証**。既定値の 16MiB では洪水の地点の多くが `transient_budget_exceeded` になる（洪水はまだ Loader を使わないので、現在の動作には影響しない） | 4-N.6 で MB-3・MB-6 を洪水で再計測し、値を決め直す |
+| L-3 | 判定保留の巨大な構成（洪水の最大 WKB 5.8MB、無効）も展開している。Engine は判定保留に `bounds` しか使わないので、外接矩形だけを渡せば展開は不要 | Engine の契約に「矩形だけの判定保留の候補」を足すかを 4-N.6 で検討（今回は Engine を変えない） |
+| L-4 | Python のスレッドでは処理量が増えない（8.4節）。CPU はプロセス・インスタンスで増やす設計（第16章）だが、複数プロセスでの計測は未実施 | 4-N.8 / スケールアウトの段階 |
+| L-5 | glibc のスレッドごとのメモリ領域（arena）が並列時の RSS を増やす（32並列で約64MiB）。`MALLOC_ARENA_MAX` は計測だけで採用しない（設計 MB-5）。`F` に含めた | 採否は OWNER 判断（運用の環境変数） |
+| L-6 | `LoaderBusy`・`LoaderLimit` を Location API の応答でどう表すか（`provider_failed` / `timeout` / 新しい誤りコード） | O-11、4-N.5 |
+| L-7 | 世代: ローカルの構築IDだけ。公開世代・承認状態・旧世代の削除時期（O-12）、複数インスタンスの切替（O-13）は Data Publish / Registry の未決定事項のまま。`layout.describe` はローカル検証用で、公開済みの参照を作らない | Data Publish の詳細設計 |
+| L-8 | 索引のオープン時の SHA-256 は、ファイルの大きさに比例する（12MB で約15ms、洪水の 200MB 級で約0.4秒の見込み）。同じファイルの再オープンは計算しない | 起動時に `prepare`（4-N.5）。O-7 |
+| L-9 | 住所Providerは全件メモリのまま（172MiB）。`C_admin` は 4-N.2 の計測からの見積り（Resolver を負荷の下で再計測していない） | 4-N.7 |
+| L-10 | cgroup の `memory.current`・`memory.peak` は索引のページキャッシュ（`file`）を含む。監視は `anon`・RSS で見る | 運用の監視項目 |
+| L-11 | VPS（x86_64・低速ディスク）、実際の全国データ（47都道府県の実データ）での計測は未実施。合成ソースは同じ形状の複製 | 実データの登録時 |
+| L-12 | 多数のソースに地点が散らばると、接続の作り直しが多い（47ソース・接続24で、10分に約44万回）。結果・メモリには影響しない（8.6節で RSS は一定）が、飽和時の応答時間を延ばす。現在の登録（津波1ソース）では起きない | ソースが増えたら `loader.max_connections` を環境の値で増やす（接続あたり約0.75MiB）。必要なら接続をソース間で使い回す方式を検討 |
+| L-13 | 既存の Provider の準備済みの形状の同時の初回利用によるヒープ破損・ハング（9.1節） | OWNER 判断で修正（洪水・津波・住所） |
+
+### 9.1 既存の不具合の発見（**サービスに影響。本工程では修正していない**）
+
+MB-6 の準備中に、Location API（住所＋洪水）と Loader を同じプロセスで並列に動かすと、プロセスが glibc のヒープ破損の検査で異常終了した（`tcache_thread_shutdown(): unaligned tcache chunk detected`、`corrupted size vs. prev_size`、Segmentation fault）。
+
+- 切り分け: Location API だけ 3/3 正常（計126万要求）、Location API＋Loader 5/6 異常終了（キャッシュなしでも発生）、Loader だけは一度も異常終了しない（計約300万検索）。異常終了の瞬間に落ちたスレッドは、**既存の `flood_provider._Region.relation` の `shapely.dwithin`** で、Loader のスレッドは索引の SHA-256（`hashlib`）を計算していただけだった（`-X faulthandler`）。発生は起動直後、複数のスレッドが**初めて同時に**地域の形状を使う時点。
+- 原因: 既存の3か所 — `flood_provider._Region`・`tsunami_provider._Region`（対象地域の結合）、`n03_municipality.N03Municipalities`（住所Providerの市区町村）— が形状を `shapely.prepare` し、Orchestrator のスレッドから共有する。GEOS は準備済みの形状の内部の索引を**最初の利用時に作る**ため、最初の利用が同時になるとヒープが壊れる。Loader・SQLite なしの最小の再現（`python -X faulthandler -m hererisk.research.prepared_race --n03 <N03> --pref 13 --mode prepared`）で異常終了（または全スレッドが `dwithin` の中で停止するハング）し、準備の直後に1回だけ単独で使う（`--mode warmed`）と40回とも正常。Location API＋Loader の試験でも、異常終了のほかに1件がハングした（全スレッドが洪水の `_Region` と住所の `N03Municipalities.locate` の `dwithin` の中）。
+- 影響: 現在の Location API で、起動直後に同時に来た要求（`ThreadingHTTPServer` と Orchestrator のスレッド）でプロセス全体が落ちうる。Location API だけの試験で起きなかったのは、発生が最初の同時利用のタイミングに依存するため（確率的）。
+- **本工程の指示で洪水・津波・住所Providerは変更しないため、修正していない**。修正案（OWNER判断）: 3か所とも `prepare` の直後に1回だけ `dwithin`・`contains` を呼んで内部の索引を作っておく（2行）、または `prepare` をやめる。Loader は形状を `prepare` しない（テストで確認）。Location Resolver も `prepare` を使わない。
+- MB-6 の計測では、ツールの側で起動後に1回だけ要求してから並列を始めた（修正案と同じ回避。製品のコードは変えていない）。
+
+## 10. 次工程（4-N.5 津波Providerの切替）への引継ぎ
+
+0. **先に 9.1節の不具合の修正（洪水・津波の `_Region`）を OWNER が判断する**。4-N.5 で津波Providerを切り替えると津波の `_Region` はなくなるが、洪水の `_Region` は 4-N.6 まで残る。
+1. **OWNER の承認が先**: `conf/common/location-resources.json` の既定値（第6章、`status: proposed_pending_owner_approval`）、余裕の比率 `r`（O-10）、待ちの超過の応答の表し方（O-11）。
+2. 津波Providerの起動時: v0.2 索引を `tsunami build-v2` で作り、登録（`tsunami_sources`）と v0.2 の `meta.registration`・原典ZIPの SHA-256 を照合（現在の v0.1 と同じ照合を v0.2 の meta で行う）、`layout.describe` ではなく**照合済みの `IndexRef`** を Source Resolver の `SourceEntry.index` に入れ、`loader.prepare(refs)` で開いて検査する。照合に失敗したら起動しない。
+3. リクエスト時: Orchestrator の期限（2秒）の残りを `deadline` に渡す。`Location Resolver → Source Resolver → loader.session(選んだソースの IndexRef) → candidates → ComponentIndex → attributes`。属性は `attributes` の `depth_label`・`kind`（現在の `self._attrs` の代わり）。`LoaderError` は、そのセクションの `error`（`provider_failed` か新しい理由かは O-11）。`no_match` にしない。
+4. 回帰の基準: Phase 4-M の独立検証（9,297地点）、`tests/contract/test_tsunami_provider.py` の全件、接続あり／なしの一致、本書 7.1節の全件比較（Provider の応答のJSONが v0.1 の Provider と全地点で同じ）。対象地域の関係は Source Resolver 経由になり、原典のN03の微小な隙間の周りだけ `inside` → `boundary` が起こりうる（ADR-003、4-N.3 で85点を確認済み）。
+5. コンテナ: 現在のイメージ（`deploy/app/Dockerfile`）は `conf/common/` を含まない（Loader を使う Provider がまだないため変えていない）。4-N.5 で `conf/common` をイメージに入れ、`env/` の環境の値をマウントする。
+6. 計測: M-1・M-3（本書第8章の方法、`loader_measure run` / `mbase`）。4-N.5 の構成の `M_base` は、洪水がまだ全件メモリのため大きい（第8章）。
+7. 4-N.6（洪水）に向けて: 洪水の地点ごとの候補のWKBは最大23.2MB（第8章 MB-3）で、`R_transient` と1GBのコンテナの成立性を左右する。判定保留の巨大な構成（WKB 5.8MB）も展開している（Engine が `bounds` しか使わないため、外接矩形だけを渡す方法は Engine の契約の追加として 4-N.6 で検討）。

@@ -1,0 +1,554 @@
+"""Phase 4-N.4: per-source index layout, tsunami v0.2 index, Regional Index Loader, resource settings.
+
+Synthetic data only. The Loader's candidates fed to the shared ``relation.ComponentIndex`` must give the
+same official relation as the full in-memory ``ComponentIndex`` (vertices, edges, bounding-box corners,
+R-tree float32 rounding, invalid components, several sources, cache on / off, concurrency). Real-data
+checks: ``python -m hererisk.research.loader_compare`` (docs/api/regional-index-loader-impl-v0.1.md).
+"""
+
+from __future__ import annotations
+
+import ast
+import json
+import math
+import sqlite3
+import threading
+import time
+from dataclasses import replace
+from pathlib import Path
+
+import pytest
+
+shapely = pytest.importorskip("shapely")
+
+from hererisk.common.config import ConfigurationError                       # noqa: E402
+from hererisk.common.loader import layout, resources                        # noqa: E402
+from hererisk.common.loader.control import (ByteBudget, GeometryCache, IndexUnavailable, LoaderBusy,  # noqa: E402
+                                            LoaderError, LoaderLimit, Slots)
+from hererisk.common.loader.loader import RegionalIndexLoader               # noqa: E402
+from hererisk.common.polygon import relation, validity                      # noqa: E402
+
+REPO = Path(__file__).resolve().parents[2]
+MiB = 1 << 20
+
+
+def settings(**kw) -> resources.ResourceSettings:
+    base = resources.load(REPO)
+    kw.setdefault("acquire_wait_s", 0.3)
+    kw.setdefault("open_wait_s", 0.3)
+    return replace(base, **kw)
+
+
+# odd coordinates: not representable in float32, so the R-tree boxes are rounded (outwards)
+X0, Y0 = 139.123456789012, 35.987654321098
+U = 0.000731
+
+
+def P(*rings):
+    return shapely.Polygon(rings[0], rings[1:])
+
+
+def box(i, j, w=1.0, h=1.0):
+    x, y = X0 + i * U, Y0 + j * U
+    return [(x, y), (x + w * U, y), (x + w * U, y + h * U), (x, y + h * U), (x, y)]
+
+
+SELF_TOUCH = [(X0 + 6 * U, Y0), (X0 + 7 * U, Y0), (X0 + 6.7 * U, Y0 + 0.5 * U), (X0 + 7.3 * U, Y0 + 0.5 * U),
+              (X0 + 7 * U, Y0), (X0 + 8 * U, Y0), (X0 + 8 * U, Y0 + 2 * U), (X0 + 6 * U, Y0 + 2 * U), (X0 + 6 * U, Y0)]
+SHAPES = [P(box(0, 0, 3, 3), box(1, 1)), P(box(2.5, 2.5)), P(SELF_TOUCH), P(box(3, 0)), P(box(0, 4, 2, 1)),
+          P(box(6.5, 0.5, 0.2, 0.2)), P(box(10, 10, 5, 5))]
+
+
+def comps(shapes, prefix):
+    out = []
+    for i, g in enumerate(shapes):
+        rings = [[list(xy) for xy in r.coords] for r in [g.exterior, *g.interiors]]
+        c = validity.classify_components([rings])[0]
+        out.append((f"{prefix}-{i}", c.geometry, c.validity, c.detail))
+    return out
+
+
+def make_index(d: Path, source_id: str, generation: str, components, *, label="x", fmt="test-index-v1") -> layout.IndexRef:
+    d.mkdir(parents=True, exist_ok=True)
+    tmp = d / f".{source_id}-{generation}.tmp"
+    db = layout.create(tmp, "label TEXT NOT NULL")
+    for n, (ref, g, val, det) in enumerate(components, 1):
+        minx, miny, maxx, maxy = g.bounds
+        db.execute("INSERT INTO components VALUES (?,?,?,?,?,?,?,?,?,?)",
+                   (n, ref, val, det, minx, miny, maxx, maxy, int(shapely.get_num_coordinates(g)), shapely.to_wkb(g)))
+        db.execute("INSERT INTO component_rtree VALUES (?,?,?,?,?)", (n, minx, maxx, miny, maxy))
+        db.execute("INSERT INTO attributes VALUES (?,?)", (n, f"{label}:{ref}"))
+    layout.finish(db, {"index_format": fmt, "source_id": source_id, "generation": generation,
+                       "built_at": "2026-11-27T00:00:00Z"})
+    db.close()
+    final = d / f"{source_id}-{generation}.sqlite"
+    layout.publish_file(tmp, final)
+    return layout.describe(final)
+
+
+@pytest.fixture
+def two(tmp_path):
+    a = make_index(tmp_path, "src-a", "g1", comps(SHAPES, "a"))
+    b = make_index(tmp_path, "src-b", "g1", comps([P(box(1.5, 1.5, 3, 3)), P(SELF_TOUCH)], "b"))
+    return a, b
+
+
+def full_index(*comp_lists):
+    return relation.ComponentIndex(relation.Candidate(sid, ref, g, val, det)
+                                   for sid, cl in comp_lists for ref, g, val, det in cl)
+
+
+def points_of(shapes):
+    pts = set()
+    for g in shapes:
+        minx, miny, maxx, maxy = g.bounds
+        for x, y in [(minx, miny), (minx, maxy), (maxx, miny), (maxx, maxy)]:
+            pts.add((x, y))
+            for dx in (-1, 0, 1):          # one float64 step around the corners: the R-tree rounding border
+                for dy in (-1, 0, 1):
+                    pts.add((math.nextafter(x, x + dx) if dx else x, math.nextafter(y, y + dy) if dy else y))
+        for ring in [g.exterior, *g.interiors]:
+            cs = list(ring.coords)
+            for (ax, ay), (bx, by) in zip(cs, cs[1:]):
+                pts.add((ax, ay))
+                mx, my = (ax + bx) / 2, (ay + by) / 2
+                pts |= {(mx, my), (mx + 1e-9, my + 1e-9), (mx - 1e-9, my - 1e-9)}
+    for i in range(-2, 64):
+        for j in range(-2, 64):
+            pts.add((X0 + i * U / 4, Y0 + j * U / 4))
+    return sorted(pts)
+
+
+def search(loader, refs, x, y):
+    with loader.session(refs) as s:
+        return relation.ComponentIndex(s.candidates(x, y)).search(x, y)
+
+
+# 1. layout and the tsunami v0.2 index ------------------------------------------------------------------
+def test_layout_meta_and_rtree_hold_the_exact_boxes(two) -> None:
+    a, _ = two
+    meta = layout.read_meta(a.path)
+    assert meta["layout"] == layout.LAYOUT and meta["status"] == "complete"
+    assert meta["publish_state"] == "local_verification_only" and meta["generation_kind"] == "local_build"
+    assert meta["components"] == len(SHAPES) and meta["max_wkb_bytes"] == max(len(shapely.to_wkb(g)) for g in SHAPES)
+    db = sqlite3.connect(a.path)
+    for cminx, cminy, cmaxx, cmaxy, rminx, rminy, rmaxx, rmaxy in db.execute(
+            "SELECT c.minx, c.miny, c.maxx, c.maxy, r.minx, r.miny, r.maxx, r.maxy FROM components c "
+            "JOIN component_rtree r ON r.id = c.id"):
+        assert rminx <= cminx and rminy <= cminy and rmaxx >= cmaxx and rmaxy >= cmaxy
+        assert (rminx, rmaxx) != (cminx, cmaxx)          # really rounded: float64 boxes are not float32
+
+
+def test_layout_refuses_incomplete_foreign_and_existing(tmp_path, two) -> None:
+    a, _ = two
+    bad = tmp_path / "bad.sqlite"
+    db = layout.create(bad, "label TEXT")
+    db.execute("INSERT INTO meta VALUES ('layout', ?)", (json.dumps(layout.LAYOUT),))
+    db.commit()
+    db.close()
+    with pytest.raises(layout.IndexLayoutError):
+        layout.read_meta(bad)                                  # no status: incomplete
+    with pytest.raises(layout.IndexLayoutError):
+        layout.publish_file(bad, a.path)                       # never replaces a file
+    before = a.path.read_bytes()
+    with pytest.raises(layout.IndexLayoutError):
+        make_index(tmp_path, "src-a", "g1", comps(SHAPES, "a"))   # same generation again: refused
+    assert a.path.read_bytes() == before
+
+
+def test_tsunami_v02_equals_v01_and_formats_are_not_mixed(tmp_path) -> None:
+    from test_tsunami_provider import regions_file, t_source, write_a40
+    from hererisk.tsunami import index as v01
+    from hererisk.tsunami import index_v2
+    from hererisk.tsunami.errors import TsunamiIndexError
+    (tmp_path / "a40").mkdir()
+    write_a40(tmp_path / "a40" / "A40-23_13_GML.zip")
+    regions = regions_file(tmp_path, [t_source()])
+    v01.build_index(regions, tmp_path / "t1.sqlite")
+    [ref] = index_v2.build(regions, tmp_path / "v2")
+    p2 = Path(ref["path"])
+    assert p2.parent.name == "local-a40-2023-13" and ref["publish_state"] == "local_verification_only"
+    db = sqlite3.connect(p2)
+    db.execute("ATTACH ? AS o", (str(tmp_path / "t1.sqlite"),))
+    n = db.execute("SELECT count(*) FROM o.components").fetchone()[0]
+    same = db.execute(
+        "SELECT count(*) FROM components c JOIN attributes a ON a.id = c.id JOIN o.components v ON v.zone_ref = c.feature_ref "
+        "WHERE v.rowid = c.id AND v.wkb = c.wkb AND v.validity = c.validity AND v.detail IS c.detail AND v.kind IS a.kind "
+        "AND v.minx = c.minx AND v.maxy = c.maxy AND v.depth_label = a.depth_label AND v.fid = a.fid "
+        "AND v.zip_sha256 = a.zip_sha256 AND v.polygon_index = a.polygon_index").fetchone()[0]
+    assert n == same == 8
+    assert db.execute("SELECT count(*) FROM components WHERE validity != 'valid'").fetchone()[0] \
+        == db.execute("SELECT count(*) FROM o.components WHERE validity != 'valid'").fetchone()[0] == 4
+    db.close()
+    assert index_v2.read_meta(p2)["source_id"] == "local-a40-2023-13"
+    with pytest.raises(TsunamiIndexError):
+        v01.read_meta(p2)                                      # a v0.1 reader never takes the v0.2 file
+    with pytest.raises(TsunamiIndexError):
+        index_v2.read_meta(tmp_path / "t1.sqlite")             # and the reverse
+    # a failed build leaves the earlier generation and no temporary file
+    write_a40(tmp_path / "a40" / "A40-23_13_GML.zip", geojson="{")
+    with pytest.raises(Exception):
+        index_v2.build(regions, tmp_path / "v2")
+    assert sorted(p.name for p in p2.parent.iterdir()) == [p2.name]
+
+
+# 2. candidates and the official relation ---------------------------------------------------------------
+@pytest.mark.parametrize("cache_bytes", [0, 64 * MiB])
+def test_loader_equals_the_full_in_memory_engine(two, cache_bytes) -> None:
+    a, b = two
+    ca, cb = comps(SHAPES, "a"), comps([P(box(1.5, 1.5, 3, 3)), P(SELF_TOUCH)], "b")
+    full = full_index(("src-a", ca), ("src-b", cb))
+    loader = RegionalIndexLoader(settings(geometry_cache_bytes=cache_bytes))
+    pts = points_of(SHAPES + [g for _, g, _, _ in cb])
+    kinds = {"inside": 0, "on_boundary": 0, "pending_geometry": 0}
+    for x, y in pts:
+        got = search(loader, [a, b], x, y)
+        assert got == full.search(x, y), (x, y)
+        for f in got["features"]:
+            kinds[f["relation"] or f["evaluation"]] += 1
+    assert all(kinds.values())                                 # every kind of answer was exercised
+    st = loader.stats()
+    assert st["transient"]["used_bytes"] == 0 and st["errors"] == {}
+    assert (st["cache"]["entries"] == 0) == (cache_bytes == 0)
+    loader.close()
+
+
+def test_pending_box_is_decided_in_float64_not_by_the_rtree(two) -> None:
+    a, _ = two
+    g = SHAPES[2]                                              # the invalid component
+    minx, miny, maxx, maxy = g.bounds
+    loader = RegionalIndexLoader(settings())
+    for x, y, expect in [(minx, miny, True), (maxx, maxy, True), (math.nextafter(minx, 0), miny, False),
+                         (maxx, math.nextafter(maxy, 99), False)]:
+        with loader.session([a]) as s:
+            refs = {c.feature_ref for c in s.candidates(x, y)}
+        assert ("a-2" in refs) is expect
+
+
+def test_attributes_and_generation_of_a_session(two) -> None:
+    a, b = two
+    loader = RegionalIndexLoader(settings())
+    with loader.session([a, b]) as s:
+        assert s.generations == {"src-a": "g1", "src-b": "g1"}
+        assert s.attributes("src-a", ["a-0", "a-3"]) == {"a-0": {"label": "x:a-0"}, "a-3": {"label": "x:a-3"}}
+        with pytest.raises(LoaderError):
+            s.attributes("src-a", ["a-0", "nope"])            # never a partial mapping
+        with pytest.raises(LoaderError):
+            s.attributes("src-z", ["a-0"])
+    with pytest.raises(LoaderError):
+        loader.session([a, a])                                 # one generation per source per request
+
+
+# 3. limits and failures: never a partial list ----------------------------------------------------------
+def test_candidate_and_byte_limits(two) -> None:
+    a, b = two
+    x, y = X0 + 2.7 * U, Y0 + 2.7 * U                          # a-0, a-1, b-0
+    with RegionalIndexLoader(settings(max_candidates=2)).session([a, b]) as s:
+        with pytest.raises(LoaderLimit) as e:
+            s.candidates(x, y)
+    assert e.value.reason == "too_many_candidates"
+    with RegionalIndexLoader(settings(max_candidate_wkb_bytes=200)).session([a, b]) as s:
+        with pytest.raises(LoaderLimit):
+            s.candidates(x, y)
+    tiny = RegionalIndexLoader(settings(transient_budget_bytes=3 * 4096 + 600, expansion_fixed_bytes=4096))
+    with tiny.session([a, b]) as s:
+        with pytest.raises(LoaderLimit) as e:                  # needs more than the whole pool
+            s.candidates(x, y)
+    assert e.value.reason == "transient_budget_exceeded" and tiny.budget.used == 0
+
+
+def test_an_index_larger_than_the_transient_pool_is_refused(tmp_path) -> None:
+    big = P([(X0 + math.cos(t / 400 * math.tau) * U, Y0 + math.sin(t / 400 * math.tau) * U) for t in range(401)])
+    ref = make_index(tmp_path, "src-big", "g1", comps([big], "g"))
+    s = settings(transient_budget_bytes=4 * MiB, expansion_factor=2.0)
+    with pytest.raises(IndexUnavailable) as e:
+        RegionalIndexLoader(replace(s, transient_budget_bytes=len(shapely.to_wkb(big)))).session([ref]).__enter__()
+    assert e.value.reason == "index_exceeds_transient_budget"
+    # enough pool, cache smaller than the polygon: used for the search only, never cached
+    loader = RegionalIndexLoader(replace(s, geometry_cache_bytes=1024))
+    with loader.session([ref]) as se:
+        assert relation.ComponentIndex(se.candidates(X0, Y0)).search(X0, Y0)["features"][0]["relation"] == "inside"
+        assert loader.budget.used > 2 * len(shapely.to_wkb(big))
+    assert loader.stats()["cache"]["uncached"] == 1 and len(loader.cache) == 0 and loader.budget.used == 0
+
+
+@pytest.mark.parametrize("case", ["missing", "sha", "generation", "format", "incomplete"])
+def test_unusable_indexes_are_not_opened(two, tmp_path, case) -> None:
+    a, _ = two
+    ref = {"missing": replace(a, path=tmp_path / "nope.sqlite"), "sha": replace(a, sha256="0" * 64),
+           "generation": replace(a, generation="g2"), "format": replace(a, index_format="other-v9")}.get(case)
+    if case == "incomplete":
+        db = sqlite3.connect(a.path)
+        db.execute("DELETE FROM meta WHERE key = 'status'")
+        db.commit()
+        db.close()
+        ref = replace(a, sha256=layout.sha256_file(a.path))
+    loader = RegionalIndexLoader(settings())
+    with pytest.raises(IndexUnavailable):
+        with loader.session([ref]):
+            pass
+    assert loader.handles() == [] and loader.search_slots.in_use == 0
+
+
+def test_prepare_opens_once_and_stops_on_a_wrong_file(two) -> None:
+    a, b = two
+    loader = RegionalIndexLoader(settings())
+    loader.prepare([a, b])
+    assert sorted((h["source_id"], h["refs"]) for h in loader.handles()) == [("src-a", 0), ("src-b", 0)]
+    assert loader.close_idle() == 2
+    with loader.session([a]):
+        pass
+    assert loader.stats()["sha256_computed"] == 2              # the unchanged file is not hashed again
+    with pytest.raises(IndexUnavailable):
+        loader.prepare([replace(b, sha256="1" * 64)])
+
+
+def test_read_failure_and_memory_error_are_errors(two, monkeypatch) -> None:
+    a, _ = two
+    loader = RegionalIndexLoader(settings())
+    from hererisk.common.loader import loader as mod
+
+    def boom(_):
+        raise shapely.errors.GEOSException("x")
+    monkeypatch.setattr(mod.shapely, "from_wkb", boom)
+    with loader.session([a]) as s:
+        with pytest.raises(LoaderError) as e:
+            s.candidates(X0 + U, Y0 + U)
+    assert e.value.reason == "read_failed"
+
+    def oom(_):
+        raise MemoryError
+    monkeypatch.setattr(mod.shapely, "from_wkb", oom)
+    with loader.session([a]) as s:
+        with pytest.raises(LoaderError) as e:
+            s.candidates(X0 + U, Y0 + U)
+    assert e.value.reason == "memory" and loader.budget.used == 0 and len(loader.cache) == 0
+
+
+def test_deadline_and_busy_slots(two) -> None:
+    a, _ = two
+    loader = RegionalIndexLoader(settings(max_concurrent=1, acquire_wait_s=0.05))
+    with pytest.raises(LoaderBusy):
+        loader.session([a], deadline=time.monotonic() - 1).__enter__()
+    held = loader.session([a]).__enter__()
+    try:
+        with pytest.raises(LoaderBusy) as e:
+            loader.session([a]).__enter__()
+        assert e.value.reason == "search_busy"
+    finally:
+        held.__exit__(None, None, None)
+    assert search(loader, [a], X0 + U / 2, Y0 + U / 2)["complete"]
+
+
+# 4. cache, pins, single-flight, generations, concurrency ------------------------------------------------
+def test_cache_never_evicts_a_pinned_entry() -> None:
+    c = GeometryCache(100)
+    v, cached = c.load("a", 60, lambda: "A", 1)
+    assert cached and c.pins("a") == 1
+    v, cached = c.load("b", 60, lambda: "B", 1)               # would need "a" evicted: it is pinned
+    assert v == "B" and not cached and c.used == 60
+    c.unpin("a")
+    assert c.load("b", 60, lambda: "B", 1)[1] and "a" not in c._entries and c.used == 60
+    with pytest.raises(RuntimeError):
+        c.unpin("a")
+
+
+def test_budget_and_slots_wait_then_fail() -> None:
+    b = ByteBudget(100)
+    b.reserve(80, 0)
+    with pytest.raises(LoaderBusy):
+        b.reserve(30, 0.05)
+    threading.Timer(0.05, b.release, (80,)).start()
+    b.reserve(30, 1.0)
+    with pytest.raises(LoaderLimit):
+        b.reserve(101, 1.0)
+    s = Slots(1, "x")
+    s.acquire(0)
+    with pytest.raises(LoaderBusy):
+        s.acquire(0.01)
+
+
+def test_slots_and_budget_grant_in_arrival_order() -> None:
+    s = Slots(1, "x")
+    s.acquire(0)
+    order = []
+
+    def wait(tag):
+        s.acquire(2)
+        order.append(tag)
+        time.sleep(0.01)
+        s.release()
+    ts = []
+    for tag in range(5):
+        ts.append(threading.Thread(target=wait, args=(tag,)))
+        ts[-1].start()
+        time.sleep(0.02)                                       # arrival order 0..4
+    s.release()
+    [t.join() for t in ts]
+    assert order == [0, 1, 2, 3, 4] and s.in_use == 0
+    b = ByteBudget(100)
+    b.reserve(90, 0)
+    got = []
+    big = threading.Thread(target=lambda: (b.reserve(60, 2), got.append("big")))
+    big.start()
+    time.sleep(0.02)
+    small = threading.Thread(target=lambda: (b.reserve(5, 2), got.append("small")))
+    small.start()                                              # would fit now, but arrived after "big"
+    time.sleep(0.05)
+    assert got == []
+    b.release(90)
+    big.join(), small.join()
+    assert sorted(got) == ["big", "small"] and b.used == 65     # FIFO shown above: "small" waited behind "big"
+
+
+def test_cache_pinned_bytes_stay_consistent() -> None:
+    c = GeometryCache(1000)
+    for i in range(20):
+        c.load(i, 100, lambda i=i: i, 1)
+        if i % 3:
+            c.unpin(i)
+        assert c.pinned == 100 * sum(1 for e in c._entries.values() if e.pins) and c.used <= 1000
+    assert c.used == sum(e.cost for e in c._entries.values())
+
+
+def test_same_point_at_once_opens_and_parses_once(two) -> None:
+    a, b = two
+    loader = RegionalIndexLoader(settings(max_concurrent=32, max_connections=4))
+    full = full_index(("src-a", comps(SHAPES, "a")), ("src-b", comps([P(box(1.5, 1.5, 3, 3)), P(SELF_TOUCH)], "b")))
+    x, y = X0 + 2.7 * U, Y0 + 2.7 * U
+    start = threading.Barrier(32)
+    out = []
+
+    def run():
+        start.wait()
+        out.append(search(loader, [a, b], x, y))
+    ts = [threading.Thread(target=run) for _ in range(32)]
+    [t.start() for t in ts]
+    [t.join() for t in ts]
+    st = loader.stats()
+    assert all(r == full.search(x, y) for r in out) and len(out) == 32
+    assert st["opens"] == 2 and st["sha256_computed"] == 2                 # one open per source x generation
+    assert st["cache"]["loads"] == 3                                       # one parse per component
+    assert st["connections"]["peak"] <= 4 and st["transient"]["used_bytes"] == 0
+
+
+def test_scattered_concurrent_searches_with_a_tiny_cache(two) -> None:
+    a, b = two
+    cb = comps([P(box(1.5, 1.5, 3, 3)), P(SELF_TOUCH)], "b")
+    full = full_index(("src-a", comps(SHAPES, "a")), ("src-b", cb))
+    pts = points_of(SHAPES)[::3]
+    expect = [full.search(x, y) for x, y in pts]
+    loader = RegionalIndexLoader(settings(geometry_cache_bytes=5000, max_concurrent=6, max_connections=3,
+                                          acquire_wait_s=1.5, open_wait_s=1.5))
+    bad, errors = [], []
+
+    def run(k):
+        for i in range(k, len(pts), 12):
+            try:
+                if search(loader, [a, b], *pts[i]) != expect[i]:
+                    bad.append(i)
+            except LoaderBusy:
+                errors.append(i)
+    ts = [threading.Thread(target=run, args=(k,)) for k in range(12)]
+    [t.start() for t in ts]
+    [t.join() for t in ts]
+    st = loader.stats()
+    assert bad == [] and errors == []
+    assert st["cache"]["evictions"] > 0 and st["cache"]["peak_bytes"] <= 5000
+    assert st["transient"]["used_bytes"] == 0 and loader.cache.used <= 5000
+    assert all(e.pins == 0 for e in loader.cache._entries.values())
+
+
+def test_generation_switch_keeps_the_old_one_until_released(tmp_path) -> None:
+    g1 = make_index(tmp_path, "src-a", "g1", comps(SHAPES[:2], "old"), label="old")
+    g2 = make_index(tmp_path, "src-a", "g2", comps(SHAPES[:2], "new"), label="new")
+    loader = RegionalIndexLoader(settings(max_open_indexes=2))
+    x, y = X0 + U / 2, Y0 + U / 2
+    old = loader.session([g1]).__enter__()
+    with loader.session([g2]) as s:
+        assert {c.feature_ref for c in s.candidates(x, y)} == {"new-0"}
+        assert sorted((h["generation"], h["refs"]) for h in loader.handles()) == [("g1", 1), ("g2", 1)]
+    assert {c.feature_ref for c in old.candidates(x, y)} == {"old-0"}          # the old view is intact
+    third = make_index(tmp_path, "src-b", "g1", comps(SHAPES[:1], "b"))
+    with pytest.raises(LoaderBusy):                         # g1 in use, g2 idle -> g2 is closed for src-b
+        loader.session([third, g2], deadline=time.monotonic() + 0.2).__enter__()
+    old.__exit__(None, None, None)
+    assert loader.close_idle() >= 1 and loader.handles() == []
+    # concurrent switching: every answer comes from one generation only
+    mixed = []
+
+    def run(ref, tag):
+        for _ in range(40):
+            with loader.session([ref]) as s:
+                refs = {c.feature_ref.split("-")[0] for c in s.candidates(x, y)}
+                attrs = s.attributes("src-a", [f"{tag}-0"])
+                if refs != {tag} or attrs[f"{tag}-0"]["label"] != f"{tag}:{tag}-0":
+                    mixed.append(tag)
+    ts = [threading.Thread(target=run, args=(r, t)) for r, t in [(g1, "old"), (g2, "new")] * 4]
+    [t.start() for t in ts]
+    [t.join() for t in ts]
+    assert mixed == []
+
+
+# 5. resource settings ----------------------------------------------------------------------------------
+def test_conf_common_definitions_load_and_fit_the_budget() -> None:
+    s = resources.load(REPO)
+    b = s.budget()
+    assert b["sum"] <= b["B_process"] <= b["L_container_x_r"]
+    assert s.request_timeout_s == 2.0 and s.acquire_wait_s < 2.0 and s.open_wait_s < 2.0
+    doc = json.loads((REPO / "conf" / "common" / "location-resources.json").read_text("utf-8"))
+    assert doc["status"] == "proposed_pending_owner_approval"
+    assert set(doc["items"]) == set(resources.ITEM_FIELDS)
+
+
+@pytest.mark.parametrize("env, ok", [
+    ({}, True),
+    ({"search.transient_budget_bytes": 16 * 64 * MiB}, False),           # the withdrawn 16 x 64 MiB
+    ({"loader.max_connections": 128, "loader.sqlite_cache_kib": 8192}, False),   # the withdrawn 32 x 4 x 8 MiB
+    ({"search.acquire_wait_s": 2.0}, False),
+    ({"memory.process_budget_bytes": 1024 * MiB}, False),               # above L x r
+    ({"search.expansion_factor": 9.0}, False),                          # not settable by an environment
+    ({"loader.max_connections": 0}, False),
+    ({"no.such.item": 1}, False),
+])
+def test_inconsistent_settings_do_not_start(env, ok) -> None:
+    doc = json.loads((REPO / "conf" / "common" / "location-resources.json").read_text("utf-8"))
+    if ok:
+        resources.resolve(doc, env)
+    else:
+        with pytest.raises(ConfigurationError):
+            resources.resolve(doc, env)
+
+
+def test_env_sample_is_valid_and_strict(tmp_path) -> None:
+    for p in sorted((REPO / "env" / "samples").glob("location-resources.*.json")):
+        resources.load(REPO, p)
+    bad = tmp_path / "e.json"
+    bad.write_text(json.dumps({"schema_version": "location-resources-env-v0.1", "environment": "x",
+                               "values": {"search.max_concurrent": 4}, "extra": 1}))
+    with pytest.raises(ConfigurationError):
+        resources.load(REPO, bad)
+
+
+# 6. dependencies: common only, and nothing in the product uses the Loader yet ---------------------------
+def _imports(path: Path) -> set[str]:
+    out = set()
+    for node in ast.walk(ast.parse(path.read_text("utf-8"))):
+        if isinstance(node, ast.ImportFrom) and node.module:
+            out.add(node.module)
+        elif isinstance(node, ast.Import):
+            out |= {a.name for a in node.names}
+    return out
+
+
+def test_loader_imports_only_common_and_is_not_used_by_the_product() -> None:
+    src = REPO / "src" / "hererisk"
+    for p in (src / "common" / "loader").glob("*.py"):
+        # a shared geometry is never prepared: GEOS builds the prepared index lazily on first use, and a
+        # concurrent first use corrupts the heap (found in Phase 4-N.4, research.prepared_race)
+        assert "shapely.prepare" not in p.read_text("utf-8"), p.name
+        assert all(not m.startswith("hererisk.") or m.startswith("hererisk.common.") for m in _imports(p)), p.name
+    for p in (src / "common" / "polygon").glob("*.py"):
+        assert not any(m.startswith("hererisk.common.loader") for m in _imports(p))
+    for p in list((src / "location").glob("*.py")) + list((src / "flood").glob("*.py")):
+        assert not any(m.startswith("hererisk.common.loader") or m == "hererisk.tsunami.index_v2" for m in _imports(p)), p.name

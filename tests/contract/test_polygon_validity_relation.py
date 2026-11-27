@@ -462,7 +462,9 @@ def test_shared_modules_depend_on_no_hazard_and_repair_nothing() -> None:
 
 
 # Phase 4-M: the tsunami provider is the first user; flood (and everything else) still does not use it
-USERS = {("tsunami", "a40.py"), ("tsunami", "index.py"), ("location", "tsunami_provider.py")}
+USERS = {("tsunami", "a40.py"), ("tsunami", "index.py"), ("location", "tsunami_provider.py"),
+         # Phase 4-N.4: the tsunami v0.2 builder and the common Regional Index Loader (no provider uses it yet)
+         ("tsunami", "index_v2.py"), ("loader", "layout.py"), ("loader", "loader.py")}
 
 
 def test_used_only_by_the_tsunami_provider() -> None:

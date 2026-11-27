@@ -13,7 +13,8 @@ Implemented now:
   * immutable snapshot holding the exact raw bytes and their SHA-256
 
 Not implemented (UNDECIDED in the contracts): Data Manager persistent overrides,
-per-request overrides, change history, ``conf/common`` kinds.
+per-request overrides, change history. ``conf/common`` kinds: only
+``location-resources`` (Phase 4-N.4, resolved by ``hererisk.common.loader.resources``).
 """
 
 from __future__ import annotations
@@ -35,7 +36,8 @@ from referencing import Registry
 # Allowed configuration identifiers. Adding an API = adding an entry here plus
 # the files under api/<api_id>/conf/. Format of this list is UNDECIDED upstream.
 KNOWN_CONFIGS: frozenset[tuple[str, str, str]] = frozenset(
-    {("api", "elevation", "sources"), ("api", "elevation", "api")}
+    {("api", "elevation", "sources"), ("api", "elevation", "api"),
+     ("common", "common", "location-resources")}      # Phase 4-N.4: conf/common/location-resources.json
 )
 
 _ID_RE = re.compile(r"^[a-z][a-z0-9-]*$")
@@ -248,12 +250,14 @@ class ConfigurationManager:
         self.schema_root = Path(schema_root)
 
     @staticmethod
-    def _relative(api_id: str, kind: str, suffix: str) -> Path:
+    def _relative(api_id: str, kind: str, suffix: str, scope: str = "api") -> Path:
+        if scope == "common":                       # common scope: conf/common/<kind> only (6.3)
+            return Path("conf") / "common" / f"{kind}{suffix}"
         return Path("api") / api_id / "conf" / f"{kind}{suffix}"
 
     def definition_path(self, scope: str, api_id: str, kind: str) -> Path:
         self._check_identifier(scope, api_id, kind)
-        return self.definition_root / self._relative(api_id, kind, ".json")
+        return self.definition_root / self._relative(api_id, kind, ".json", scope)
 
     @staticmethod
     def _check_identifier(scope: str, api_id: str, kind: str) -> None:
@@ -264,7 +268,7 @@ class ConfigurationManager:
 
     def load(self, scope: str, api_id: str, kind: str) -> ConfigSnapshot:
         self._check_identifier(scope, api_id, kind)
-        schema_path = self.schema_root / self._relative(api_id, kind, ".schema.json")
+        schema_path = self.schema_root / self._relative(api_id, kind, ".schema.json", scope)
         schema = parse_strict_json(read_limited(schema_path))
         raw, data = load_validated_json(self.definition_path(scope, api_id, kind), schema)
         semantic = SEMANTIC_VALIDATORS.get(kind)

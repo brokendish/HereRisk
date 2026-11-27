@@ -2,6 +2,7 @@
 Location API tsunami provider. A local verification artifact, not a Publish / Dataset Registry entry.
 
     python -m hererisk.tsunami build --regions <regions.json> --output <index.sqlite>
+    python -m hererisk.tsunami build-v2 --regions <regions.json> --output-dir <dir>   (Phase 4-N.4, index_v2)
     python -m hererisk.tsunami trace --index <index.sqlite> --zone-ref <loc-tz-...>
     python -m hererisk.tsunami verify ...   (hererisk.tsunami.verify: independent check against the GML)
 
@@ -114,8 +115,9 @@ def build_index(regions_file: Path, output: Path, *, ledger_file: Path = DEFAULT
     return summary
 
 
-def _build_file(db, z, m, src, f, sha, s_sum) -> None:
-    rows = []
+def component_rows(z, m, src, f, sha, s_sum):
+    """Every component of one registered file, in file order, as v0.1 ``components`` rows (also the source
+    of the v0.2 per-source index, ``hererisk.tsunami.index_v2``: one derivation, one classification)."""
     for feat in a40.read_features(z, m, src["prefecture_code"]):
         try:
             comps = validity.classify_components(feat["polygons"])
@@ -130,10 +132,16 @@ def _build_file(db, z, m, src, f, sha, s_sum) -> None:
             s_sum["holes"] += len(c.geometry.interiors)
             if not c.usable:
                 s_sum["not_valid_by_depth_label"][feat["depth_label"]] += 1
-            rows.append((zone_ref(sha, m["geojson"], feat["feature_index"], c.polygon_index), src["source_id"],
-                         f["file_name"], sha, m["geojson"], feat["feature_index"], feat["fid"], c.polygon_index,
-                         c.validity, c.detail, c.kind, *c.geometry.bounds, feat["prefecture_name"],
-                         feat["prefecture_code"], feat["depth_label"], shapely.to_wkb(c.geometry)))
+            yield (zone_ref(sha, m["geojson"], feat["feature_index"], c.polygon_index), src["source_id"],
+                   f["file_name"], sha, m["geojson"], feat["feature_index"], feat["fid"], c.polygon_index,
+                   c.validity, c.detail, c.kind, *c.geometry.bounds, feat["prefecture_name"],
+                   feat["prefecture_code"], feat["depth_label"], shapely.to_wkb(c.geometry))
+
+
+def _build_file(db, z, m, src, f, sha, s_sum) -> None:
+    rows = []
+    for row in component_rows(z, m, src, f, sha, s_sum):
+        rows.append(row)
         if len(rows) >= 2000:
             db.executemany("INSERT INTO components VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", rows)
             rows.clear()
@@ -185,6 +193,9 @@ def main(argv: list[str] | None = None) -> int:
     b = sub.add_parser("build", help="build the local tsunami search index from the registered A40 ZIPs")
     b.add_argument("--regions", type=Path, required=True)
     b.add_argument("--output", type=Path, required=True)
+    b2 = sub.add_parser("build-v2", help="build the per-source v0.2 index with an R-tree (local verification)")
+    b2.add_argument("--regions", type=Path, required=True)
+    b2.add_argument("--output-dir", type=Path, required=True)
     t = sub.add_parser("trace", help="internal trace of a zone_ref to the official file")
     t.add_argument("--index", type=Path, required=True)
     t.add_argument("--zone-ref", required=True)
@@ -193,6 +204,16 @@ def main(argv: list[str] | None = None) -> int:
         out = trace(args.index, args.zone_ref)
         print(json.dumps(out, ensure_ascii=False, indent=1) if out else "not found")
         return 0 if out else 1
+    if args.cmd == "build-v2":
+        from hererisk.common.loader.layout import IndexLayoutError
+        from hererisk.tsunami.index_v2 import build as build_v2
+        try:
+            refs = build_v2(args.regions, args.output_dir, log=lambda m: sys.stderr.write(f"tsunami index v0.2: {m}\n"))
+        except (TsunamiIndexError, A40FormatError, IndexLayoutError, ValueError, OSError) as exc:
+            sys.stderr.write(f"tsunami index v0.2: not built ({exc})\n")
+            return 3
+        print(json.dumps({"status": "SUCCESS", "indexes": refs}, ensure_ascii=False))
+        return 0
     try:
         summary = build_index(args.regions, args.output, log=lambda m: sys.stderr.write(f"tsunami index: {m}\n"))
     except (TsunamiIndexError, A40FormatError, ValueError, OSError) as exc:

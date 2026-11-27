@@ -6,6 +6,7 @@
 - 上位・関連: [Design Principles](design-principles-v1.0.md)（DP-07・DP-09・DP-11）、[Dataset Registry](dataset-registry-v0.1.md)（第2章「common / Dataset Selector」、第6章）、[Data Publish](data-publish-v0.1.md)（第7章 世代、第10章 地域境界）、[Location API](../api/location-api-v0.1.md)、[Polygon Engine 共通契約 v0.2](../api/polygon-engine-contract-v0.2.md)、[移行計画](polygon-engine-migration-plan-v0.1.md)（Step 4）
 - 実測: [メモリの内訳](../research/nationwide-v0.1/memory-breakdown-20261103.json)（本章の MiB は 2²⁰ バイト。Phase 4-M の報告の MB は 10⁶ バイト）
 - 改訂: 2026-11-03 Phase 4-N.1 追加要件（OWNER方針）— 第0章、第14〜17章（同時アクセス・リソース管理・スケールアウト・設計検証）を追加し、第1・3・11・12章に反映した
+- 実装: 2026-11-27 Phase 4-N.4 — Regional Index Loader と津波の索引 v0.2 を実装（製品から未使用）。計測 MB-1〜MB-9 と、計測から導いた既定値の案は[実装仕様](../api/regional-index-loader-impl-v0.1.md)第6・8章。第15章の項目は `conf/common/location-resources.json` に定義した
 - 補正: 2026-11-03 Phase 4-N.1 設計補正 — (1) メモリ予算の不整合を補正（9.3〜9.5節を追加、第14・15章の数値の既定値を撤回し、計測 MB-1〜MB-9 を 4-N.4 の受入条件に追加）。(2) ソース未登録（`missing`）と Location API の状態の対応を明確化（第7章、契約案 3.4節）
 
 ## 0. OWNER方針（Phase 4-N.1 追加要件）
@@ -252,7 +253,7 @@ M_base + C_hazard + C_admin + S_sqlite + R_transient + F  ≤  B_process  ≤  L
 | 4-N.1 | 本設計・契約案（**本工程**） | OWNERレビュー、Codexの設計監査（V-N1） |
 | 4-N.2 | **完了（Phase 4-N.2、[実装仕様](../api/location-resolver-impl-v0.1.md)）** Location Resolver: N03の索引（登録した都道府県のN03から作る SQLite＋R-tree。原典のPolygonは変えない）、`resolve`・`region_relation`。まだどのProviderも使わない | 住所の市区町村の判定（`locate`）と全テスト地点で一致。洪水・津波の `_Region.relation` と、601地点・津波の検査点・県境の合成地点で一致。常駐メモリが N03の量に比例しない |
 | 4-N.3 | **完了（Phase 4-N.3、[実装仕様](../api/source-resolver-impl-v0.1.md)）** Source Resolver: 地域ファイルの登録（`flood_sources`・`tsunami_sources`）から、地点のソース・関係・欠落を返す | 現在の洪水・津波Providerの `searched_sources`・`service_region_relation` と全テスト地点で一致。県境・未登録・判定不能の合成テスト。契約案 3.4節の S-1〜S-5 の全組合せと INV-1〜INV-5（SR-c〜SR-e） |
-| 4-N.4 | Regional Index Loader: ソース別索引に R-tree を追加（津波の索引 `hererisk-tsunami-index-v0.2`）、候補の取得、形状キャッシュ（single-flight・参照数・上限）、同時検索数の上限、世代の照合、資源設定（第15章、`conf/common/` の定義と `env/` の値） | Loader＋`ComponentIndex` の結果が、全件メモリの `ComponentIndex` と全地点で一致（津波の全構成の頂点・外接矩形の角・辺の両側）。M-1〜M-5、C-1〜C-7（第17章）、**MB-1〜MB-9（9.5節）と、計測から導いた既定値の OWNER 承認** |
+| 4-N.4 | **完了（Phase 4-N.4、[実装仕様](../api/regional-index-loader-impl-v0.1.md)。既定値は OWNER 承認待ち）** Regional Index Loader: ソース別索引に R-tree を追加（津波の索引 `hererisk-tsunami-index-v0.2`）、候補の取得、形状キャッシュ（single-flight・参照数・上限）、同時検索数の上限、世代の照合、資源設定（第15章、`conf/common/` の定義と `env/` の値） | Loader＋`ComponentIndex` の結果が、全件メモリの `ComponentIndex` と全地点で一致（津波の全構成の頂点・外接矩形の角・辺の両側）。M-1〜M-5、C-1〜C-7（第17章）、**MB-1〜MB-9（9.5節）と、計測から導いた既定値の OWNER 承認** |
 | 4-N.5 | 津波ProviderをResolver・Loaderに切り替える | Phase 4-M の独立検証（9,297地点）・契約テスト・接続あり／なしの一致がすべて同じ。M-1・M-3。津波の応答のJSONが変わらない |
 | 4-N.6 | 洪水Providerの切替＝**移行計画 Step 4 と統合**（共通 `relation` への切替とLoaderへの切替を1回で行う）。洪水の正式索引にR-treeを追加した新形式。参考解析（診断索引・Shadow・診断API）は変えない | 回帰基準 RG-1〜RG-14（601地点・2,113組・118／355／1,640・ケースA 15／B 521 等）。Step 4 のロールバック条件のうち応答時間の条件は、方式Dでは見直しが必要（O-5） |
 | 4-N.7 | 住所ProviderをLocation Resolverに切り替える（4-N.2の後ならいつでも） | 住所セクションが全テスト地点で一致 |

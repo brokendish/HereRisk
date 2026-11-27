@@ -1,0 +1,9 @@
+{
+ "schema_version": "location-resources-env-v0.1",
+ "environment": "local-verification",
+ "note": "サンプル（ローカル検証用の暫定値）。実環境のファイルは env/<環境>/location-resources.local.json に置き、Gitで追跡しない。",
+ "values": {
+  "memory.container_limit_bytes": 1073741824,
+  "search.max_concurrent": 8
+ }
+}

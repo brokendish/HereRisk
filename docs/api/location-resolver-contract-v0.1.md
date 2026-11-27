@@ -1,6 +1,6 @@
 # Location Resolver / Source Resolver / Regional Index Loader 契約 v0.1（案、Phase 4-N.1）
 
-- 状態: **契約案（OWNERレビュー待ち）**。第2章 Location Resolver は Phase 4-N.2 で、第3章 Source Resolver は Phase 4-N.3 で実装済み・製品から未使用（[Location Resolver 実装仕様](location-resolver-impl-v0.1.md)、[Source Resolver 実装仕様](source-resolver-impl-v0.1.md)）。第4章は未実装。Python内部の契約で、HTTP APIは新設しない（必要になった段階で検討）。Location API の応答契約は変えない。
+- 状態: **契約案（OWNERレビュー待ち）**。第2章 Location Resolver は Phase 4-N.2 で、第3章 Source Resolver は Phase 4-N.3 で実装済み・製品から未使用（[Location Resolver 実装仕様](location-resolver-impl-v0.1.md)、[Source Resolver 実装仕様](source-resolver-impl-v0.1.md)）。第4章 Regional Index Loader は Phase 4-N.4 で実装済み・製品から未使用（[Regional Index Loader 実装仕様](regional-index-loader-impl-v0.1.md)）。Python内部の契約で、HTTP APIは新設しない（必要になった段階で検討）。Location API の応答契約は変えない。
 - 作成: 2026-11-03（Claude）。基準コミット `4519f1a017c9a4033af7ccdc4a772d316ac4ab85`
 - 設計: [全国対応の現在地判定・地域別データ参照基盤 設計 v0.1](../architecture/nationwide-location-index-design-v0.1.md)
 - 関連: [Location API v0.1](location-api-v0.1.md)、[Polygon Engine 共通契約 v0.2](polygon-engine-contract-v0.2.md)、[Dataset Registry](../architecture/dataset-registry-v0.1.md) 第6章、[Data Publish](../architecture/data-publish-v0.1.md) 第7・10章
@@ -162,6 +162,16 @@ handle = loader.open(index_ref)                           # Registryが指す現
 cands = handle.candidates(x, y)                           # -> list[relation.Candidate]（外接矩形が地点を含む構成）。失敗は LoaderError
 attrs = handle.attributes(feature_refs)                   # 該当した構成の原典属性（不透明なまま）
 loader.release(index_ref)                                 # 参照が0になったら閉じる
+```
+
+Phase 4-N.4 の実装で確定した形（[実装仕様](regional-index-loader-impl-v0.1.md) 第3章）: 1リクエストを `Session`（コンテキストマネージャ）で表し、開始時にソースごとの世代・ハンドルの参照・検索の枠を取り、終了時に参照・固定（pin）・予約をすべて返す。`open`・`release` を呼び出し側が別々に呼ぶ形はとらない（返し忘れで参照が残らないように）。
+
+```python
+loader = RegionalIndexLoader(settings)                    # ResourceSettings（起動時に予算の式を検査）
+with loader.session([index_ref, ...], deadline=t) as s:   # IndexRef: source_id・generation・path・sha256・index_format
+    cands = s.candidates(lon, lat)                        # -> list[relation.Candidate]（全ソース、参照の順）
+    found = relation.ComponentIndex(cands).search(lon, lat)
+    attrs = s.attributes(source_id, feature_refs)
 ```
 
 ### 4.3 規則
