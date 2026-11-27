@@ -215,9 +215,12 @@ class RegionalIndexLoader:
     def _insert(self, h: IndexHandle, deadline: float) -> None:
         """Closes idle handles (``idle_close_s``) and, at ``max_open_indexes``, the least recently used
         unreferenced one; waits (bounded) when every open handle is in use; then adds ``h`` with one
-        reference, in the same critical section (the limit holds with concurrent opens)."""
+        reference, in the same critical section (the limit holds with concurrent opens). A loader closed
+        while ``h`` was being opened, or while waiting here, registers nothing (``loader_closed``)."""
         end = time.monotonic() + remaining(deadline, self.settings.open_wait_s)
         with self._lock:
+            if self._closed:
+                raise LoaderError("loader_closed")
             now = time.monotonic()
             for h in [h for h in self._handles.values() if h.refs == 0 and now - h.last_used > self.settings.idle_close_s]:
                 self._close_locked(h)
@@ -230,6 +233,8 @@ class RegionalIndexLoader:
                 if left <= 0:
                     raise LoaderBusy("open_index_limit")
                 self._lock.wait(left)
+                if self._closed:                       # close() notifies: end the wait now
+                    raise LoaderError("loader_closed")
             h.refs = 1
             self._handles[h.key] = h
             del self._opening[h.key]

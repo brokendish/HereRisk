@@ -633,3 +633,73 @@ def test_a_failed_shared_open_gives_each_waiter_its_own_error(two, monkeypatch) 
     assert loader._opening == {} and loader.search_slots.in_use == 0
     monkeypatch.setattr(mod.RegionalIndexLoader, "_open_handle", real)
     assert search(loader, [a], X0 + U / 2, Y0 + U / 2)["complete"]     # a later open works
+
+
+# 8. Phase 4-N.4.1 correction: close() while an index is being opened ------------------------------------
+def _gate_open(monkeypatch):
+    """``_open_handle`` waits for the returned event, then opens for real (the open is in progress)."""
+    from hererisk.common.loader import loader as mod
+    real = mod.RegionalIndexLoader._open_handle
+    entered, gate = threading.Event(), threading.Event()
+
+    def gated(self, ref):
+        entered.set()
+        gate.wait(5)
+        return real(self, ref)
+    monkeypatch.setattr(mod.RegionalIndexLoader, "_open_handle", gated)
+    return entered, gate
+
+
+def _assert_nothing_left(loader) -> None:
+    assert loader.handles() == [] and loader._opening == {}
+    assert loader.pool.total == 0 and loader.budget.used == 0 and len(loader.cache) == 0
+    assert loader.search_slots.in_use == 0 and loader.open_slots.in_use == 0
+
+
+def test_close_during_an_open_registers_no_handle_and_ends_every_waiter(two, monkeypatch) -> None:
+    a, _ = two
+    loader = RegionalIndexLoader(settings(max_concurrent=8, open_wait_s=1.0, acquire_wait_s=1.0))
+    entered, gate = _gate_open(monkeypatch)
+    caught = []
+
+    def run():
+        try:
+            with loader.session([a], deadline=time.monotonic() + 1.9) as s:
+                s.candidates(X0 + U / 2, Y0 + U / 2)
+            caught.append("searched")
+        except LoaderError as exc:
+            caught.append(exc.reason)
+    ts = [threading.Thread(target=run) for _ in range(5)]  # 1 owner of the open + 4 single-flight waiters
+    [t.start() for t in ts]
+    assert entered.wait(2)
+    time.sleep(0.05)
+    loader.close()                                          # the owner has passed the _closed check
+    gate.set()
+    [t.join(3) for t in ts]
+    assert not any(t.is_alive() for t in ts)
+    assert caught == ["loader_closed"] * 5
+    _assert_nothing_left(loader)
+
+
+def test_close_while_waiting_for_a_free_index_slot_ends_the_wait(two) -> None:
+    a, b = two
+    loader = RegionalIndexLoader(settings(max_open_indexes=1, open_wait_s=1.0, acquire_wait_s=1.0))
+    held = loader.session([a]).__enter__()                  # the only open index is in use
+    caught = []
+
+    def run():
+        t0 = time.monotonic()
+        try:
+            loader.session([b], deadline=time.monotonic() + 1.9).__enter__()
+            caught.append(("opened", 0))
+        except LoaderError as exc:
+            caught.append((exc.reason, time.monotonic() - t0))
+    t = threading.Thread(target=run)
+    t.start()
+    time.sleep(0.2)                                         # b is opened and waits in _insert
+    loader.close()
+    t.join(3)
+    assert not t.is_alive() and caught[0][0] == "loader_closed" and caught[0][1] < 0.6
+    assert [h["source_id"] for h in loader.handles()] == ["src-a"]
+    held.__exit__(None, None, None)
+    _assert_nothing_left(loader)

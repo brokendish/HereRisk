@@ -3,7 +3,7 @@
 - 状態: **実装済み・製品から未使用**。`hererisk.common.loader`（`layout`・`resources`・`control`・`loader`）、津波の新しい索引 `hererisk.tsunami.index_v2`（`hererisk-tsunami-index-v0.2`）。津波・洪水・住所Provider、Location Resolver、Source Resolver、Location API からは呼び出していない（テストで確認）。津波Providerの切替は Phase 4-N.5（OWNERの承認後）。
 - 作成: 2026-11-27（Claude）。基準コミット `bfa6f4834782ca4afacd4d81debcf9f112e213c5`
 - 契約: [Location Resolver / Source Resolver / Regional Index Loader 契約 v0.1](location-resolver-contract-v0.1.md) 第4章（IL-1〜IL-17）。設計: [全国対応の設計 v0.1](../architecture/nationwide-location-index-design-v0.1.md) 第6章 方式D・9.3〜9.5節・第14〜15章
-- 改訂: 2026-11-27 Phase 4-N.4.1 — 既存の Provider の準備済みの形状の並列利用の不具合を修正、Loader の監査（`close` と利用中の Session、オープンの失敗の共有）を修正（第11章）
+- 改訂: 2026-11-27 Phase 4-N.4.1 — 既存の Provider の準備済みの形状の並列利用の不具合を修正、Loader の監査（`close` と利用中の Session、オープンの失敗の共有）を修正（第11章）。2026-11-28 追加補正 — 索引のオープン中の `close()` の競合を修正（11.4節）
 - 計測の記録: [loader-4n4-summary.json](../research/nationwide-v0.1/loader-4n4-summary.json)、Phase 4-N.4.1 の再現と比較 [prepared-geometry-4n41-summary.json](../research/nationwide-v0.1/prepared-geometry-4n41-summary.json)（MiB は 2²⁰ バイト）
 - 資源の設定: [`conf/common/location-resources.json`](../../conf/common/location-resources.json)（定義・型・範囲・既定値、**OWNER承認待ち**）、環境の値のサンプル [`env/samples/`](../../env/samples/)
 
@@ -423,6 +423,8 @@ MB-6 の準備中に、Location API（住所＋洪水）と Loader を同じプ�
 | A-6 | 多数同時アクセス時の待機・タイムアウト | 待ちはすべて `min(設定の待ち, 要求の残り時間)` で上限つき（検索の枠・オープン・予約・接続・形状の読込みの single-flight・ハンドル数の上限）。枠と予約は到着順。期限切れは開始前に `LoaderBusy`。SQLite の処理は期限で中断 | 変更なし |
 | A-7 | 資源の上限を超えたときの不完全な成功の禁止 | `candidates` は全ソースを読み終えてから返し、途中の上限・失敗は例外。`attributes` は1件でも欠ければ例外。Session の終了で固定・予約・参照を必ず返す（例外時も） | 変更なし |
 
+| A-1b | 索引のオープン中の `close()`（追加補正、11.4節） | **問題あり**: `acquire_handle` が `_closed` を確かめた後に `close()` されると、`_insert` が閉じた Loader にハンドルを登録し、その Session が検索できた。`_insert` でハンドル数の上限を待つ間の `close()` は待ちを終わらせなかった | 修正（11.4節） |
+
 その他の確認: Session は1リクエスト1スレッド（スレッド間で共有しない、契約どおり）。`stats()` は鍵なしで読む参考値。`_verified`（SHA-256 の計算済みの記録）はファイルの数で上限がある。
 
 ### 11.3 未解決事項（Phase 4-N.4.1 の時点）
@@ -431,5 +433,16 @@ MB-6 の準備中に、Location API（住所＋洪水）と Loader を同じプ�
 - 9章の L-1〜L-12 は未解決のまま。L-13 は修正済み。
 - 鍵による直列化は、1つの地域（洪水・津波のソースごと、住所の N03 全体）の判定を1スレッドずつにする。現在の負荷では無視できるが、住所の N03 の判定は全要求で共有の鍵を通る。処理量の評価は 4-N.7（住所を Location Resolver へ移す）で行う。
 - GEOS の準備済みの形状が、索引の作成後の読取りだけなら並列でも安全かは確かめていない（鍵で並列にしないので結果に影響しない）。
-- Codex の独立監査（V-N2）に渡す対象: 本書第2〜5章・11章、`tests/contract/test_regional_index_loader.py`（38件）・`test_prepared_geometry_lock.py`（5件）、再現の道具 `research.prepared_race`（5方式）・`research.loader_compare`・`research.loader_measure`。
+- Codex の独立監査（V-N2）に渡す対象: 本書第2〜5章・11章、`tests/contract/test_regional_index_loader.py`（40件）・`test_prepared_geometry_lock.py`（5件）、再現の道具 `research.prepared_race`（5方式）・`research.loader_compare`・`research.loader_measure`。
 
+### 11.4 追加補正: 索引のオープン中の `close()`（2026-11-28、基準 `d515876`）
+
+- 競合: `acquire_handle` は鍵の中で `_closed` を確かめてから、鍵の外で索引を開く（SHA-256・meta の検査）。その間に `close()` されても、`_insert` は `_closed` を確かめずにハンドルを登録していた。さらに `_insert` がハンドル数の上限（`max_open_indexes`）で待つ間は、`close()` の通知で起きても待ちを続け、期限まで待って `open_index_limit` で失敗した。
+- 再現（修正前、先に追加したテストで失敗）:
+  - `test_close_during_an_open_registers_no_handle_and_ends_every_waiter`: オープンの途中で `close()` → 所有者の Session が閉じた Loader で検索した（5件中1件 `searched`）。single-flight で待つ4件は再試行で `loader_closed`。
+  - `test_close_while_waiting_for_a_free_index_slot_ends_the_wait`: 上限で待つ Session が `close()` 後も約1秒待って `open_index_limit`。
+  - 無作為な時点の `close()`（12スレッド×6 Session、300反復）: `close()` の後に始まった検索の成功 185件、期限までの待ち（`open_index_limit` 767件・`index_open_busy` 784件）。
+- 修正（`loader.py` の `_insert` のみ、2か所）: 登録の前（鍵の中）と上限の待ちから起きるたびに `_closed` を確かめ、閉じていれば `LoaderError("loader_closed")`。登録しないハンドルは接続を持たない（オープンの検査用の接続は `_open_handle` の中で閉じている）。既存の失敗の経路で `_opening` から外し、`op.error` に `loader_closed` を入れて待つ側を起こすので、single-flight で待つ側もそれぞれ新しい `LoaderError("loader_closed")` を受け取る。`close()` はすでに `notify_all` するので、上限で待つ側はすぐ終わる。
+- 修正後: 2件のテストが PASS（Loader と鍵のテスト45件を20回繰り返し、すべて PASS）。無作為な時点の `close()` 300反復: `close()` の後の検索の成功0、誤りは `loader_closed` だけ、ハング0。各反復の終了時にハンドル・オープン中の記録・接続・一時メモリ予約・形状キャッシュ・検索の枠・オープンの枠はすべて0。
+- 全テスト: 1,435 passed・3 skipped。1回目の全件実行で、無関係の `test_audit_regressions_r2.py::test_normal_and_rejected_operations_release_fds`（プロセス全体の fd 数を比べる。Loader のテストより前に実行される）が1回失敗。単独で3回・再度の全件実行で PASS（既存の不安定さ、本補正と無関係）。
+- 判定・Polygon Engine・Provider・資源の設定（OWNER 承認待ちのまま）は変更していない。
