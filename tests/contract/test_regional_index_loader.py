@@ -552,3 +552,84 @@ def test_loader_imports_only_common_and_is_not_used_by_the_product() -> None:
         assert not any(m.startswith("hererisk.common.loader") for m in _imports(p))
     for p in list((src / "location").glob("*.py")) + list((src / "flood").glob("*.py")):
         assert not any(m.startswith("hererisk.common.loader") or m == "hererisk.tsunami.index_v2" for m in _imports(p)), p.name
+
+
+# 7. Phase 4-N.4.1 audit: close during use, single-flight failures ---------------------------------------
+def test_close_refuses_new_sessions_and_keeps_active_ones_valid(two) -> None:
+    a, b = two
+    loader = RegionalIndexLoader(settings())
+    x, y = X0 + U / 2, Y0 + U / 2
+    active = loader.session([a]).__enter__()
+    loader.close()
+    with pytest.raises(LoaderError) as e:                  # a closed loader opens nothing again
+        loader.session([b]).__enter__()
+    assert e.value.reason == "loader_closed" and loader.search_slots.in_use == 1
+    assert [h["refs"] for h in loader.handles()] == [1]     # the referenced handle is not closed under it
+    assert {c.feature_ref for c in active.candidates(x, y)} == {"a-0"}
+    active.__exit__(None, None, None)
+    assert loader.handles() == [] and loader.pool.total == 0 and loader.budget.used == 0
+    assert len(loader.cache) == 0
+
+
+def test_a_failed_single_flight_load_frees_its_key_and_every_waiter_gets_an_error() -> None:
+    c = GeometryCache(1000)
+    started, release = threading.Event(), threading.Event()
+
+    def boom():
+        started.set()
+        release.wait(2)
+        raise LoaderError("read_failed")
+    errors = []
+
+    def owner():
+        try:
+            c.load("k", 10, boom, 2)
+        except LoaderError as exc:
+            errors.append(("owner", exc.reason))
+
+    def waiter():
+        try:
+            c.load("k", 10, lambda: "never", 2)
+        except LoaderError as exc:
+            errors.append(("waiter", exc.reason))
+    t1 = threading.Thread(target=owner)
+    t1.start()
+    started.wait(2)
+    ws = [threading.Thread(target=waiter) for _ in range(4)]
+    [w.start() for w in ws]
+    time.sleep(0.05)
+    release.set()
+    t1.join(), [w.join() for w in ws]
+    assert sorted(errors) == [("owner", "read_failed")] + [("waiter", "read_failed")] * 4
+    assert c._flights == {} and c.used == 0 and c.pinned == 0
+    assert c.load("k", 10, lambda: "ok", 1) == ("ok", True)             # the key can be loaded again
+
+
+def test_a_failed_shared_open_gives_each_waiter_its_own_error(two, monkeypatch) -> None:
+    a, _ = two
+    loader = RegionalIndexLoader(settings(max_concurrent=8))
+    from hererisk.common.loader import loader as mod
+    real = mod.RegionalIndexLoader._open_handle
+    gate = threading.Event()
+
+    def slow_fail(self, ref):
+        gate.wait(2)
+        raise IndexUnavailable("index_unreadable")
+    monkeypatch.setattr(mod.RegionalIndexLoader, "_open_handle", slow_fail)
+    caught = []
+
+    def run():
+        try:
+            loader.session([a]).__enter__()
+        except LoaderError as exc:
+            caught.append(exc)
+    ts = [threading.Thread(target=run) for _ in range(5)]
+    [t.start() for t in ts]
+    time.sleep(0.1)
+    gate.set()
+    [t.join() for t in ts]
+    assert len(caught) == 5 and {e.reason for e in caught} == {"index_unreadable"}
+    assert len({id(e) for e in caught}) == 5                 # never one exception object raised in 5 threads
+    assert loader._opening == {} and loader.search_slots.in_use == 0
+    monkeypatch.setattr(mod.RegionalIndexLoader, "_open_handle", real)
+    assert search(loader, [a], X0 + U / 2, Y0 + U / 2)["complete"]     # a later open works

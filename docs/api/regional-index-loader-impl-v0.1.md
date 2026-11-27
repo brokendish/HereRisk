@@ -3,7 +3,8 @@
 - 状態: **実装済み・製品から未使用**。`hererisk.common.loader`（`layout`・`resources`・`control`・`loader`）、津波の新しい索引 `hererisk.tsunami.index_v2`（`hererisk-tsunami-index-v0.2`）。津波・洪水・住所Provider、Location Resolver、Source Resolver、Location API からは呼び出していない（テストで確認）。津波Providerの切替は Phase 4-N.5（OWNERの承認後）。
 - 作成: 2026-11-27（Claude）。基準コミット `bfa6f4834782ca4afacd4d81debcf9f112e213c5`
 - 契約: [Location Resolver / Source Resolver / Regional Index Loader 契約 v0.1](location-resolver-contract-v0.1.md) 第4章（IL-1〜IL-17）。設計: [全国対応の設計 v0.1](../architecture/nationwide-location-index-design-v0.1.md) 第6章 方式D・9.3〜9.5節・第14〜15章
-- 計測の記録: [loader-4n4-summary.json](../research/nationwide-v0.1/loader-4n4-summary.json)（MiB は 2²⁰ バイト）
+- 改訂: 2026-11-27 Phase 4-N.4.1 — 既存の Provider の準備済みの形状の並列利用の不具合を修正、Loader の監査（`close` と利用中の Session、オープンの失敗の共有）を修正（第11章）
+- 計測の記録: [loader-4n4-summary.json](../research/nationwide-v0.1/loader-4n4-summary.json)、Phase 4-N.4.1 の再現と比較 [prepared-geometry-4n41-summary.json](../research/nationwide-v0.1/prepared-geometry-4n41-summary.json)（MiB は 2²⁰ バイト）
 - 資源の設定: [`conf/common/location-resources.json`](../../conf/common/location-resources.json)（定義・型・範囲・既定値、**OWNER承認待ち**）、環境の値のサンプル [`env/samples/`](../../env/samples/)
 
 ## 1. 責務
@@ -348,9 +349,9 @@ loader.close()
 | L-10 | cgroup の `memory.current`・`memory.peak` は索引のページキャッシュ（`file`）を含む。監視は `anon`・RSS で見る | 運用の監視項目 |
 | L-11 | VPS（x86_64・低速ディスク）、実際の全国データ（47都道府県の実データ）での計測は未実施。合成ソースは同じ形状の複製 | 実データの登録時 |
 | L-12 | 多数のソースに地点が散らばると、接続の作り直しが多い（47ソース・接続24で、10分に約44万回）。結果・メモリには影響しない（8.6節で RSS は一定）が、飽和時の応答時間を延ばす。現在の登録（津波1ソース）では起きない | ソースが増えたら `loader.max_connections` を環境の値で増やす（接続あたり約0.75MiB）。必要なら接続をソース間で使い回す方式を検討 |
-| L-13 | 既存の Provider の準備済みの形状の同時の初回利用によるヒープ破損・ハング（9.1節） | OWNER 判断で修正（洪水・津波・住所） |
+| L-13 | 既存の Provider の準備済みの形状の同時の初回利用によるヒープ破損・ハング（9.1節） | **Phase 4-N.4.1 で修正**（11.1節） |
 
-### 9.1 既存の不具合の発見（**サービスに影響。本工程では修正していない**）
+### 9.1 既存の不具合の発見（サービスに影響。**Phase 4-N.4.1 で修正済み、11.1節**）
 
 MB-6 の準備中に、Location API（住所＋洪水）と Loader を同じプロセスで並列に動かすと、プロセスが glibc のヒープ破損の検査で異常終了した（`tcache_thread_shutdown(): unaligned tcache chunk detected`、`corrupted size vs. prev_size`、Segmentation fault）。
 
@@ -362,7 +363,7 @@ MB-6 の準備中に、Location API（住所＋洪水）と Loader を同じプ�
 
 ## 10. 次工程（4-N.5 津波Providerの切替）への引継ぎ
 
-0. **先に 9.1節の不具合の修正（洪水・津波の `_Region`）を OWNER が判断する**。4-N.5 で津波Providerを切り替えると津波の `_Region` はなくなるが、洪水の `_Region` は 4-N.6 まで残る。
+0. 9.1節の不具合は Phase 4-N.4.1 で修正した（11.1節）。4-N.5 以降も、共有する形状に `shapely.prepare` を使う場合は同じ鍵で守る（テスト `test_prepared_geometry_lock.py` が検査する）。
 1. **OWNER の承認が先**: `conf/common/location-resources.json` の既定値（第6章、`status: proposed_pending_owner_approval`）、余裕の比率 `r`（O-10）、待ちの超過の応答の表し方（O-11）。
 2. 津波Providerの起動時: v0.2 索引を `tsunami build-v2` で作り、登録（`tsunami_sources`）と v0.2 の `meta.registration`・原典ZIPの SHA-256 を照合（現在の v0.1 と同じ照合を v0.2 の meta で行う）、`layout.describe` ではなく**照合済みの `IndexRef`** を Source Resolver の `SourceEntry.index` に入れ、`loader.prepare(refs)` で開いて検査する。照合に失敗したら起動しない。
 3. リクエスト時: Orchestrator の期限（2秒）の残りを `deadline` に渡す。`Location Resolver → Source Resolver → loader.session(選んだソースの IndexRef) → candidates → ComponentIndex → attributes`。属性は `attributes` の `depth_label`・`kind`（現在の `self._attrs` の代わり）。`LoaderError` は、そのセクションの `error`（`provider_failed` か新しい理由かは O-11）。`no_match` にしない。
@@ -370,3 +371,65 @@ MB-6 の準備中に、Location API（住所＋洪水）と Loader を同じプ�
 5. コンテナ: 現在のイメージ（`deploy/app/Dockerfile`）は `conf/common/` を含まない（Loader を使う Provider がまだないため変えていない）。4-N.5 で `conf/common` をイメージに入れ、`env/` の環境の値をマウントする。
 6. 計測: M-1・M-3（本書第8章の方法、`loader_measure run` / `mbase`）。4-N.5 の構成の `M_base` は、洪水がまだ全件メモリのため大きい（第8章）。
 7. 4-N.6（洪水）に向けて: 洪水の地点ごとの候補のWKBは最大23.2MB（第8章 MB-3）で、`R_transient` と1GBのコンテナの成立性を左右する。判定保留の巨大な構成（WKB 5.8MB）も展開している（Engine が `bounds` しか使わないため、外接矩形だけを渡す方法は Engine の契約の追加として 4-N.6 で検討）。
+
+## 11. Phase 4-N.4.1 安定化・監査（2026-11-27、基準 `83586f8`）
+
+### 11.1 準備済みの形状の並列利用（9.1節の修正）
+
+**原因**: GEOS は準備済み（`shapely.prepare`）の形状の内部の索引（点の所在の索引・辺の距離の索引など）を、**演算の種類と経路ごとに、最初に使われたときに作る**。共有した形状を複数のスレッドが同時に初めて使うと、同じ索引を同時に作り、ヒープが壊れる・ハングする・メモリを使い果たす。shapely のドキュメントはスレッド安全性を記載していない。
+
+**対象**（製品のコードで、共有する形状を `prepare` する所はこの3か所だけ。テストで検査）: `flood_provider._Region.relation`、`tsunami_provider._Region.relation`、`n03_municipality.N03Municipalities.locate`（住所）。`flood.verify` の `prepare` は1スレッドのオフラインの検査で対象外。
+
+**修正前の再現**（1GB / 2GB のコンテナ、`-X faulthandler`）:
+
+| 試験 | 修正前 |
+|---|---|
+| 最小の再現 `research.prepared_race --mode prepared`（N03 の結合、16スレッド） | ハング（25分、13スレッドが `dwithin`・`contains` の中で停止）・異常終了 |
+| 製品のクラスを反復ごとに作り直し16スレッドで初回利用（洪水・津波の `_Region`、`N03Municipalities`）、30反復 × 6回 | **6/6 失敗**（Segmentation fault 5、ハング 1） |
+| Location API（住所＋洪水＋津波、現行の構成）を起動し、直後に32スレッドで計1,280要求、12回 | **12/12 強制終了**（`OOMKilled=true`。起動だけなら最大 RSS 644MiB で正常） |
+
+**対策の比較**（最小の再現、各4回、16スレッド × 40反復、1回の呼出しの中央値 / p95）:
+
+| 方式 | 結果 | 時間 | 評価 |
+|---|---|---|---|
+| 単純な事前利用（内側の1点だけ） | 4/4 生存 | 0.02 / **80ms** | p95 が高いのは、他の経路の索引がまだ並列の初回利用で作られているため。**不完全（偶然の生存）** |
+| 全経路の点で事前利用（内側・中央・境界の外・外接矩形の外） | 4/4 | 0.02〜0.07 / 1.5〜2.2ms | 選んだ点の経路だけを保証。GEOS の内部の経路に依存し、壊れやすい |
+| `prepare` をやめる | 2/2 | 2.7 / 20ms | 安全だが約100倍遅い（N03 の結合は約48万頂点） |
+| **鍵で1スレッドずつ使う（採用）** | 4/4 | 1.8 / 150ms（16スレッドの同時の集中時） | GEOS が何をいつ作るかによらず安全。判定の述語は同じで結果は変わらない |
+
+**修正**: 3つのクラスに `threading.Lock` を1つずつ持たせ、準備済みの形状を使う処理（`relation` の本体、`locate` の R-tree の検索と判定）を鍵の中で行う（計3ファイル、各数行）。判定の規則・形状・`prepare` 自体は変えていない。
+
+**修正後の検証**:
+
+| 試験 | 修正後 |
+|---|---|
+| 製品のクラス、30反復 × 12回（2系統の並列） | **12/12 正常**、各地点の答えは全スレッド・全反復で1つ |
+| Location API の起動直後の32スレッド、12回 | **12/12 正常**、計15,360要求すべて HTTP 200。最大 RSS 817〜842MiB（準備済みの索引が1回だけ作られる） |
+| 既存の回帰テスト（洪水・津波・住所・Location API を含む全件） | 1,433 passed・3 skipped |
+| 追加のテスト `test_prepared_geometry_lock.py`（5件） | 3つのクラスで、準備済みの形状の全利用が鍵の中であること（記録する鍵と AST の検査）、答えが同じこと、他の製品のモジュールが共有する形状を `prepare` しないこと |
+
+- 鍵による直列化の費用: 鍵の中の処理は温まった後で1回 約0.02ms。起動直後の最初の利用だけ、1つのスレッドが索引を作る間（最大で約0.1〜0.2秒）、他は待つ。
+- 注意（予算）: 準備済みの索引は**最初の要求で作られる**ため、起動直後の `M_base`（MB-1）には入らない。MB-6（8.7節、最大 669.5MiB）は最初の要求の後から計測しているので含む。現行の全構成（住所＋洪水＋津波）では最大 RSS が約840MiB になる。
+
+### 11.2 Regional Index Loader の監査
+
+| No | 観点 | 監査の結果 | 対応 |
+|---|---|---|---|
+| A-1 | 利用中の Session と `loader.close()` の競合 | **問題あり**: `close()` が参照中のハンドルも閉じ、閉じた後も新しい Session が索引を開き直せた | 修正: `close()` 後の新しい Session・ハンドルは `LoaderError("loader_closed")`。参照のないハンドルはすぐ閉じ、参照中のものは最後の Session の終了時に閉じる（その間の候補の取得は有効）。テスト `test_close_refuses_new_sessions_and_keeps_active_ones_valid` |
+| A-2 | single-flight の例外時の解放 | 形状の読込み: 失敗で鍵を解放し、待つ側すべてが誤りを受け取り、再度読める（テストを追加して確認、修正不要）。索引のオープン: 解放は正しいが、**同じ例外オブジェクトを複数のスレッドで送出**していた（traceback が混ざる） | 修正: 待つ側ごとに新しい例外を作る。テスト2件 |
+| A-3 | キャッシュに入らない形状のメモリ | その Session の予約に計上され、Session の終了で返す。**呼出し側が Session の後も候補を保持すると、生きているメモリが計上から外れる**（契約に未記載だった） | `Session.candidates` の契約に「候補とそこから作ったもの（Engine の索引など）は Session の中だけで使う」と明記。4-N.5 の Provider はこれを守る（属性の読込みも Session の中） |
+| A-4 | 一時メモリ予約の過不足 | 予約は読む前に、ない形状は `k × WKB + 固定分`、ある形状は固定分。キャッシュに入った分だけ予約を戻す。待つ側が共有の結果を受けた場合も自分の予約で数える（二重に戻さない）。全試験で終了時 `used = 0`、MB-6・C-6 で枠を超えない。過大: 固定分 1,024B は実測（約400B）より大きい（安全側） | 変更なし |
+| A-5 | 索引世代の切替中の整合性 | 1 Session で同じソースの世代は1つ（2つ渡すと拒否）、キャッシュの鍵に世代、旧世代は参照中に閉じない。並行の切替の試験（契約テスト・C-5）で混在0 | 変更なし |
+| A-6 | 多数同時アクセス時の待機・タイムアウト | 待ちはすべて `min(設定の待ち, 要求の残り時間)` で上限つき（検索の枠・オープン・予約・接続・形状の読込みの single-flight・ハンドル数の上限）。枠と予約は到着順。期限切れは開始前に `LoaderBusy`。SQLite の処理は期限で中断 | 変更なし |
+| A-7 | 資源の上限を超えたときの不完全な成功の禁止 | `candidates` は全ソースを読み終えてから返し、途中の上限・失敗は例外。`attributes` は1件でも欠ければ例外。Session の終了で固定・予約・参照を必ず返す（例外時も） | 変更なし |
+
+その他の確認: Session は1リクエスト1スレッド（スレッド間で共有しない、契約どおり）。`stats()` は鍵なしで読む参考値。`_verified`（SHA-256 の計算済みの記録）はファイルの数で上限がある。
+
+### 11.3 未解決事項（Phase 4-N.4.1 の時点）
+
+- 資源の設定 `conf/common/location-resources.json` は**OWNER 承認待ちの案のまま**（`status: proposed_pending_owner_approval`。本工程で変更していない）。
+- 9章の L-1〜L-12 は未解決のまま。L-13 は修正済み。
+- 鍵による直列化は、1つの地域（洪水・津波のソースごと、住所の N03 全体）の判定を1スレッドずつにする。現在の負荷では無視できるが、住所の N03 の判定は全要求で共有の鍵を通る。処理量の評価は 4-N.7（住所を Location Resolver へ移す）で行う。
+- GEOS の準備済みの形状が、索引の作成後の読取りだけなら並列でも安全かは確かめていない（鍵で並列にしないので結果に影響しない）。
+- Codex の独立監査（V-N2）に渡す対象: 本書第2〜5章・11章、`tests/contract/test_regional_index_loader.py`（38件）・`test_prepared_geometry_lock.py`（5件）、再現の道具 `research.prepared_race`（5方式）・`research.loader_compare`・`research.loader_measure`。
+

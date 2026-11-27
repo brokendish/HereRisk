@@ -1,0 +1,443 @@
+{
+ "phase": "4-N.4.1",
+ "measured_at": "2026-11-27",
+ "base_commit": "83586f8792b2ac3dd1a421f9fcbede844fcd9be8",
+ "environment": "docker hererisk-app:local (Python 3.14.3, shapely 2.2.0, GEOS 3.14.1), aarch64 Linux on Mac; -X faulthandler",
+ "minimal_repro (research.prepared_race, Tokyo N03 union, 16 threads x 40 iterations)": {
+  "prepared (before)": [
+   {
+    "run": 1,
+    "exit": "hang 25 min, killed; 13 threads inside dwithin / contains"
+   }
+  ],
+  "warm_simple": [
+   {
+    "run": 1,
+    "exit": "0",
+    "mode": "warm_simple",
+    "iterations": 40,
+    "survived": true,
+    "call_ms_median": 0.019,
+    "call_ms_p95": 80.068
+   },
+   {
+    "run": 2,
+    "exit": "0",
+    "mode": "warm_simple",
+    "iterations": 40,
+    "survived": true,
+    "call_ms_median": 0.02,
+    "call_ms_p95": 84.247
+   },
+   {
+    "run": 3,
+    "exit": "0",
+    "mode": "warm_simple",
+    "iterations": 40,
+    "survived": true,
+    "call_ms_median": 0.019,
+    "call_ms_p95": 58.596
+   },
+   {
+    "run": 4,
+    "exit": "0",
+    "mode": "warm_simple",
+    "iterations": 40,
+    "survived": true,
+    "call_ms_median": 0.022,
+    "call_ms_p95": 72.243
+   }
+  ],
+  "warm_all": [
+   {
+    "run": 1,
+    "exit": "0",
+    "mode": "warm_all",
+    "iterations": 40,
+    "survived": true,
+    "call_ms_median": 0.021,
+    "call_ms_p95": 1.549
+   },
+   {
+    "run": 2,
+    "exit": "0",
+    "mode": "warm_all",
+    "iterations": 40,
+    "survived": true,
+    "call_ms_median": 0.035,
+    "call_ms_p95": 1.818
+   },
+   {
+    "run": 3,
+    "exit": "0",
+    "mode": "warm_all",
+    "iterations": 40,
+    "survived": true,
+    "call_ms_median": 0.051,
+    "call_ms_p95": 1.865
+   },
+   {
+    "run": 4,
+    "exit": "0",
+    "mode": "warm_all",
+    "iterations": 40,
+    "survived": true,
+    "call_ms_median": 0.07,
+    "call_ms_p95": 2.157
+   }
+  ],
+  "locked": [
+   {
+    "run": 1,
+    "exit": "0",
+    "mode": "locked",
+    "iterations": 40,
+    "survived": true,
+    "call_ms_median": 1.785,
+    "call_ms_p95": 151.606
+   },
+   {
+    "run": 2,
+    "exit": "0",
+    "mode": "locked",
+    "iterations": 40,
+    "survived": true,
+    "call_ms_median": 2.082,
+    "call_ms_p95": 173.471
+   },
+   {
+    "run": 3,
+    "exit": "0",
+    "mode": "locked",
+    "iterations": 40,
+    "survived": true,
+    "call_ms_median": 1.452,
+    "call_ms_p95": 132.118
+   },
+   {
+    "run": 4,
+    "exit": "0",
+    "mode": "locked",
+    "iterations": 40,
+    "survived": true,
+    "call_ms_median": 1.756,
+    "call_ms_p95": 142.916
+   }
+  ],
+  "unprepared": [
+   {
+    "run": 1,
+    "exit": "0",
+    "mode": "unprepared",
+    "iterations": 10,
+    "survived": true,
+    "call_ms_median": 2.726,
+    "call_ms_p95": 19.727
+   },
+   {
+    "run": 2,
+    "exit": "0",
+    "mode": "unprepared",
+    "iterations": 10,
+    "survived": true,
+    "call_ms_median": 2.869,
+    "call_ms_p95": 19.94
+   }
+  ]
+ },
+ "product_classes (fresh flood/tsunami _Region + N03Municipalities per iteration, 16 threads x 30 iterations)": {
+  "before (83586f8)": [
+   {
+    "run": 1,
+    "exit": "139",
+    "stderr_first_line": "Fatal Python error: Segmentation fault"
+   },
+   {
+    "run": 2,
+    "exit": "137(hang)"
+   },
+   {
+    "run": 3,
+    "exit": "139",
+    "stderr_first_line": "Fatal Python error: Segmentation fault"
+   },
+   {
+    "run": 4,
+    "exit": "139",
+    "stderr_first_line": "Fatal Python error: Segmentation fault"
+   },
+   {
+    "run": 5,
+    "exit": "139",
+    "stderr_first_line": "Fatal Python error: Segmentation fault"
+   },
+   {
+    "run": 6,
+    "exit": "139",
+    "stderr_first_line": "Fatal Python error: Segmentation fault"
+   }
+  ],
+  "after (lock)": [
+   {
+    "run": 1,
+    "exit": "0",
+    "iterations": 30,
+    "survived": true,
+    "distinct_answers_per_point": 6,
+    "points": 6
+   },
+   {
+    "run": 2,
+    "exit": "0",
+    "iterations": 30,
+    "survived": true,
+    "distinct_answers_per_point": 6,
+    "points": 6
+   },
+   {
+    "run": 3,
+    "exit": "0",
+    "iterations": 30,
+    "survived": true,
+    "distinct_answers_per_point": 6,
+    "points": 6
+   },
+   {
+    "run": 4,
+    "exit": "0",
+    "iterations": 30,
+    "survived": true,
+    "distinct_answers_per_point": 6,
+    "points": 6
+   },
+   {
+    "run": 5,
+    "exit": "0",
+    "iterations": 30,
+    "survived": true,
+    "distinct_answers_per_point": 6,
+    "points": 6
+   },
+   {
+    "run": 6,
+    "exit": "0",
+    "iterations": 30,
+    "survived": true,
+    "distinct_answers_per_point": 6,
+    "points": 6
+   },
+   {
+    "run": 1,
+    "exit": "0",
+    "iterations": 30,
+    "survived": true,
+    "distinct_answers_per_point": 6,
+    "points": 6
+   },
+   {
+    "run": 2,
+    "exit": "0",
+    "iterations": 30,
+    "survived": true,
+    "distinct_answers_per_point": 6,
+    "points": 6
+   },
+   {
+    "run": 3,
+    "exit": "0",
+    "iterations": 30,
+    "survived": true,
+    "distinct_answers_per_point": 6,
+    "points": 6
+   },
+   {
+    "run": 4,
+    "exit": "0",
+    "iterations": 30,
+    "survived": true,
+    "distinct_answers_per_point": 6,
+    "points": 6
+   },
+   {
+    "run": 5,
+    "exit": "0",
+    "iterations": 30,
+    "survived": true,
+    "distinct_answers_per_point": 6,
+    "points": 6
+   },
+   {
+    "run": 6,
+    "exit": "0",
+    "iterations": 30,
+    "survived": true,
+    "distinct_answers_per_point": 6,
+    "points": 6
+   }
+  ]
+ },
+ "location_api_startup_burst (address + flood + tsunami, 32 threads x 40 requests right after start, 1 GB)": {
+  "before (83586f8)": [
+   {
+    "run": 1,
+    "exit": "137"
+   },
+   {
+    "run": 2,
+    "exit": "137"
+   },
+   {
+    "run": 3,
+    "exit": "137"
+   },
+   {
+    "run": 4,
+    "exit": "137"
+   },
+   {
+    "run": 5,
+    "exit": "137"
+   },
+   {
+    "run": 6,
+    "exit": "137"
+   },
+   {
+    "run": 7,
+    "exit": "137"
+   },
+   {
+    "run": 8,
+    "exit": "137"
+   },
+   {
+    "run": 9,
+    "exit": "137"
+   },
+   {
+    "run": 10,
+    "exit": "137"
+   },
+   {
+    "run": 11,
+    "exit": "137"
+   },
+   {
+    "run": 12,
+    "exit": "137"
+   }
+  ],
+  "before_start_only": {
+   "exit": 0,
+   "OOMKilled": false,
+   "maxrss_mib": 644
+  },
+  "before_with_burst_inspected": {
+   "exit": 137,
+   "OOMKilled": true
+  },
+  "after (lock)": [
+   {
+    "run": 1,
+    "exit": "0",
+    "codes": {
+     "200": 1280
+    },
+    "burst_s": 4.92
+   },
+   {
+    "run": 2,
+    "exit": "0",
+    "codes": {
+     "200": 1280
+    },
+    "burst_s": 2.67
+   },
+   {
+    "run": 3,
+    "exit": "0",
+    "codes": {
+     "200": 1280
+    },
+    "burst_s": 2.67
+   },
+   {
+    "run": 4,
+    "exit": "0",
+    "codes": {
+     "200": 1280
+    },
+    "burst_s": 2.31
+   },
+   {
+    "run": 5,
+    "exit": "0",
+    "codes": {
+     "200": 1280
+    },
+    "burst_s": 2.9
+   },
+   {
+    "run": 6,
+    "exit": "0",
+    "codes": {
+     "200": 1280
+    },
+    "burst_s": 2.46
+   },
+   {
+    "run": 7,
+    "exit": "0",
+    "codes": {
+     "200": 1280
+    },
+    "burst_s": 3.19
+   },
+   {
+    "run": 8,
+    "exit": "0",
+    "codes": {
+     "200": 1280
+    },
+    "burst_s": 2.63
+   },
+   {
+    "run": 9,
+    "exit": "0",
+    "codes": {
+     "200": 1280
+    },
+    "burst_s": 3.14
+   },
+   {
+    "run": 10,
+    "exit": "0",
+    "codes": {
+     "200": 1280
+    },
+    "burst_s": 2.43
+   },
+   {
+    "run": 11,
+    "exit": "0",
+    "codes": {
+     "200": 1280
+    },
+    "burst_s": 1.78
+   },
+   {
+    "run": 12,
+    "exit": "0",
+    "codes": {
+     "200": 1280
+    },
+    "burst_s": 2.03
+   }
+  ],
+  "after_maxrss_mib": [
+   842,
+   817,
+   840
+  ]
+ }
+}

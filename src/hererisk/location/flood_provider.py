@@ -66,14 +66,18 @@ class _Region:
         self.edge = self.geom.boundary
         shapely.prepare(self.geom)
         shapely.prepare(self.edge)
+        # GEOS builds a prepared geometry's indexes lazily, per operation, on first use; two threads doing
+        # that at once corrupt the heap (Phase 4-N.4.1). The prepared geometries are used one thread at a time
+        self._lock = threading.Lock()
 
     def relation(self, pt: Any, lat: float) -> str | None:
         tol = _tol_deg(lat)
-        if not shapely.dwithin(self.geom, pt, tol):
-            return None
-        if self.geom.contains(pt) and not shapely.dwithin(self.edge, pt, tol):
-            return "inside"
-        return "boundary"
+        with self._lock:
+            if not shapely.dwithin(self.geom, pt, tol):
+                return None
+            if self.geom.contains(pt) and not shapely.dwithin(self.edge, pt, tol):
+                return "inside"
+            return "boundary"
 
 
 _COLUMNS = "zone_ref, reason, product_ref, river_code, river_name, manager, depth_class"

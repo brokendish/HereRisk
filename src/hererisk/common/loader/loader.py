@@ -97,6 +97,7 @@ class RegionalIndexLoader:
         self._handles: OrderedDict[tuple[str, str], IndexHandle] = OrderedDict()
         self._opening: dict[tuple[str, str], _Opening] = {}
         self._verified: dict[tuple, str] = {}             # file identity -> SHA-256 already computed
+        self._closed = False                               # close(): no new handle; referenced ones close at 0
         self.search_slots = Slots(settings.max_concurrent, "search")
         self.open_slots = Slots(settings.max_concurrent_opens, "open")
         self.budget = ByteBudget(settings.transient_budget_bytes)
@@ -167,6 +168,8 @@ class RegionalIndexLoader:
         key = ref.key
         while True:
             with self._lock:
+                if self._closed:
+                    raise LoaderError("loader_closed")
                 h = self._handles.get(key)
                 if h is not None:
                     if (Path(h.ref.path), h.ref.sha256, h.ref.index_format) != (Path(ref.path), ref.sha256, ref.index_format):
@@ -182,8 +185,8 @@ class RegionalIndexLoader:
             if not owner:
                 if not op.done.wait(remaining(deadline, self.settings.open_wait_s)):
                     raise LoaderBusy("index_open_busy")
-                if op.error is not None:
-                    raise op.error
+                if op.error is not None:              # a new exception per waiter (not one object in N threads)
+                    raise type(op.error)(op.error.reason)
                 continue
             try:
                 self.open_slots.acquire(remaining(deadline, self.settings.open_wait_s))
@@ -233,7 +236,7 @@ class RegionalIndexLoader:
 
     def _close_locked(self, h: IndexHandle) -> None:
         h.closed = True
-        del self._handles[h.key]
+        self._handles.pop(h.key, None)
         self.pool.close_handle(h)
         self.cache.drop_where(lambda k, key=h.key: k[:2] == key)
         self.counters["closes"] += 1
@@ -244,6 +247,8 @@ class RegionalIndexLoader:
             if h.refs < 0:
                 raise RuntimeError("handle released more than acquired")
             h.last_used = time.monotonic()
+            if self._closed and h.refs == 0 and not h.closed:
+                self._close_locked(h)                  # the last session of a closed loader ends
             self._lock.notify_all()
 
     def prepare(self, refs: Iterable[layout.IndexRef], *, deadline_s: float = 600.0) -> None:
@@ -268,9 +273,13 @@ class RegionalIndexLoader:
             return len(hs)
 
     def close(self) -> None:
+        """No new session or handle afterwards (``loader_closed``). Unreferenced handles close now; a
+        handle a running session still uses stays valid and closes when that session ends."""
         with self._lock:
-            for h in list(self._handles.values()):
+            self._closed = True
+            for h in [h for h in self._handles.values() if h.refs == 0]:
                 self._close_locked(h)
+            self._lock.notify_all()
         self.pool.close_all()
 
     # --- searches -----------------------------------------------------------------------------------
@@ -389,7 +398,11 @@ class Session:
 
     def candidates(self, x: float, y: float) -> list[Candidate]:
         """Every component of every source whose exact bounding box holds (x, y), with its parsed geometry.
-        Raises LoaderError (Busy / Limit / IndexUnavailable / read_failed / memory); never a partial list."""
+        Raises LoaderError (Busy / Limit / IndexUnavailable / read_failed / memory); never a partial list.
+
+        The candidates (and anything built from them, e.g. the engine's index) are valid only inside the
+        session: their memory is counted in this session's reservation or kept pinned in the cache until
+        the session ends. Keeping them after the session would hold memory the budget no longer counts."""
         if not self._handles:
             raise LoaderError("session_not_open")
         if not all(type(v) in (int, float) and math.isfinite(v) for v in (x, y)):

@@ -21,6 +21,7 @@ from __future__ import annotations
 import io
 import json
 import math
+import threading
 import re
 import zipfile
 from pathlib import Path
@@ -109,6 +110,9 @@ class N03Municipalities:
         shapely.prepare(self._geoms)
         shapely.prepare(self._edges)
         self._tree = shapely.STRtree(self._geoms)
+        # the prepared geometries are used one thread at a time: GEOS builds their indexes lazily on first
+        # use, and a concurrent first use corrupts the heap (Phase 4-N.4.1)
+        self._lock = threading.Lock()
 
     def is_unassigned(self, code: str) -> bool:
         return code.endswith(UNASSIGNED_CODE_SUFFIX)
@@ -117,12 +121,13 @@ class N03Municipalities:
         point = shapely.Point(lon, lat)                       # GeoJSON axis order: x = lon, y = lat
         # tolerance in degrees; the longitude scale is the smaller one, so this is never too narrow
         tol = BOUNDARY_TOLERANCE_M / (111320.0 * max(0.01, math.cos(math.radians(lat))))
-        near = self._tree.query(point, predicate="dwithin", distance=tol)
-        if len(near) == 0:
-            return "outside", None
-        near_codes = sorted(self._codes[i] for i in near)
-        if len(near) == 1:
-            i = int(near[0])
-            if self._geoms[i].contains(point) and not shapely.dwithin(self._edges[i], point, tol):
-                return "inside", self._codes[i]
+        with self._lock:
+            near = self._tree.query(point, predicate="dwithin", distance=tol)
+            if len(near) == 0:
+                return "outside", None
+            near_codes = sorted(self._codes[i] for i in near)
+            if len(near) == 1:
+                i = int(near[0])
+                if self._geoms[i].contains(point) and not shapely.dwithin(self._edges[i], point, tol):
+                    return "inside", self._codes[i]
         return "ambiguous", near_codes

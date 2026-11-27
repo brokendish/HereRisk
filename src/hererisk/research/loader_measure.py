@@ -438,9 +438,9 @@ def soak(d: Path, count: int, pts_file: Path, seconds: float, threads: int, cach
     if server_regions:
         from hererisk.location import server
         srv = server.build_server("127.0.0.1", 0, address_regions=server_regions, flood_index=flood_index)
-        # one request before the threads: the providers' prepared region geometries (flood / tsunami _Region,
-        # shapely.prepare) crash the process when their first use is concurrent (pre-existing, Phase 4-N.4
-        # report). This warm-up is the measurement's workaround only; the providers are not changed here
+        # one request before the threads, as in the Phase 4-N.4 MB-6 run: the providers' prepared geometries
+        # crashed on a concurrent first use (fixed in Phase 4-N.4.1 by a lock in each owner); kept so that
+        # the measurement stays comparable with the recorded MB-6
         srv.location_api.handle("GET", "/api/v1/location", "lat=35.68&lon=139.76")
     if real_index:
         refs = [layout.describe(real_index)]
