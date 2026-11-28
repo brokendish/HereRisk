@@ -198,13 +198,13 @@ class RegionalIndexLoader:
             except LoaderError as exc:
                 self._count("open_failures")
                 with self._lock:
-                    del self._opening[key]
+                    self._opening.pop(key, None)
                 op.error = exc
                 op.done.set()
                 raise
             except BaseException:
                 with self._lock:
-                    del self._opening[key]
+                    self._opening.pop(key, None)
                 op.error = LoaderError("index_open_failed")
                 op.done.set()
                 raise
@@ -222,10 +222,11 @@ class RegionalIndexLoader:
             if self._closed:
                 raise LoaderError("loader_closed")
             now = time.monotonic()
-            for h in [h for h in self._handles.values() if h.refs == 0 and now - h.last_used > self.settings.idle_close_s]:
-                self._close_locked(h)
+            # ``idle`` / ``victim``, never ``h``: rebinding ``h`` here registered a closed handle (V-N2-01)
+            for idle in [o for o in self._handles.values() if o.refs == 0 and now - o.last_used > self.settings.idle_close_s]:
+                self._close_locked(idle)
             while len(self._handles) >= self.settings.max_open_indexes:
-                victim = next((h for h in self._handles.values() if h.refs == 0), None)
+                victim = next((o for o in self._handles.values() if o.refs == 0), None)
                 if victim is not None:
                     self._close_locked(victim)
                     continue
@@ -235,9 +236,9 @@ class RegionalIndexLoader:
                 self._lock.wait(left)
                 if self._closed:                       # close() notifies: end the wait now
                     raise LoaderError("loader_closed")
+            self._opening.pop(h.key, None)
             h.refs = 1
-            self._handles[h.key] = h
-            del self._opening[h.key]
+            self._handles[h.key] = h               # last: nothing after it can fail with h registered
 
     def _close_locked(self, h: IndexHandle) -> None:
         h.closed = True
@@ -435,9 +436,8 @@ class Session:
         for h, rows in per_source:
             for r in rows:
                 key = (h.ref.source_id, h.ref.generation, r.feature_ref)
-                g = L.cache.pin(key)
+                g = L.cache.pin(key, self._pins)            # pinned and recorded together (V-N2-02)
                 if g is not None:
-                    self._pins.append(key)
                     need += s.expansion_fixed_bytes             # the engine entry and result of a cached one
                 else:
                     need += s.expanded_bytes(r.wkb_bytes)
@@ -467,9 +467,8 @@ class Session:
                     if row is None or len(row[0]) != n:
                         raise LoaderError("read_failed")
                     return shapely.from_wkb(row[0])
-                g, cached = L.cache.load(key, cost, read, self._wait())
+                g, cached = L.cache.load(key, cost, read, self._wait(), self._pins)
                 if cached:
-                    self._pins.append(key)
                     self._unreserve(cost - s.expansion_fixed_bytes)   # its bytes are now the cache's
                 plan[i] = (h, r, g)
         except sqlite3.Error as exc:

@@ -234,22 +234,32 @@ class _Entry:
 
 
 class _Flight:
-    __slots__ = ("done", "value", "failed")
+    __slots__ = ("done", "value", "failed", "reason")
 
     def __init__(self) -> None:
         self.done = threading.Event()
         self.value = None
         self.failed = False
+        self.reason = "read_failed"
 
 
 class GeometryCache:
     """Bounded by ``capacity`` estimated bytes. Values are immutable (shared parsed geometries).
 
-    ``pin(key)``: the cached value pinned, or None. A pinned entry is never evicted; ``unpin`` after use.
-    ``load(key, cost, loader, timeout)``: single-flight. Returns ``(value, cached)``; ``cached`` True means
-    the value is in the cache and pinned for the caller (its bytes are counted here, not in the caller's
+    ``pin(key, pins)``: the cached value pinned, or None. A pinned entry is never evicted; ``unpin`` after use.
+    ``load(key, cost, loader, timeout, pins)``: single-flight. Returns ``(value, cached)``; ``cached`` True
+    means the value is in the cache and pinned for the caller (its bytes are counted here, not in the caller's
     reservation). A value larger than the capacity, or one that cannot be placed because every entry is
     pinned, is returned uncached (the caller keeps it in its own reservation and drops it at the end).
+
+    ``pins``: the caller's list of pinned keys. A pin is recorded in it under the cache lock, together with
+    the pin itself: if recording fails (MemoryError) the pin is undone, so a pin is never held without the
+    caller knowing it must unpin (V-N2-02).
+
+    Failure safety (V-N2-02): the owner of a flight holds it from the parse to the admission; any exception
+    in between (the parse, the admission, an allocation of the bookkeeping) removes the flight, removes a
+    partly admitted entry, recomputes ``used`` / ``pinned`` from the entries, marks the flight failed and
+    wakes every waiter, who raise ``LoaderError`` (``memory`` for a MemoryError). The key can be loaded again.
     """
 
     def __init__(self, capacity: int) -> None:
@@ -268,13 +278,18 @@ class GeometryCache:
     def __len__(self) -> int:
         return len(self._entries)
 
-    def pin(self, key: Hashable) -> Any | None:
+    def _recount_locked(self) -> None:
+        """``used`` / ``pinned`` from the entries themselves (after a failure in the middle of an update)."""
+        self.used = sum(e.cost for e in self._entries.values())
+        self.pinned = sum(e.cost for e in self._entries.values() if e.pins > 0)
+
+    def pin(self, key: Hashable, pins: list | None = None) -> Any | None:
         with self._lock:
             e = self._entries.get(key)
             if e is None:
                 self.stats["misses"] += 1
                 return None
-            self._pin_locked(e)
+            self._pin_for_locked(e, key, pins)
             self._entries.move_to_end(key)
             self.stats["hits"] += 1
             return e.value
@@ -284,25 +299,41 @@ class GeometryCache:
             self.pinned += e.cost
         e.pins += 1
 
+    def _unpin_locked(self, e: _Entry) -> None:
+        e.pins -= 1
+        if e.pins == 0:
+            self.pinned -= e.cost
+
+    def _pin_for_locked(self, e: _Entry, key: Hashable, pins: list | None) -> None:
+        """Pins ``e`` and records ``key`` in the caller's ``pins``: both or neither."""
+        before = e.pins
+        try:
+            self._pin_locked(e)
+            if pins is not None:
+                pins.append(key)
+        except BaseException:
+            e.pins = before
+            self._recount_locked()
+            raise
+
     def unpin(self, key: Hashable) -> None:
         with self._lock:
             e = self._entries.get(key)
             if e is None or e.pins <= 0:
                 raise RuntimeError("unpin of an entry that is not pinned")
-            e.pins -= 1
-            if e.pins == 0:
-                self.pinned -= e.cost
+            self._unpin_locked(e)
 
     def pins(self, key: Hashable) -> int:
         with self._lock:
             e = self._entries.get(key)
             return e.pins if e else 0
 
-    def load(self, key: Hashable, cost: int, loader: Callable[[], Any], timeout: float) -> tuple[Any, bool]:
+    def load(self, key: Hashable, cost: int, loader: Callable[[], Any], timeout: float,
+             pins: list | None = None) -> tuple[Any, bool]:
         with self._lock:
             e = self._entries.get(key)
             if e is not None:
-                self._pin_locked(e)
+                self._pin_for_locked(e, key, pins)
                 self._entries.move_to_end(key)
                 return e.value, True
             flight = self._flights.get(key)
@@ -313,32 +344,38 @@ class GeometryCache:
             if not flight.done.wait(timeout):
                 raise LoaderBusy("geometry_load_busy")
             if flight.failed:
-                raise LoaderError("read_failed")
+                raise LoaderError(flight.reason)       # a new exception per waiter
             with self._lock:
                 self.stats["shared_loads"] += 1
                 e = self._entries.get(key)
                 if e is not None and e.value is flight.value:
-                    self._pin_locked(e)
+                    self._pin_for_locked(e, key, pins)
                     return e.value, True
             return flight.value, False
         try:
             value = loader()
-        except BaseException:
+            with self._lock:
+                self.stats["loads"] += 1
+                cached = self._admit(key, value, cost, pins)
+                flight.value = value
+                self._flights.pop(key, None)       # success: nothing after this can fail with the flight held
+        except BaseException as exc:
             with self._lock:
                 self.stats["load_failures"] += 1
+                if self._entries.pop(key, None) is not None and pins is not None and key in pins:
+                    pins.remove(key)               # the entry was this flight's (no other writer of the key)
+                self._recount_locked()
                 flight.failed = True
-                del self._flights[key]
+                flight.reason = (exc.reason if isinstance(exc, LoaderError)
+                                 else "memory" if isinstance(exc, MemoryError) else "read_failed")
+                flight.value = None
+                self._flights.pop(key, None)
             flight.done.set()
             raise
-        with self._lock:
-            self.stats["loads"] += 1
-            cached = self._admit(key, value, cost)
-            flight.value = value
-            del self._flights[key]
         flight.done.set()
         return value, cached
 
-    def _admit(self, key: Hashable, value: Any, cost: int) -> bool:
+    def _admit(self, key: Hashable, value: Any, cost: int, pins: list | None = None) -> bool:
         if cost > self.capacity or self.pinned + cost > self.capacity:
             self.stats["uncached"] += 1            # too large, or only pinned entries would remain
             return False
@@ -355,8 +392,8 @@ class GeometryCache:
             self.stats["evictions"] += len(victims)
         e = _Entry(value, cost)
         self._entries[key] = e
-        self._pin_locked(e)
         self.used += cost
+        self._pin_for_locked(e, key, pins)
         self.peak = max(self.peak, self.used)
         return True
 

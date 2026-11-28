@@ -3,7 +3,7 @@
 - 状態: **実装済み・製品から未使用**。`hererisk.common.loader`（`layout`・`resources`・`control`・`loader`）、津波の新しい索引 `hererisk.tsunami.index_v2`（`hererisk-tsunami-index-v0.2`）。津波・洪水・住所Provider、Location Resolver、Source Resolver、Location API からは呼び出していない（テストで確認）。津波Providerの切替は Phase 4-N.5（OWNERの承認後）。
 - 作成: 2026-11-27（Claude）。基準コミット `bfa6f4834782ca4afacd4d81debcf9f112e213c5`
 - 契約: [Location Resolver / Source Resolver / Regional Index Loader 契約 v0.1](location-resolver-contract-v0.1.md) 第4章（IL-1〜IL-17）。設計: [全国対応の設計 v0.1](../architecture/nationwide-location-index-design-v0.1.md) 第6章 方式D・9.3〜9.5節・第14〜15章
-- 改訂: 2026-11-27 Phase 4-N.4.1 — 既存の Provider の準備済みの形状の並列利用の不具合を修正、Loader の監査（`close` と利用中の Session、オープンの失敗の共有）を修正（第11章）。2026-11-28 追加補正 — 索引のオープン中の `close()` の競合を修正（11.4節）
+- 改訂: 2026-11-27 Phase 4-N.4.1 — 既存の Provider の準備済みの形状の並列利用の不具合を修正、Loader の監査（`close` と利用中の Session、オープンの失敗の共有）を修正（第11章）。2026-11-28 追加補正 — 索引のオープン中の `close()` の競合を修正（11.4節）。2026-11-28 Phase 4-N.4.2 — Codex V-N2 独立監査の指摘の是正（第12章）
 - 計測の記録: [loader-4n4-summary.json](../research/nationwide-v0.1/loader-4n4-summary.json)、Phase 4-N.4.1 の再現と比較 [prepared-geometry-4n41-summary.json](../research/nationwide-v0.1/prepared-geometry-4n41-summary.json)（MiB は 2²⁰ バイト）
 - 資源の設定: [`conf/common/location-resources.json`](../../conf/common/location-resources.json)（定義・型・範囲・既定値、**OWNER承認待ち**）、環境の値のサンプル [`env/samples/`](../../env/samples/)
 
@@ -446,3 +446,20 @@ MB-6 の準備中に、Location API（住所＋洪水）と Loader を同じプ�
 - 修正後: 2件のテストが PASS（Loader と鍵のテスト45件を20回繰り返し、すべて PASS）。無作為な時点の `close()` 300反復: `close()` の後の検索の成功0、誤りは `loader_closed` だけ、ハング0。各反復の終了時にハンドル・オープン中の記録・接続・一時メモリ予約・形状キャッシュ・検索の枠・オープンの枠はすべて0。
 - 全テスト: 1,435 passed・3 skipped。1回目の全件実行で、無関係の `test_audit_regressions_r2.py::test_normal_and_rejected_operations_release_fds`（プロセス全体の fd 数を比べる。Loader のテストより前に実行される）が1回失敗。単独で3回・再度の全件実行で PASS（既存の不安定さ、本補正と無関係）。
 - 判定・Polygon Engine・Provider・資源の設定（OWNER 承認待ちのまま）は変更していない。
+
+## 12. Phase 4-N.4.2 V-N2 独立監査の指摘の是正（2026-11-28、基準 `b80c65b`）
+
+監査報告: `workspace/reports/V-N2-audit-20261128.md`（Git 管理外。監査証拠は変更していない）。段階ごとに独立した変更・テスト。
+
+### 12.1 第1段階: V-N2-01・V-N2-02（High）
+
+**V-N2-01 アイドル回収でのハンドルの誤登録**
+- 原因: `_insert(self, h, ...)` のアイドル回収の内包・ループが変数 `h` を上書きし、新しいハンドルではなく最後に閉じた旧ハンドルを `refs=1` で登録し、旧鍵の `_opening` の削除で `KeyError`。
+- 修正: 回収の変数を `idle`・`victim` に分けた。登録の順序を「`_opening` から外す → `refs=1` → `_handles` に入れる（最後）」にし、登録の後に失敗する処理を置かない。失敗の経路の `_opening` の削除は `pop(key, None)`。
+- テスト（修正前に失敗）: 回収0・1・3件で新しいソース、旧世代の回収と新しい世代の登録（閉じた世代は復活せず開き直す）、ハンドル数の上限3と9並列のオープン、回収と `close()` の競合。各テストで終了時に `_opening`・枠・予約・pin・参照・閉じたハンドルの残留なし。
+
+**V-N2-02 キャッシュ登録の失敗での single-flight の残留**
+- 原因: flight の後片付けの try が `loader()`（解析）だけを囲み、後の `_admit` の失敗で `_flights[key]` と未通知の `done` が残った。さらに、キャッシュが pin した後に Session の pin の記録（`list.append`）が失敗すると、pin が誰にも外されずに残る経路があった。
+- 修正（`control.GeometryCache`）: flight の所有者は解析から登録・pin・flight の削除までを1つの try で持つ。失敗時は、部分的に登録した要素を外し、`used`・`pinned` を要素から数え直し、flight を失敗にして外し、待つ側全員を起こす（待つ側はそれぞれ新しい `LoaderError`。理由は MemoryError なら `memory`、LoaderError ならその理由、他は `read_failed`）。pin と呼出し側の pin の一覧への記録を同じ鍵の中で行い、記録に失敗したら pin を戻す（`pin(key, pins)`・`load(..., pins)`）。
+- テスト（修正前に失敗）: MemoryError を `_admit`・`_Entry` の作成・pin・登録後の pin の後に注入、待つ側4件が有限時間（1秒未満）で `memory` を受け取る、Session の pin の記録の失敗（読込み時・キャッシュ命中時）。各テストで flight 0、`used`・`pinned` が要素の合計と一致、予約0、注入を外すと同じ形状を再び読めて結果が同じ。
+- 監査の再現スクリプト `independent.py`（読取りのみで実行）: `idle_eviction` は `success`（登録は B のみ、閉じたハンドルなし）、`admission_memory_error` は1回目 `memory`・再試行 `success`・flight 0・pin 0。

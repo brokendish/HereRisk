@@ -703,3 +703,227 @@ def test_close_while_waiting_for_a_free_index_slot_ends_the_wait(two) -> None:
     assert [h["source_id"] for h in loader.handles()] == ["src-a"]
     held.__exit__(None, None, None)
     _assert_nothing_left(loader)
+
+
+# 9. Phase 4-N.4.2 (V-N2-01): idle handles closed while a new one is registered -------------------------
+def _age(loader, *refs, by=601.0):
+    """Makes the handles of ``refs`` look unused for ``by`` seconds (the idle_close_s branch, no waiting)."""
+    for h in loader._handles.values():
+        if any(h.key == r.key for r in refs):
+            h.last_used -= by
+
+
+def _left_after(loader) -> None:
+    assert loader._opening == {} and loader.search_slots.in_use == 0 and loader.open_slots.in_use == 0
+    assert loader.budget.used == 0 and loader.cache.pinned == 0
+    assert all(h["refs"] == 0 for h in loader.handles())
+    assert all(not h.closed for h in loader._handles.values())
+
+
+@pytest.mark.parametrize("idle", [0, 1, 3])
+def test_idle_handles_closed_on_insert_do_not_replace_the_new_handle(tmp_path, idle) -> None:
+    olds = [make_index(tmp_path, f"src-o{i}", "g1", comps([P(box(0, 0))], f"o{i}")) for i in range(3)]
+    new_source = make_index(tmp_path, "src-new", "g1", comps([P(box(0, 0))], "n"))
+    loader = RegionalIndexLoader(settings())
+    loader.prepare(olds)
+    _age(loader, *olds[:idle])
+    x, y = X0 + U / 2, Y0 + U / 2
+    with loader.session([new_source]) as s:
+        assert {c.feature_ref for c in s.candidates(x, y)} == {"n-0"}
+        assert s.generations == {"src-new": "g1"}
+    keys = [(h["source_id"], h["generation"]) for h in loader.handles()]
+    assert ("src-new", "g1") in keys
+    assert sorted(k for k in keys if k[0] != "src-new") == [(f"src-o{i}", "g1") for i in range(idle, 3)]
+    _left_after(loader)
+    loader.close()
+    _assert_nothing_left(loader)
+
+
+def test_idle_old_generation_closed_while_the_new_generation_is_registered(tmp_path) -> None:
+    g1 = make_index(tmp_path, "src-a", "g1", comps([P(box(0, 0))], "g1"))
+    g2 = make_index(tmp_path, "src-a", "g2", comps([P(box(0, 0))], "g2"))
+    loader = RegionalIndexLoader(settings())
+    loader.prepare([g1])
+    _age(loader, g1)
+    assert search(loader, [g2], X0 + U / 2, Y0 + U / 2)["complete"]
+    assert loader.handles() == [{"source_id": "src-a", "generation": "g2", "refs": 0}]
+    _left_after(loader)
+    with loader.session([g1]) as s:                         # the closed generation reopens, not revived
+        assert s.generations == {"src-a": "g1"}
+        assert {c.feature_ref for c in s.candidates(X0 + U / 2, Y0 + U / 2)} == {"g1-0"}
+    assert loader.counters["opens"] == 3 and loader.counters["closes"] == 1
+    _left_after(loader)
+
+
+def test_idle_close_with_the_handle_limit_and_concurrent_opens(tmp_path) -> None:
+    refs = [make_index(tmp_path, f"src-{i}", "g1", comps([P(box(0, 0))], f"s{i}")) for i in range(6)]
+    loader = RegionalIndexLoader(settings(max_open_indexes=3, max_concurrent=8, open_wait_s=1.0, acquire_wait_s=1.0))
+    loader.prepare(refs[:3])
+    _age(loader, *refs[:3])
+    out, errors = [], []
+
+    def run(r):
+        try:
+            out.append(search(loader, [r], X0 + U / 2, Y0 + U / 2)["complete"])
+        except Exception as exc:                            # noqa: BLE001 - any exception is a failure here
+            errors.append(repr(exc))
+    ts = [threading.Thread(target=run, args=(r,)) for r in refs[3:] for _ in range(3)]
+    [t.start() for t in ts]
+    [t.join(5) for t in ts]
+    assert errors == [] and out == [True] * 9
+    assert sorted(h["source_id"] for h in loader.handles()) == ["src-3", "src-4", "src-5"]
+    _left_after(loader)
+    loader.close()
+    _assert_nothing_left(loader)
+
+
+def test_idle_close_racing_close_leaves_nothing(tmp_path, monkeypatch) -> None:
+    old = make_index(tmp_path, "src-old", "g1", comps([P(box(0, 0))], "o"))
+    new = make_index(tmp_path, "src-new", "g1", comps([P(box(0, 0))], "n"))
+    loader = RegionalIndexLoader(settings(open_wait_s=1.0, acquire_wait_s=1.0))
+    loader.prepare([old])
+    _age(loader, old)
+    entered, gate = _gate_open(monkeypatch)
+    caught = []
+
+    def run():
+        try:
+            search(loader, [new], X0 + U / 2, Y0 + U / 2)
+            caught.append("searched")
+        except LoaderError as exc:
+            caught.append(exc.reason)
+    t = threading.Thread(target=run)
+    t.start()
+    assert entered.wait(2)
+    loader.close()
+    gate.set()
+    t.join(3)
+    assert caught == ["loader_closed"]
+    _assert_nothing_left(loader)
+
+
+# 10. Phase 4-N.4.2 (V-N2-02): a failure after the parse, in the cache admission or the pin bookkeeping ----
+class _FailOnce:
+    """Raises MemoryError the first ``times`` calls, then calls the real function."""
+
+    def __init__(self, real, times=1):
+        self.real, self.times, self.calls = real, times, 0
+
+    def __call__(self, *a, **k):
+        self.calls += 1
+        if self.calls <= self.times:
+            raise MemoryError("injected")
+        return self.real(*a, **k)
+
+
+def _cache_consistent(c: GeometryCache) -> None:
+    assert c._flights == {}
+    assert c.used == sum(e.cost for e in c._entries.values())
+    assert c.pinned == sum(e.cost for e in c._entries.values() if e.pins > 0)
+
+
+@pytest.mark.parametrize("where", ["admit", "entry", "pin", "used_counter"])
+def test_a_memory_error_in_cache_admission_frees_the_flight_and_recovers(two, monkeypatch, where) -> None:
+    a, _ = two
+    loader = RegionalIndexLoader(settings())
+    from hererisk.common.loader import control
+    x, y = X0 + U / 2, Y0 + U / 2
+    reference = search(loader, [a], x, y)
+    loader.close()
+    loader = RegionalIndexLoader(settings())
+    c = loader.cache
+    if where == "admit":
+        monkeypatch.setattr(c, "_admit", _FailOnce(c._admit))
+    elif where == "entry":
+        monkeypatch.setattr(control, "_Entry", _FailOnce(control._Entry))
+    elif where == "pin":
+        monkeypatch.setattr(c, "_pin_locked", _FailOnce(c._pin_locked))
+    else:                                                   # after the entry is in the dict: roll it back
+        real_pin = c._pin_locked
+        state = {"n": 0}
+
+        def pin_then_fail(e):
+            real_pin(e)
+            state["n"] += 1
+            if state["n"] == 1:
+                raise MemoryError("injected")
+        monkeypatch.setattr(c, "_pin_locked", pin_then_fail)
+    with pytest.raises(LoaderError) as e:
+        search(loader, [a], x, y)
+    assert e.value.reason == "memory"
+    _cache_consistent(c)
+    assert loader.budget.used == 0 and loader.search_slots.in_use == 0 and c.pinned == 0
+    assert search(loader, [a], x, y) == reference           # the same geometries load again
+    _cache_consistent(c)
+    assert c.pinned == 0 and loader.budget.used == 0
+
+
+def test_waiters_of_a_flight_that_fails_in_admission_end_in_bounded_time() -> None:
+    c = GeometryCache(10_000)
+    started, release = threading.Event(), threading.Event()
+    real_admit = c._admit
+
+    def slow_value():
+        started.set()
+        release.wait(2)
+        return "value"
+
+    def failing_admit(*a):
+        raise MemoryError("injected")
+    c._admit = failing_admit
+    results = []
+
+    def owner():
+        try:
+            c.load("k", 10, slow_value, 2)
+        except MemoryError:
+            results.append("owner:memory")
+
+    def waiter():
+        t0 = time.monotonic()
+        try:
+            c.load("k", 10, lambda: "never", 1.5)
+            results.append("waiter:value")
+        except LoaderError as exc:
+            results.append(f"waiter:{exc.reason}:{time.monotonic() - t0 < 1.0}")
+    t1 = threading.Thread(target=owner)
+    t1.start()
+    started.wait(2)
+    ws = [threading.Thread(target=waiter) for _ in range(4)]
+    [w.start() for w in ws]
+    time.sleep(0.05)
+    release.set()
+    t1.join(3), [w.join(3) for w in ws]
+    assert sorted(results) == ["owner:memory"] + ["waiter:memory:True"] * 4
+    _cache_consistent(c)
+    c._admit = real_admit
+    assert c.load("k", 10, lambda: "ok", 1) == ("ok", True)
+    _cache_consistent(c)
+
+
+@pytest.mark.parametrize("site", ["load", "pin"])
+def test_a_memory_error_recording_a_pin_does_not_leak_the_pin(two, monkeypatch, site) -> None:
+    """The session's pin list cannot grow (MemoryError) after the cache pinned an entry for it."""
+    a, _ = two
+    loader = RegionalIndexLoader(settings())
+    x, y = X0 + U / 2, Y0 + U / 2
+    if site == "pin":
+        search(loader, [a], x, y)                           # cached: the next search pins with cache.pin
+    from hererisk.common.loader import loader as mod
+
+    class FailingList(list):
+        def append(self, v):
+            raise MemoryError("injected")
+    real_init = mod.Session.__init__
+
+    def init(self, *args, **kw):
+        real_init(self, *args, **kw)
+        self._pins = FailingList()
+    monkeypatch.setattr(mod.Session, "__init__", init)
+    with pytest.raises(LoaderError) as e:
+        search(loader, [a], x, y)
+    assert e.value.reason == "memory"
+    monkeypatch.setattr(mod.Session, "__init__", real_init)
+    _cache_consistent(loader.cache)
+    assert loader.cache.pinned == 0 and loader.budget.used == 0 and loader.search_slots.in_use == 0
+    assert search(loader, [a], x, y)["complete"]
