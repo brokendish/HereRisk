@@ -3,7 +3,7 @@
 - 状態: **実装済み・製品から未使用**。`hererisk.common.loader`（`layout`・`resources`・`control`・`loader`）、津波の新しい索引 `hererisk.tsunami.index_v2`（`hererisk-tsunami-index-v0.2`）。津波・洪水・住所Provider、Location Resolver、Source Resolver、Location API からは呼び出していない（テストで確認）。津波Providerの切替は Phase 4-N.5（OWNERの承認後）。
 - 作成: 2026-11-27（Claude）。基準コミット `bfa6f4834782ca4afacd4d81debcf9f112e213c5`
 - 契約: [Location Resolver / Source Resolver / Regional Index Loader 契約 v0.1](location-resolver-contract-v0.1.md) 第4章（IL-1〜IL-17）。設計: [全国対応の設計 v0.1](../architecture/nationwide-location-index-design-v0.1.md) 第6章 方式D・9.3〜9.5節・第14〜15章
-- 改訂: 2026-11-27 Phase 4-N.4.1 — 既存の Provider の準備済みの形状の並列利用の不具合を修正、Loader の監査（`close` と利用中の Session、オープンの失敗の共有）を修正（第11章）。2026-11-28 追加補正 — 索引のオープン中の `close()` の競合を修正（11.4節）。2026-11-28 Phase 4-N.4.2 — Codex V-N2 独立監査の指摘の是正（第12章）
+- 改訂: 2026-11-27 Phase 4-N.4.1 — 既存の Provider の準備済みの形状の並列利用の不具合を修正、Loader の監査（`close` と利用中の Session、オープンの失敗の共有）を修正（第11章）。2026-11-28 追加補正 — 索引のオープン中の `close()` の競合を修正（11.4節）。2026-11-28 Phase 4-N.4.2 — Codex V-N2 独立監査の指摘の是正（第12章）。2026-11-28 Phase 4-N.4.3 — V-N2-R1 の残存 High の是正（第13章）
 - 計測の記録: [loader-4n4-summary.json](../research/nationwide-v0.1/loader-4n4-summary.json)、Phase 4-N.4.1 の再現と比較 [prepared-geometry-4n41-summary.json](../research/nationwide-v0.1/prepared-geometry-4n41-summary.json)（MiB は 2²⁰ バイト）
 - 資源の設定: [`conf/common/location-resources.json`](../../conf/common/location-resources.json)（定義・型・範囲・既定値、**OWNER承認待ち**）、環境の値のサンプル [`env/samples/`](../../env/samples/)
 
@@ -525,3 +525,17 @@ Source Resolver から正式な Provider への接続は行っていない（`in
 - cgroup の current は file を含み 1,019〜1,021MiB（anon 618〜632MiB、file 380〜398MiB）。OOM なし。anon と全体を分けて監視する必要がある。
 - 全テスト: 1,473 passed・3 skipped。
 - 実測値: `docs/research/nationwide-v0.1/memory-4n42-summary.json`。
+
+## 13. Phase 4-N.4.3 V-N2-R1 残存 High の是正（2026-11-28、基準 `e9cae58`）
+
+監査報告: `workspace/reports/V-N2-R1-audit-20261128.md`（Git 管理外。監査証拠は変更していない）。
+
+### 13.1 第1段階: R1-H01 属性のメモリ予約
+
+- 原因: 属性の予約を SQLite の `length()` で数えていた。TEXT の `length()` は最初の NUL までの文字数で、Python へ返す文字列は NUL の後も持つ。監査の再現（`"x\0" + "a" × 2,097,152`、枠 1MiB）は予約 352 バイトで成功し、2,097,195 バイトの文字列を返した。
+- 修正: `octet_length()`（保存されたすべてのバイト。NUL を含む。値を読み込まずに求まる。実測: 8MiB × 20 行で追加のメモリ 0、6ms。`length(CAST(v AS BLOB))` は値を読み込み 8MB のピーク）で数える。SQLite 3.43 以上が必要（Loader の作成時に検査、`sqlite_too_old`。コンテナ 3.46.1、ホスト 3.51.3）。
+- 型の定義: 共通 Loader が受け付ける属性は SQLite の NULL・INTEGER・REAL・TEXT（任意の UTF-8、NUL を含む）・BLOB。現在の正式索引（津波 v0.2）は TEXT と INTEGER だけ。属性は不透明なまま（NUL を拒否・切詰めしない）。
+- 予約（値を読む前、500 → 100 件ごと）: 保持する分 = 行数 × 行の固定（dict の大きさ＋値ごと 80 バイト）＋ 4 × 保存バイト数（Python の文字列は1文字最大4バイト、UTF-8 は1文字1バイト以上）。読込みの間だけ = 最大の行の保存バイト数 × 1（SQLite が組み立てる写し）＋ 64KiB、行を読み終えたら返す。予約できなければ値を読む前に `LoaderLimit`（`transient_budget_exceeded`）/ `LoaderBusy`。読込み中の `MemoryError` は `LoaderError("memory")`（従来は素の MemoryError）。
+- 実測（`load_peak attributes`、1GBのコンテナ、2MiB 級の値）: Python の生存 / 保存バイト ASCII 1.00・NUL 入り 1.00・日本語 0.67・Latin-1 0.50・UCS-4（絵文字1つ）4.00・BLOB 1.00。読込みのピーク / 保存バイト 1.40〜4.81（生存＋最大 0.94）。Loader 経由のピーク / 予約: ASCII・NUL・BLOB 0.38、日本語 0.33、Latin-1 0.29、UCS-4 **0.973**。
+- 準備済みの文の寿命（同時に発見）: Python の `sqlite3` は接続ごとに準備済みの文を最大128個保持し、長さの違う IN の列ごとに別の文になる（実測: 300通りで 1接続 8.4MB、24接続なら 200MB 級が予算外）。属性の IN の列を 1・10・100 個に揃え（同じ参照で埋める）、Loader の接続の `cached_statements` を 16 にした。実測: 津波 v0.2 で 1,500 Session（ランダムな地点・1〜259件の属性）の後、1接続のメモリ 732KB ≤ 予算 768KiB（キャッシュ 512KiB ＋ 固定 256KiB）。
+- テスト（修正前に NUL の場合が失敗）: NUL 入り・NUL なしの長い TEXT は値を読む前に拒否、8つの型で予約 ≥ Python の大きさ、読込み分を読込み後に返す、読込み失敗（SQLite・MemoryError）の後に Session が使え、閉じた後に何も残らない。監査の `regression.py`（読取りのみで実行）: `attribute_nul` は `transient_budget_exceeded`・予約0（修正前は 352 バイトで成功）。

@@ -49,11 +49,25 @@ from hererisk.common.loader.control import (ByteBudget, ConnectionPool, Geometry
 from hererisk.common.loader.resources import ResourceSettings
 from hererisk.common.polygon.relation import Candidate
 
-# attribute rows returned by ``attributes`` (reserved before they are read, kept until the session ends):
-# per value a Python object header (str 41-76 bytes, int 28-32), per character at most 4 bytes (UCS-4);
-# per row the dict (``sys.getsizeof`` of one with the same keys). SQLite ``length`` counts characters.
+# attribute rows returned by ``attributes`` (Phase 4-N.4.3, R1-H01; measured with research/load_peak.py
+# ``attributes``). Sized with SQLite ``octet_length`` (every stored byte, a NUL inside TEXT included; the value
+# is not loaded), never ``length`` (characters up to the first NUL). Accepted storage classes: NULL, INTEGER,
+# REAL, TEXT (any UTF-8, NUL included), BLOB; the tsunami v0.2 index uses TEXT and INTEGER.
+#   kept until the session ends: per value 80 bytes (object header: str 41-76, bytes 33, int <= 36, float 24)
+#     + 4 per stored byte (a str is at most 4 bytes per character -- UCS-4 -- and has at least one UTF-8
+#     byte per character; measured max 4.0); per row the dict (``sys.getsizeof`` of one with the same keys)
+#   during the read only: 1 per stored byte of the largest row (SQLite's assembled copy of an overflowing
+#     value; measured peak - live <= 0.94 x bytes) + 64 KiB
 _ATTR_VALUE_BYTES = 80
-_ATTR_CHAR_BYTES = 4
+_ATTR_BYTES_PER_BYTE = 4
+_ATTR_READ_PER_BYTE = 1
+_ATTR_READ_FIXED = 64 << 10
+_MIN_SQLITE = (3, 43, 0)          # octet_length
+# Prepared statements are kept per connection (Python's cache, default 128; measured 8.4 MB for 300 IN lists of
+# different lengths). The Loader uses a few fixed statements and IN lists padded to _IN_SIZES, and keeps at
+# most _CACHED_STATEMENTS per connection, inside ``loader.connection_fixed_bytes`` (Phase 4-N.4.3).
+_CACHED_STATEMENTS = 16
+_IN_SIZES = (1, 10, 100)
 
 _ROWS_SQL = ("SELECT c.id, c.feature_ref, c.validity, c.detail, c.minx, c.miny, c.maxx, c.maxy, length(c.wkb), c.vertices "
              "FROM component_rtree r JOIN components c ON c.id = r.id "
@@ -100,6 +114,8 @@ class _Opening:
 class RegionalIndexLoader:
     def __init__(self, settings: ResourceSettings) -> None:
         settings.check()
+        if sqlite3.sqlite_version_info < _MIN_SQLITE:          # octet_length sizes attribute values (R1-H01)
+            raise LoaderError("sqlite_too_old")
         self.settings = settings
         self._lock = threading.Condition()
         self._handles: OrderedDict[tuple[str, str], IndexHandle] = OrderedDict()
@@ -130,7 +146,8 @@ class RegionalIndexLoader:
         """Every Loader connection: read only, ``loader.sqlite_cache_kib``, the request deadline as a progress
         handler. Opened only through ``self.pool`` (counted in ``loader.max_connections`` / ``S_sqlite``)."""
         try:
-            conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True, check_same_thread=False, factory=_Conn)
+            conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True, check_same_thread=False, factory=_Conn,
+                                   cached_statements=_CACHED_STATEMENTS)
             conn.execute(f"PRAGMA cache_size = -{int(self.settings.sqlite_cache_kib)}")
             conn.set_progress_handler(lambda: 1 if conn.deadline and time.monotonic() > conn.deadline else 0, 1000)
         except sqlite3.Error as exc:
@@ -524,23 +541,32 @@ class Session:
         try:
             conn.deadline = self._deadline
             cols = [r[1] for r in conn.execute("PRAGMA table_info(attributes)") if r[1] != "id"]
-            chars = " + ".join(f"coalesce(length(a.\"{c}\"), 0)" for c in cols) or "0"
+            size = " + ".join(f"coalesce(octet_length(a.\"{c}\"), 0)" for c in cols) or "0"
             row_bytes = sys.getsizeof(dict.fromkeys(["feature_ref", *cols])) + _ATTR_VALUE_BYTES * (len(cols) + 1)
-            for i in range(0, len(refs), 500):
-                part = refs[i:i + 500]
-                marks = ",".join("?" * len(part))
-                n, nchars = conn.execute(f"SELECT count(*), coalesce(sum({chars} + length(c.feature_ref)), 0) "
-                                         f"FROM components c JOIN attributes a ON a.id = c.id "
-                                         f"WHERE c.feature_ref IN ({marks})", part).fetchone()
-                self._reserve(n * row_bytes + _ATTR_CHAR_BYTES * nchars)   # before the values are read; kept
+            for i in range(0, len(refs), _IN_SIZES[-1]):
+                part = refs[i:i + _IN_SIZES[-1]]
+                width = next(n for n in _IN_SIZES if n >= len(part))
+                part = part + [part[-1]] * (width - len(part))     # a repeated reference matches the same row
+                marks = ",".join("?" * width)
+                n, total, largest = conn.execute(
+                    f"SELECT count(*), coalesce(sum(r), 0), coalesce(max(r), 0) FROM (SELECT {size} + "
+                    f"octet_length(c.feature_ref) AS r FROM components c JOIN attributes a ON a.id = c.id "
+                    f"WHERE c.feature_ref IN ({marks}))", part).fetchone()
+                read = _ATTR_READ_PER_BYTE * largest + _ATTR_READ_FIXED
+                self._reserve(n * row_bytes + _ATTR_BYTES_PER_BYTE * total + read)   # before any value is read
                 cur = conn.execute(f"SELECT c.feature_ref, a.* FROM components c JOIN attributes a ON a.id = c.id "
-                                   f"WHERE c.feature_ref IN ({','.join('?' * len(part))})", part)
+                                   f"WHERE c.feature_ref IN ({marks})", part)
                 names = [d[0] for d in cur.description]
                 for row in cur:
                     out[row[0]] = {k: v for k, v in zip(names[2:], row[2:])}
+                del cur
+                self._unreserve(read)                              # SQLite's copy is gone; the values stay
         except sqlite3.Error as exc:
             broken = True
             raise LoaderError("read_failed") from exc
+        except MemoryError:
+            L._count("errors", "memory")
+            raise LoaderError("memory") from None
         finally:
             conn.deadline = 0.0
             L.pool.release(h, conn, broken=broken)

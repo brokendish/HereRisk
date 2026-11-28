@@ -1072,3 +1072,86 @@ def test_a_failed_open_check_leaves_no_connection(two, monkeypatch) -> None:
     with pytest.raises(IndexUnavailable) as e:
         loader.session([a]).__enter__()
     assert e.value.reason == "index_unreadable" and loader.pool.total == 0 and loader._opening == {}
+
+
+# 13. Phase 4-N.4.3 (R1-H01): attribute values are counted in full before they are read --------------------
+def _attr_index(tmp_path, values, name="src-attr"):
+    p = tmp_path / f"{name}.sqlite"
+    db = layout.create(p, "v")
+    for i, v in enumerate(values, 1):
+        db.execute("INSERT INTO components VALUES (?, ?, 'valid', NULL, ?, ?, ?, ?, 5, ?)",
+                   (i, str(i), X0, Y0, X0 + U, Y0 + U, shapely.to_wkb(shapely.box(X0, Y0, X0 + U, Y0 + U))))
+        db.execute("INSERT INTO component_rtree VALUES (?, ?, ?, ?, ?)", (i, X0, X0 + U, Y0, Y0 + U))
+        db.execute("INSERT INTO attributes VALUES (?, ?)", (i, v))
+    layout.finish(db, {"source_id": name, "generation": "g1", "index_format": "test-attr-v1", "built_at": "t"})
+    db.close()
+    return layout.describe(p)
+
+
+@pytest.mark.parametrize("value", ["x\x00" + "a" * (2 << 20), "a" * (2 << 20)], ids=["nul", "plain"])
+def test_a_long_text_attribute_beyond_the_pool_is_refused_before_it_is_read(tmp_path, value) -> None:
+    """The audit's case (R1-H01): SQLite length() stops at a NUL; the value returned to Python does not."""
+    ref = _attr_index(tmp_path, [value])
+    loader = RegionalIndexLoader(settings(transient_budget_bytes=1 << 20))
+    with loader.session([ref]) as s:
+        with pytest.raises(LoaderLimit) as e:
+            s.attributes(ref.source_id, ["1"])
+        assert e.value.reason == "transient_budget_exceeded" and loader.budget.used == 0
+    assert loader.budget.used == 0 and loader.pool.total <= loader.settings.max_connections
+    loader.close()
+    _assert_nothing_left(loader)
+
+
+@pytest.mark.parametrize("value", ["x\x00" + "a" * 5000, "津波" * 3000, "\U0001F30A" + "a" * 5000, "é" * 4000,
+                                   b"\x00\x01" * 3000, 2 ** 62, 3.5, None],
+                         ids=["nul", "japanese", "ucs4", "latin1", "blob", "integer", "real", "null"])
+def test_every_attribute_type_is_reserved_at_least_its_python_size(tmp_path, value) -> None:
+    import sys
+    ref = _attr_index(tmp_path, [value])
+    loader = RegionalIndexLoader(settings())
+    with loader.session([ref]) as s:
+        attrs = s.attributes(ref.source_id, ["1"])
+        assert attrs["1"]["v"] == value                     # returned in full, NUL included
+        kept = loader.budget.used
+        assert kept >= sys.getsizeof(attrs["1"]) + sys.getsizeof(attrs["1"]["v"]) + sys.getsizeof("1")
+    assert loader.budget.used == 0
+
+
+def test_the_attribute_read_copy_is_given_back_after_the_read(tmp_path, monkeypatch) -> None:
+    ref = _attr_index(tmp_path, ["a" * 100_000, "b" * 10])
+    loader = RegionalIndexLoader(settings())
+    seen = []
+    real = loader.budget.release
+    monkeypatch.setattr(loader.budget, "release", lambda n: seen.append(n) or real(n))
+    with loader.session([ref]) as s:
+        before = loader.budget.used
+        s.attributes(ref.source_id, ["1", "2"])
+        kept = loader.budget.used - before
+        assert seen and seen[0] >= 100_000                  # SQLite's copy of the largest row, after reading
+        assert kept >= 4 * 100_010                          # the values themselves stay reserved
+    assert loader.budget.used == 0
+
+
+@pytest.mark.parametrize("fault", ["sqlite", "memory"])
+def test_a_failed_attribute_read_leaves_nothing_after_the_session(tmp_path, fault) -> None:
+    ref = _attr_index(tmp_path, ["a" * 1000, "b" * 1000])
+    loader = RegionalIndexLoader(settings())
+    from hererisk.common.loader import loader as mod
+    real = mod._Conn.execute
+
+    def failing(self, sql, *a):
+        if sql.startswith("SELECT c.feature_ref, a.*"):
+            raise sqlite3.OperationalError("injected") if fault == "sqlite" else MemoryError()
+        return real(self, sql, *a)
+    with loader.session([ref]) as s:
+        s.candidates(X0 + U / 2, Y0 + U / 2)
+        mod._Conn.execute = failing
+        try:
+            with pytest.raises(LoaderError) as e:
+                s.attributes(ref.source_id, ["1", "2"])
+        finally:
+            mod._Conn.execute = real
+        assert e.value.reason == ("read_failed" if fault == "sqlite" else "memory")
+        assert s.attributes(ref.source_id, ["1"])["1"]["v"] == "a" * 1000     # the session still works
+    loader.close()
+    _assert_nothing_left(loader)

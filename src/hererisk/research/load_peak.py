@@ -3,6 +3,7 @@
     python -m hererisk.research.load_peak phases [--real-index PATH ...]     # per phase, per shape
     python -m hererisk.research.load_peak loader [--settings-env FILE]       # the Loader's reservation vs peak
     python -m hererisk.research.load_peak resolver --admin-index PATH        # the Location Resolver's, real N03
+    python -m hererisk.research.load_peak attributes                         # attribute values per SQLite type
 
 Linux container only (glibc ``mallinfo2`` / ``malloc_trim``, ``/proc/self/clear_refs``). Each measured step:
 ``gc.collect(); malloc_trim(0)``, then the peak resident memory (VmHWM) is reset to the current RSS
@@ -31,6 +32,7 @@ import gc
 import json
 import math
 import sqlite3
+import sys
 import tempfile
 import threading
 import time
@@ -300,6 +302,83 @@ def run_resolver(admin_index: str, points: int) -> dict[str, Any]:
             "over_reserved_points": sum(1 for r in out if r["peak_over_reserved"] and r["peak_over_reserved"] > 1)}
 
 
+ATTRIBUTE_CASES = {
+    "ascii_2MiB": "a" * (2 << 20),
+    "ascii_with_nul_2MiB": "x\x00" + "a" * (2 << 20),
+    "japanese_2Mchars": "津" * (2 << 20),
+    "ucs4_one_emoji_2MiB": "\U0001F30A" + "a" * (2 << 20),
+    "latin1_2Mchars": "\u00e9" * (2 << 20),
+    "blob_2MiB": b"\x00\x01" * (1 << 20),
+    "integer": 2 ** 62,
+    "real": 3.141592653589793,
+    "null": None,
+}
+
+
+def run_attributes() -> dict[str, Any]:
+    """Per value: bytes SQLite stores (``length(CAST(v AS BLOB))``: every byte, NUL included), and the peak /
+    live memory of reading the row into Python (one row, the Loader's query shape)."""
+    out = {}
+    with tempfile.TemporaryDirectory() as t:
+        p = Path(t) / "a.sqlite"
+        db = sqlite3.connect(p)
+        db.execute("CREATE TABLE attributes (id INTEGER PRIMARY KEY, v)")
+        for i, (name, v) in enumerate(ATTRIBUTE_CASES.items(), 1):
+            db.execute("INSERT INTO attributes VALUES (?, ?)", (i, v))
+        db.commit()
+        db.close()
+        conn = sqlite3.connect(f"file:{p}?mode=ro", uri=True)
+        conn.execute("PRAGMA cache_size = -512")
+        for i, name in enumerate(ATTRIBUTE_CASES, 1):
+            typ, nbytes, nlen = conn.execute("SELECT typeof(v), coalesce(length(CAST(v AS BLOB)), 0), "
+                                             "coalesce(length(v), 0) FROM attributes WHERE id = ?", (i,)).fetchone()
+            holder: dict[str, Any] = {}
+
+            def read():
+                cur = conn.execute("SELECT * FROM attributes WHERE id = ?", (i,))
+                names = [d[0] for d in cur.description]
+                for row in cur:
+                    holder["row"] = {k: v for k, v in zip(names, row)}
+            _, m = step(read)
+            v = holder["row"]["v"]
+            out[name] = {"sqlite_type": typ, "bytes": nbytes, "sqlite_length": nlen, "python_sizeof": sys.getsizeof(v),
+                         "peak": m["peak"], "live": m["live"],
+                         "peak_over_bytes": round(m["peak"] / nbytes, 3) if nbytes else None,
+                         "live_over_bytes": round(m["live"] / nbytes, 3) if nbytes else None}
+            del holder, v
+        conn.close()
+    # through the Loader: the reservation of ``attributes`` against the peak of the call
+    base = replace(resources.load(REPO), transient_budget_bytes=64 << 20)
+    with tempfile.TemporaryDirectory() as t:
+        for name, v in ATTRIBUTE_CASES.items():
+            p = Path(t) / f"{name}.sqlite"
+            db = layout.create(p, "v")
+            g = shapely.Polygon(_ring(139.0, 35.0, 0.01, 8))
+            b = g.bounds
+            db.execute("INSERT INTO components VALUES (1, 'f1', 'valid', NULL, ?, ?, ?, ?, 9, ?)", (*b, shapely.to_wkb(g)))
+            db.execute("INSERT INTO component_rtree VALUES (1, ?, ?, ?, ?)", (b[0], b[2], b[1], b[3]))
+            db.execute("INSERT INTO attributes VALUES (1, ?)", (v,))
+            layout.finish(db, {"source_id": "attr-" + name.replace("_", "-").lower()[:50], "generation": "g1",
+                               "index_format": "measure", "built_at": "measure"})
+            db.close()
+            ref = layout.describe(p)
+            L = RegionalIndexLoader(base)
+            with L.session([ref]) as s:
+                s.candidates(139.0, 35.0)
+                before = L.budget.used
+                L.budget.peak = before
+                kept: dict[str, Any] = {}
+                _, m = step(lambda: kept.update(s.attributes(ref.source_id, ["f1"])))
+                reserved_peak = L.budget.peak - before
+                out[name]["loader"] = {"peak": m["peak"], "live": m["live"], "reserved_peak": reserved_peak,
+                                       "reserved_kept": L.budget.used - before,
+                                       "peak_over_reserved": round(m["peak"] / reserved_peak, 3),
+                                       "live_over_kept": round(m["live"] / max(1, L.budget.used - before), 3)}
+                del kept
+            L.close()
+    return out
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="python -m hererisk.research.load_peak")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -311,14 +390,17 @@ def main(argv: list[str] | None = None) -> int:
     r = sub.add_parser("resolver")
     r.add_argument("--admin-index", required=True)
     r.add_argument("--points", type=int, default=200)
+    sub.add_parser("attributes")
     a = ap.parse_args(argv)
     t0 = time.time()
     if a.cmd == "phases":
         res = run_phases(a.real_index, a.cache_kib)
     elif a.cmd == "loader":
         res = run_loader(a.settings_env)
-    else:
+    elif a.cmd == "resolver":
         res = run_resolver(a.admin_index, a.points)
+    else:
+        res = run_attributes()
     res["seconds"] = round(time.time() - t0, 1)
     print(json.dumps(res, indent=1))
     return 0
