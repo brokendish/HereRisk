@@ -25,6 +25,9 @@ WORKDIR /app
 # root-owned and world-readable, never writable by the service user
 COPY --chmod=a+rX,go-w src/hererisk /app/src/hererisk
 COPY --chmod=a+rX,go-w api/elevation/conf /app/api/elevation/conf
+# Phase 4-N.5: the resource settings definition (proposed, not approved) and the local verification sample
+COPY --chmod=a+rX,go-w conf/common /app/conf/common
+COPY --chmod=a+rX,go-w env/samples /app/env/samples
 COPY --chmod=a+rX,go-w docs/data-sources/official-source-ledger.json /app/docs/data-sources/official-source-ledger.json
 COPY --chmod=a+rX,go-w tests/fixtures/elevation-fixture /app/fixtures/elevation-fixture
 COPY --chmod=a+rX,go-w deploy/fixture-vps/init-fixture.sh /app/bin/init-fixture.sh

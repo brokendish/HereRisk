@@ -1,6 +1,6 @@
 # Tsunami API MVP 契約 v0.1（案、Phase 4-M）
 
-- 状態: **契約案・ローカル検証のみ**。`hazards.tsunami`（Location API）の津波セクションの形を定める。実装は `hererisk.location.tsunami_provider`（既定では接続しない。`--tsunami-index` を明示したときだけ）。**一般公開・本番接続・第三者への配信の承認ではない。** 利用条件は `review_required`（取得元台帳 `ksj-a40-2024-13`）のまま。
+- 状態: **契約案・ローカル検証のみ**。`hazards.tsunami`（Location API）の津波セクションの形を定める。実装は `hererisk.location.tsunami_provider`（既定では接続しない。Phase 4-N.5 から `--tsunami-index-refs`・`--admin-index` を明示したときだけ。8章）。**一般公開・本番接続・第三者への配信の承認ではない。** 利用条件は `review_required`（取得元台帳 `ksj-a40-2024-13`）のまま。
 - 作成: 2026-11-03（Claude）。基準コミット `d35c4ba5bfdb7c13dd56d9d2dd4cc960dca710de`
 - 上位: [Location API v0.1](location-api-v0.1.md)（第4・5章の状態と `results`）、[Design Principles](../architecture/design-principles-v1.0.md)、[Polygon Engine 共通契約 v0.2](polygon-engine-contract-v0.2.md)、[有効性検証・正式な内外判定 v0.1](polygon-engine-validity-relation-v0.1.md)
 - 参照: [Flood API MVP契約](flood-api-mvp-contract-v0.1.md)（同じ状態の規則を使う）、[移行計画 Step 3](../architecture/polygon-engine-migration-plan-v0.1.md)
@@ -90,6 +90,7 @@
 - 登録: 地域ファイルの `tsunami_sources`（`hererisk.tsunami.registry`）。`source_id`・`organization`・`title`・`format: ksj-a40-geojson`・`data_year`・`prefecture_code`・`service_region.prefecture_codes`・`files[{path, ledger_entry}]`。都道府県ごとのコードはなく、全国はデータと登録の追加で対応する。
 - 索引: `python -m hererisk.tsunami build`（`hererisk-tsunami-index-v0.1`、SQLite）。原典ZIPのSHA-256（取得元台帳の取得記録との一致も記録）、製品仕様書の版、登録の写し、検証器の版、構成ごとの有効性・理由、原典の属性、WKB。一時ファイルに書き、完了してから置き換える（`meta.status: complete`）。**公開用のRegistry・Data Publishの公開実体ではない**（ローカル検証の成果物）。
 - Providerの起動時に、登録・原典ZIP・N03のSHA-256・`status` を照合し、違えば起動しない。
+- Phase 4-N.5 以降、Location API が読むのはソースごとの v0.2 索引（`build-v2`、8章）。v0.1 索引は独立検証（`verify`）と比較用の参照実装（`hererisk.tsunami.reference_v01`）だけが読む。
 
 ## 6. 公開制限と未決定事項（OWNER判断）
 
@@ -148,3 +149,22 @@
 | `diag-api-verify`・`shadow-verify`（601地点・2,113組） | `candidate_inside` 118・`candidate_outside` 355・`undetermined` 1,640、ケースA 15組・B 521組すべて `undetermined`、正式判定601地点一致（変更なし） |
 | 津波の接続あり・なし（601地点、`evaluated_at` を除く） | `hazards.flood`・`address`・`elevation` が全地点一致。津波なしは既存の応答と全地点一致（津波は `not_available`） |
 | 津波の失敗 | 津波セクションだけ `error`（`provider_failed`）。他のセクションは変わらない（合成テスト） |
+
+## 8. 全国対応共通基盤への移行（Phase 4-N.5、2026-11-28、基準 `5e2316d`）
+
+応答の形・状態の意味（`available`・`unknown`・`no_match`・`not_available`・`error`）・理由の値は**変えない**。読み方だけを、全件をメモリに載せる方式から、地点ごとにソース別の索引を読む方式に変えた。
+
+| 段階 | 処理 |
+|---|---|
+| 1 | Location Resolver（N03 の管理索引）で地点を解決する（形状を持たない） |
+| 2 | Source Resolver で津波のソースを選ぶ（関係は `region_relation`、ADR-003）。選択が完了しない → 例外（`provider_failed`）。0件 → `not_available` |
+| 3 | 選んだソースの IndexRef（登録スナップショット）で Regional Index Loader の Session を開く。1つの応答で1ソース1世代 |
+| 4 | Session の中で候補 → 既存の `relation.ComponentIndex` で正式判定 → 該当した構成の属性（`depth_label`・`kind`）→ JSON の値に変換。Session を出るときに pin・予約・参照を返す |
+| 5 | 既存と同じ規則でセクションを作る（Location Resolver 契約 3.4 の S-1〜S-5・INV-1〜INV-5）。候補の県にソースのない県があれば対象地域の境界（`region_state: region_boundary`）、`no_match` にしない |
+
+- 索引の参照: `python -m hererisk.tsunami build-v2 --regions <file> --output-dir <dir> --refs-out <refs.json>` が、作った世代を**ローカル検証用の参照ファイル**（`hererisk-tsunami-index-refs-v0.1`、`publish_state: local_verification_only`）に書く。ファイル名・時刻から世代を推測しない。Dataset Registry・公開世代の切替は未実装（後続工程）。
+- 起動時の検査（違えば起動しない）: 登録が空でない、参照ファイルが登録のソースを過不足なく1件ずつ指す、各索引を Loader が開いて SHA-256・形式 v0.2・世代・`status: complete` を確認（`prepare` と同じ）、索引の `registration` と登録が同じ、原典 ZIP の SHA-256、`publish_state`、属性の列、N03 管理索引と地域ファイルの一致。**津波の形状は起動時に読まない。**
+- 失敗の表し方: 選択の失敗（Location Resolver の `busy`・`memory_limit`・`complexity_timeout` 等）、1ソースでも検索が完了しない（Loader の上限・待ちの超過・読取り失敗）→ セクション全体を `error`（`provider_failed`、内部の理由は出さない）。500件を超える列挙は従来どおり `tsunami_response_limit_exceeded`。全件読込みへの切替（フォールバック）はない。
+- 起動: `--address-regions <file> --tsunami-index-refs <refs.json> --admin-index <admin.sqlite> [--resources-env <json>]`（資源設定は `conf/common/location-resources.json`、承認待ち）。`--tsunami-index` は廃止。
+- 検証（[集計](../research/nationwide-v0.1/tsunami-provider-4n5-summary.json)）: GML との独立検証 9,297地点一致（新しい Provider）。v0.1 の参照実装との全面比較 60,905地点（40MiB）: 60,834 地点で応答が完全一致、71地点は N03 の微小な隙間で対象地域の関係が `boundary` になり `no_match` → `unknown`（ADR-003 の既知の分類、安全側）、未分類 0、エラー 0。Location API 6,000地点: HTTP 200、他のセクションは津波の接続の有無で同じ、津波セクションは参照実装と一致。
+

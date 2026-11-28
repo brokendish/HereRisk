@@ -58,11 +58,11 @@ def _search(loader, refs, x, y, max_features=relation.MAX_FEATURES):
 
 
 def independent(regions: Path, index_v01: Path, ref: layout.IndexRef, settings) -> dict[str, Any]:
-    from hererisk.location import tsunami_provider as tp
+    from hererisk.tsunami import reference_v01 as tp
     from hererisk.tsunami import verify
     loader = RegionalIndexLoader(settings)
     diff = Counter()
-    real = tp.TsunamiProvider
+    real = tp.ReferenceTsunamiProviderV01
 
     class _Via:
         def __init__(self, full):
@@ -77,11 +77,11 @@ def independent(regions: Path, index_v01: Path, ref: layout.IndexRef, settings) 
         def __init__(self, *a, **k):
             super().__init__(*a, **k)
             self._index = _Via(self._index)
-    tp.TsunamiProvider = LoaderProvider
+    tp.ReferenceTsunamiProviderV01 = LoaderProvider
     try:
         out = verify.run(regions, index_v01, 3000)
     finally:
-        tp.TsunamiProvider = real
+        tp.ReferenceTsunamiProviderV01 = real
     return {"verify_failed": out["failed"], "point_equals_independent": out["checks"].get("point_equals_independent"),
             "point_kinds": out["point_kinds"], "loader_vs_full": dict(diff), "loader": loader.stats()}
 

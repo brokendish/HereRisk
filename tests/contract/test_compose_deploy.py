@@ -215,7 +215,9 @@ def test_image_contains_code_only() -> None:
     assert ignore[0] == "*"   # allowlist: nothing enters the image unless listed
     assert {l for l in ignore if l.startswith("!")} == {
         "!src/hererisk", "!api/elevation/conf", "!docs/data-sources/official-source-ledger.json",
-        "!tests/fixtures/elevation-fixture", "!deploy/app/requirements.txt", "!deploy/fixture-vps/init-fixture.sh"}
+        "!tests/fixtures/elevation-fixture", "!deploy/app/requirements.txt", "!deploy/fixture-vps/init-fixture.sh",
+        # Phase 4-N.5: resource settings definition (proposed) and its local verification sample: no secrets
+        "!conf/common", "!env/samples"}
     dockerfile = (APP / "Dockerfile").read_text()
     assert "USER 10001:10001" in dockerfile and "ARG" not in dockerfile
     instructions = "\n".join(l for l in dockerfile.splitlines() if not l.lstrip().startswith("#"))

@@ -48,7 +48,7 @@ def run(mode: str, regions: Path, tsunami_index: Path, flood_index: Path | None,
         lookup = lambda lat, lon: srv.location_api.handle("GET", "/api/v1/location", f"lat={lat}&lon={lon}").json()   # noqa: E731
     else:
         if mode in ("tsunami", "both"):
-            from hererisk.location.tsunami_provider import TsunamiProvider
+            from hererisk.tsunami.reference_v01 import ReferenceTsunamiProviderV01 as TsunamiProvider
             providers["tsunami"] = TsunamiProvider(regions, tsunami_index)
         if mode in ("flood", "both"):
             from hererisk.location.flood_provider import FloodProvider

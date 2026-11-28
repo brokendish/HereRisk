@@ -2,7 +2,7 @@
 
 GEOS builds a prepared geometry's indexes lazily, per operation, on first use; a concurrent first use
 corrupts the heap or hangs (``python -m hererisk.research.prepared_race``, docs/api/regional-index-loader-
-impl-v0.1.md 9.1). The fix is a lock in each owner: ``flood_provider._Region``, ``tsunami_provider._Region``,
+impl-v0.1.md 9.1). The fix is a lock in each owner: ``flood_provider._Region``, ``tsunami.reference_v01._Region``,
 ``n03_municipality.N03Municipalities``. These tests check that every use of the prepared geometries happens
 inside that lock, and that the answers are unchanged. (A crash itself cannot be reproduced reliably inside
 pytest: it is probabilistic and would kill the test process; the repeated real runs are in the report.)
@@ -18,7 +18,8 @@ import pytest
 
 shapely = pytest.importorskip("shapely")
 
-from hererisk.location import flood_provider, n03_municipality, tsunami_provider   # noqa: E402
+from hererisk.location import flood_provider, n03_municipality   # noqa: E402
+from hererisk.tsunami import reference_v01 as tsunami_reference   # noqa: E402
 from test_flood_provider import sq, write_n03                                     # noqa: E402
 
 SRC = Path(__file__).resolve().parents[2] / "src" / "hererisk"
@@ -41,7 +42,7 @@ class RecordingLock:
         self._lock.release()
 
 
-@pytest.mark.parametrize("module", [flood_provider, tsunami_provider])
+@pytest.mark.parametrize("module", [flood_provider, tsunami_reference])
 def test_region_relation_runs_under_its_lock_and_answers_the_same(module) -> None:
     poly = shapely.Polygon(sq(139.0, 35.0, 139.01, 35.01))
     region = module._Region([poly])
@@ -94,12 +95,12 @@ def _uses_outside_lock(path: Path, names: set[str]) -> list[str]:
 
 def test_every_use_of_a_prepared_geometry_is_inside_the_lock() -> None:
     assert _uses_outside_lock(SRC / "location" / "flood_provider.py", {"geom", "edge"}) == []
-    assert _uses_outside_lock(SRC / "location" / "tsunami_provider.py", {"geom", "edge"}) == []
+    assert _uses_outside_lock(SRC / "tsunami" / "reference_v01.py", {"geom", "edge"}) == []
     assert _uses_outside_lock(SRC / "location" / "n03_municipality.py", {"_geoms", "_edges", "_tree"}) == []
 
 
 def test_no_other_product_module_prepares_a_shared_geometry() -> None:
-    owners = {"flood_provider.py", "tsunami_provider.py", "n03_municipality.py"}
+    owners = {"flood_provider.py", "reference_v01.py", "n03_municipality.py"}   # Phase 4-N.5: the v0.1 tsunami reference
     for p in SRC.rglob("*.py"):
         if "research" in p.parts or p.name in owners:
             continue

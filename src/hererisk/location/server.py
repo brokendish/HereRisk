@@ -37,11 +37,15 @@
   ``GET /api/v1/diagnostics/flood?lat=&lon=`` returns the official flood section and the diagnostic
   interpretation of the point side by side (``hererisk.location.flood_diagnostics``); ``/api/v1/location``
   is unchanged. ``--flood-diag-index`` is needed exactly when Shadow or the diagnostic API is on
-* ``--tsunami-index <index.sqlite>`` (Phase 4-M, with ``--address-regions``): the ``hazards.tsunami``
-  section comes from the ``tsunami_sources`` of the regions file, searched with the shared Polygon Engine
-  in the local index built by ``python -m hererisk.tsunami build`` (``hererisk.location.tsunami_provider``).
-  Off by default (``not_available``); local verification only. A registration / file / index that does
-  not match stops the start (exit 3)
+* ``--tsunami-index-refs <refs.json> --admin-index <admin.sqlite>`` (Phase 4-N.5, with ``--address-regions``;
+  replaces Phase 4-M's ``--tsunami-index``): the ``hazards.tsunami`` section comes from the ``tsunami_sources``
+  of the regions file through the nationwide common base (``hererisk.location.tsunami_provider``): the Location
+  Resolver on the N03 admin index (``python -m hererisk.location.admin_index build``), the Source Resolver,
+  and the Regional Index Loader on the per-source v0.2 indexes named by the explicit local verification
+  reference file (``python -m hererisk.tsunami build-v2 --refs-out``). Resource settings:
+  ``conf/common/location-resources.json`` (proposed, not approved) and ``--resources-env <json>`` (e.g.
+  ``env/samples/location-resources.local-verification.json``). Off by default (``not_available``); local
+  verification only. A registration / file / index / reference that does not match stops the start (exit 3)
 * no request line, path, query or position is logged (the stdlib access log is disabled)
 * the request body is never read; the API only accepts GET
 """
@@ -56,6 +60,7 @@ from pathlib import Path
 from typing import Sequence
 from urllib.parse import urlsplit
 
+from hererisk.common.config import ConfigurationError
 from hererisk.location.address_provider import AddressDataError, MlitAddressProvider
 from hererisk.location.address_regions import load_regions
 from hererisk.location.api import LocationApi
@@ -67,6 +72,7 @@ from hererisk.location.providers import default_providers, sample_providers
 from hererisk.tsunami.errors import A40FormatError, TsunamiIndexError, TsunamiRegistrationError
 
 SOCKET_TIMEOUT_S = 10
+REPO_ROOT = Path(__file__).resolve().parents[3]          # conf/common/location-resources.json (/app in the image)
 
 
 def make_handler(api: LocationApi):
@@ -104,7 +110,8 @@ def build_server(host: str, port: int, *, sample_data: bool = False, elevation_a
                  address_isj: Path | None = None, address_n03: Path | None = None,
                  address_regions: Path | None = None, flood_index: Path | None = None,
                  flood_settings: Path | None = None, flood_diag_index: Path | None = None,
-                 tsunami_index: Path | None = None, container: bool = False) -> ThreadingHTTPServer:
+                 tsunami_index_refs: Path | None = None, admin_index: Path | None = None,
+                 resources_env: Path | None = None, container: bool = False) -> ThreadingHTTPServer:
     if not container and not ipaddress.ip_address(host).is_loopback:
         raise ValueError("the Location API skeleton is only served on a loopback address")
     if address_n03 and not address_isj:
@@ -113,8 +120,10 @@ def build_server(host: str, port: int, *, sample_data: bool = False, elevation_a
         raise ValueError("--address-regions replaces --address-isj / --address-n03")
     if flood_index and not address_regions:
         raise ValueError("--flood-index needs --address-regions")
-    if tsunami_index and not address_regions:
-        raise ValueError("--tsunami-index needs --address-regions")
+    if tsunami_index_refs and not (address_regions and admin_index):
+        raise ValueError("--tsunami-index-refs needs --address-regions and --admin-index")
+    if (admin_index or resources_env) and not tsunami_index_refs:
+        raise ValueError("--admin-index / --resources-env are used only with --tsunami-index-refs")
     shadow = diag_api = False
     if flood_settings or flood_diag_index:
         from hererisk.flood.settings import load_settings
@@ -154,9 +163,12 @@ def build_server(host: str, port: int, *, sample_data: bool = False, elevation_a
                     providers["flood"] = ShadowFloodProvider(providers["flood"], flood_diag_index, flood_index,
                                                              radii(cfg["local_analysis"]))
                     diagnostics = providers["flood"].stats
-            if tsunami_index:
-                from hererisk.location.tsunami_provider import TsunamiProvider   # needs shapely
-                providers["tsunami"] = TsunamiProvider(address_regions, tsunami_index)
+            if tsunami_index_refs:
+                from hererisk.common.loader import resources                       # needs shapely (below)
+                from hererisk.location.tsunami_provider import TsunamiProvider
+                settings = resources.load(REPO_ROOT, resources_env)
+                providers["tsunami"] = TsunamiProvider(address_regions, tsunami_index_refs, admin_index,
+                                                       settings=settings)
         elif address_isj:
             municipalities = None
             if address_n03:
@@ -174,7 +186,7 @@ def build_server(host: str, port: int, *, sample_data: bool = False, elevation_a
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="hererisk-location-api")
+    parser = argparse.ArgumentParser(prog="hererisk-location-api", allow_abbrev=False)   # an old flag never maps to a new one
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8001)
     parser.add_argument("--sample-data", action="store_true",
@@ -197,8 +209,13 @@ def main(argv: Sequence[str] | None = None) -> int:
                         help='flood settings ({"local_analysis": ..., "diagnosis": {"shadow_enabled": ...}})')
     parser.add_argument("--flood-diag-index", type=Path, metavar="SQLITE",
                         help="flood diagnosis index (python -m hererisk.flood diag build) for the Shadow diagnosis")
-    parser.add_argument("--tsunami-index", type=Path, metavar="SQLITE",
-                        help="local tsunami index (python -m hererisk.tsunami build) for the regions file's tsunami_sources")
+    parser.add_argument("--tsunami-index-refs", type=Path, metavar="JSON",
+                        help="local verification reference file of the per-source tsunami v0.2 indexes "
+                             "(python -m hererisk.tsunami build-v2 --refs-out)")
+    parser.add_argument("--admin-index", type=Path, metavar="SQLITE",
+                        help="N03 admin index of the regions file (python -m hererisk.location.admin_index build)")
+    parser.add_argument("--resources-env", type=Path, metavar="JSON",
+                        help="resource settings of this environment (conf/common/location-resources-env.schema.json)")
     parser.add_argument("--container", action="store_true",
                         help="inside a container: allow a non-loopback bind and http://elevation-api:<port> "
                              "(expose only via a 127.0.0.1 port mapping)")
@@ -226,7 +243,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                               elevation_fixture=args.elevation_fixture, address_isj=args.address_isj,
                               address_n03=args.address_n03, address_regions=args.address_regions,
                               flood_index=args.flood_index, flood_settings=args.flood_settings,
-                              flood_diag_index=args.flood_diag_index, tsunami_index=args.tsunami_index,
+                              flood_diag_index=args.flood_diag_index, tsunami_index_refs=args.tsunami_index_refs,
+                              admin_index=args.admin_index, resources_env=args.resources_env,
                               container=args.container)
     except ImportError:
         sys.stderr.write("hererisk-location-api: --address-n03 needs shapely (pip install -e '.[address]')\n")
@@ -243,6 +261,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     except AddressDataError as exc:
         sys.stderr.write(f"hererisk-location-api: address data rejected ({exc}); not serving\n")
         return 3
+    except ConfigurationError:
+        sys.stderr.write("hererisk-location-api: resource settings rejected; not serving\n")
+        return 3
     except (ValueError, OSError) as exc:
         sys.stderr.write(f"hererisk-location-api: not serving ({type(exc).__name__})\n")
         return 3
@@ -254,7 +275,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                      f"{' (municipality: N03 polygons)' if args.address_n03 else ''}"
                      f"{' (flood: connected, local verification)' if args.flood_index else ''}"
                      f"{' (flood diagnosis index: Shadow / diagnostic API, diagnosis only)' if args.flood_diag_index else ''}"
-                     f"{' (tsunami: connected, local verification)' if args.tsunami_index else ''}\n")
+                     f"{' (tsunami: connected via the common base, local verification)' if args.tsunami_index_refs else ''}\n")
     try:
         server.serve_forever()
     except KeyboardInterrupt:

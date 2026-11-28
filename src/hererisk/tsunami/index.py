@@ -196,6 +196,8 @@ def main(argv: list[str] | None = None) -> int:
     b2 = sub.add_parser("build-v2", help="build the per-source v0.2 index with an R-tree (local verification)")
     b2.add_argument("--regions", type=Path, required=True)
     b2.add_argument("--output-dir", type=Path, required=True)
+    b2.add_argument("--refs-out", type=Path, help="write the built generations to this local verification "
+                                                     "reference file (read by the Location API tsunami provider)")
     t = sub.add_parser("trace", help="internal trace of a zone_ref to the official file")
     t.add_argument("--index", type=Path, required=True)
     t.add_argument("--zone-ref", required=True)
@@ -209,6 +211,9 @@ def main(argv: list[str] | None = None) -> int:
         from hererisk.tsunami.index_v2 import build as build_v2
         try:
             refs = build_v2(args.regions, args.output_dir, log=lambda m: sys.stderr.write(f"tsunami index v0.2: {m}\n"))
+            if args.refs_out:
+                from hererisk.tsunami.index_v2 import write_refs
+                write_refs(args.refs_out, refs)
         except (TsunamiIndexError, A40FormatError, IndexLayoutError, ValueError, OSError) as exc:
             sys.stderr.write(f"tsunami index v0.2: not built ({exc})\n")
             return 3

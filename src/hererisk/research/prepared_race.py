@@ -3,7 +3,7 @@
     python -X faulthandler -m hererisk.research.prepared_race --n03 <N03 ZIP> --pref 13 --mode MODE
         [--iterations 40] [--threads 16]
 
-Builds the prefecture's N03 union (as ``flood_provider._Region`` / ``tsunami_provider._Region`` do), then per
+Builds the prefecture's N03 union (as ``flood_provider._Region`` / ``tsunami.reference_v01._Region`` do), then per
 iteration a new copy of it and of its boundary, and lets ``--threads`` threads use them at the same moment
 (``dwithin`` on the polygon and on the boundary, ``contains``) at four points: inside, central, just outside
 the boundary within the envelope, and outside the envelope. Modes:

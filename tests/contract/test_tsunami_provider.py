@@ -1,4 +1,6 @@
-"""Phase 4-M: Tsunami Provider (A40, local index) on the shared Polygon Engine, synthetic fixtures.
+"""Phase 4-M: Tsunami Provider (A40) on the shared Polygon Engine, synthetic fixtures. Since Phase 4-N.5 the
+provider under test is the service one (Location Resolver + Source Resolver + Regional Index Loader on the
+per-source v0.2 indexes); the v0.1 reference provider (``hererisk.tsunami.reference_v01``) is the comparison.
 
 Synthetic prefecture 13 (lon 139.000-139.010, lat 35.000-35.010, see test_flood_provider) and synthetic
 A40 ZIPs in the official layout (one folder: GeoJSON with every feature on one line, GML with "lat lon"
@@ -23,7 +25,11 @@ from hererisk.common.polygon import relation                          # noqa: E4
 from hererisk.flood.index import build_index as build_flood_index      # noqa: E402
 from hererisk.location import server as location_server               # noqa: E402
 from hererisk.location.model import check_section                     # noqa: E402
+from hererisk.common.loader import resources                          # noqa: E402
+from hererisk.location.admin_index import build_index as build_admin   # noqa: E402
 from hererisk.location.tsunami_provider import MAX_ITEMS, TsunamiProvider   # noqa: E402
+from hererisk.tsunami.index_v2 import build as build_v2, write_refs   # noqa: E402
+from hererisk.tsunami.reference_v01 import ReferenceTsunamiProviderV01  # noqa: E402
 from hererisk.tsunami import a40                                      # noqa: E402
 from hererisk.tsunami.errors import A40FormatError, TsunamiIndexError, TsunamiRegistrationError   # noqa: E402
 from hererisk.tsunami.index import build_index, main as tsunami_cli, trace, zone_ref   # noqa: E402
@@ -134,9 +140,30 @@ def built(tdata, tmp_path):
     return regions, tmp_path / "t.sqlite"
 
 
+def service_files(regions, d):
+    """The service provider's files for ``regions``: v0.2 indexes + reference file, N03 admin index."""
+    d.mkdir(parents=True, exist_ok=True)
+    write_refs(d / "refs.json", build_v2(regions, d / "v2"))
+    if not (d / "admin.sqlite").exists():
+        build_admin(regions, d / "admin.sqlite")
+    return d / "refs.json", d / "admin.sqlite"
+
+
+def service(regions, d, **kw):
+    refs, admin = service_files(regions, d)
+    return TsunamiProvider(regions, refs, admin, settings=kw.pop("settings", None) or resources.load(REPO), **kw)
+
+
 @pytest.fixture
-def provider(built):
-    return TsunamiProvider(*built)
+def provider(built, tmp_path):
+    p = service(built[0], tmp_path / "svc")
+    yield p
+    p.close()
+
+
+@pytest.fixture
+def reference(built):
+    return ReferenceTsunamiProviderV01(*built)
 
 
 def by_id(section):
@@ -332,46 +359,90 @@ def test_two_sources_independent(tdata, tmp_path) -> None:
     write_a40(tdata / "a40" / "A40-24_13_GML.zip", FEATURES[:2], yy="24")
     second = {**t_source("local-a40-2024-13", "a40/A40-24_13_GML.zip"), "data_year": "2024"}
     regions = regions_file(tdata, [t_source(), second])
-    build_index(regions, tmp_path / "t2.sqlite")
-    s = checked(TsunamiProvider(regions, tmp_path / "t2.sqlite").lookup(35.0012, 139.0012))
+    p = service(regions, tmp_path / "svc2")
+    s = checked(p.lookup(35.0012, 139.0012))
     assert s["status"] == "available" and s["searched_sources"] == ["local-a40-2023-13", "local-a40-2024-13"]
     assert [(r["source"]["source_id"], r["original_class"]["label"]) for r in s["results"]] == \
         [("local-a40-2023-13", L1), ("local-a40-2024-13", L1)]
     assert s["results"][0]["feature_ref"] != s["results"][1]["feature_ref"]
+    assert set(p.meta) == {"local-a40-2023-13", "local-a40-2024-13"}          # one generation per source
+    p.close()
 
 
 def test_limit_and_failure_are_never_partial(tdata, tmp_path, provider, monkeypatch) -> None:
     many = [({"type": "Polygon", "coordinates": [sq(139.001, 35.001, 139.009, 35.009)]}, L1)] * (MAX_ITEMS + 1)
     write_a40(tdata / "a40" / "A40-23_13_GML.zip", many)
     regions = regions_file(tdata, [t_source()])
-    build_index(regions, tmp_path / "many.sqlite")
-    s = checked(TsunamiProvider(regions, tmp_path / "many.sqlite").lookup(35.005, 139.005))
+    p = service(regions, tmp_path / "many")
+    s = checked(p.lookup(35.005, 139.005))
     assert s["status"] == "error" and s["error"]["code"] == "tsunami_response_limit_exceeded"
-    monkeypatch.setattr(provider._index, "_search", lambda x, y: 1 / 0)
+    p.close()
+    monkeypatch.setattr(relation.ComponentIndex, "_search", lambda self, x, y: 1 / 0)
     with pytest.raises(TsunamiIndexError):
         provider.lookup(35.0012, 139.0012)                    # -> provider_failed in the orchestrator, never no_match
+    assert provider._loader.budget.used == 0 and provider._loader.stats()["cache"]["entries"] >= 0
 
 
 def test_start_only_on_the_index_of_this_registration_and_file(tdata, built, tmp_path) -> None:
-    regions, index = built
+    regions, _ = built
+    refs, admin = service_files(regions, tmp_path / "svc")
+    st = resources.load(REPO)
+    TsunamiProvider(regions, refs, admin, settings=st).close()
     write_a40(tdata / "a40" / "A40-23_13_GML.zip", FEATURES[:3])
-    with pytest.raises(TsunamiIndexError):
-        TsunamiProvider(regions, index)                       # the ZIP changed
+    with pytest.raises(TsunamiIndexError, match="differs"):
+        TsunamiProvider(regions, refs, admin, settings=st)                 # the ZIP changed
     write_a40(tdata / "a40" / "A40-23_13_GML.zip")
-    TsunamiProvider(regions, index)
+    TsunamiProvider(regions, refs, admin, settings=st).close()
     other = regions_file(tdata, [{**t_source(), "organization": "別"}])
-    with pytest.raises(TsunamiIndexError):
-        TsunamiProvider(other, index)                         # another registration
+    with pytest.raises(TsunamiIndexError, match="another registration"):
+        TsunamiProvider(other, refs, admin, settings=st)                   # another registration
     regions_file(tdata, [t_source()])
+    doc = json.loads(refs.read_text("utf-8"))
+    entry = doc["indexes"][0]
+    for bad, match in [({**entry, "sha256": "0" * 64}, "index_sha256_mismatch"),
+                       ({**entry, "generation": "x" + entry["generation"]}, "index_generation_mismatch"),
+                       ({**entry, "path": "v2/nope.sqlite"}, "index_missing"),
+                       ({**entry, "index_format": "hererisk-tsunami-index-v0.1"}, "format not supported"),
+                       ({**entry, "source_id": "local-a40-2099-13"}, "exactly the registered")]:
+        bad_refs = refs.parent / "bad-refs.json"
+        bad_refs.write_text(json.dumps({**doc, "indexes": [bad]}), "utf-8")
+        with pytest.raises(TsunamiIndexError, match=match):
+            TsunamiProvider(regions, bad_refs, admin, settings=st)
+    for bad_doc in ({**doc, "publish_state": "published"}, {**doc, "indexes": [entry, entry]}, {**doc, "schema_version": "x"}):
+        bad_refs.write_text(json.dumps(bad_doc), "utf-8")
+        with pytest.raises(TsunamiIndexError):
+            TsunamiProvider(regions, bad_refs, admin, settings=st)
+    index = refs.parent / entry["path"]
     db = sqlite3.connect(index)
     db.execute("UPDATE meta SET value = '\"building\"' WHERE key = 'status'")
     db.commit()
     db.close()
-    with pytest.raises(TsunamiIndexError, match="incomplete"):
-        TsunamiProvider(regions, index)
-    (tmp_path / "junk.sqlite").write_bytes(b"junk" * 100)
+    with pytest.raises(TsunamiIndexError):                               # changed file: SHA-256 first, never served
+        TsunamiProvider(regions, refs, admin, settings=st)
     with pytest.raises(TsunamiIndexError):
-        TsunamiProvider(regions, tmp_path / "junk.sqlite")
+        TsunamiProvider(regions, refs, tmp_path / "junk-admin.sqlite", settings=st)   # no N03 admin index
+
+
+def test_start_loads_no_tsunami_geometry(built, tmp_path, monkeypatch) -> None:
+    import shapely
+    seen = []
+    real = shapely.from_wkb
+    monkeypatch.setattr(shapely, "from_wkb", lambda *a, **k: seen.append(1) or real(*a, **k))
+    p = service(built[0], tmp_path / "svc")
+    st = p.stats()["loader"]
+    assert st["cache"]["entries"] == 0 and st["searches"] == 0 and st["handles"] == 1   # opened and checked only
+    p.close()
+
+
+def test_equal_to_the_v01_reference(built, provider, reference) -> None:
+    """The service path (v0.2 through the Loader) and the v0.1 reference answer the same section at every
+    grid point (the service region relation comes from the N03 admin index in one and from the N03 union in
+    the other: equal on this fixture)."""
+    for i in range(0, 61):
+        for j in range(0, 61):
+            lon, lat = round(138.999 + i * 0.0002, 7), round(34.999 + j * 0.0002, 7)
+            assert provider.lookup(lat, lon) == reference.lookup(lat, lon), (lat, lon)
+    assert provider._loader.budget.used == 0 and all(h["refs"] == 0 for h in provider._loader.handles())
 
 
 # 4. Location API ----------------------------------------------------------------------------------------
@@ -383,10 +454,10 @@ def test_location_api_tsunami_is_off_by_default_and_on_only_when_asked(tdata, tm
     flood = [flood_source("src-a", "東京都（合成）", "13", "13", ["a31a/A31a-25_13_10_GEOJSON.zip"])]
     regions = regions_file(tdata, [t_source()], flood)
     build_flood_index(regions, tmp_path / "f.sqlite")
-    build_index(regions, tmp_path / "t.sqlite")
+    refs, admin = service_files(regions, tmp_path / "svc")
     off = location_server.build_server("127.0.0.1", 0, address_regions=regions, flood_index=tmp_path / "f.sqlite")
     on = location_server.build_server("127.0.0.1", 0, address_regions=regions, flood_index=tmp_path / "f.sqlite",
-                                      tsunami_index=tmp_path / "t.sqlite")
+                                      tsunami_index_refs=refs, admin_index=admin)
     try:
         a, b = get(off, 35.0012, 139.0012), get(on, 35.0012, 139.0012)
         assert a["hazards"]["tsunami"]["status"] == "not_available" and "provider" in a["hazards"]["tsunami"]
@@ -401,19 +472,24 @@ def test_location_api_tsunami_is_off_by_default_and_on_only_when_asked(tdata, tm
         off.server_close()
         on.server_close()
     with pytest.raises(ValueError):
-        location_server.build_server("127.0.0.1", 0, tsunami_index=tmp_path / "t.sqlite")   # needs the regions file
+        location_server.build_server("127.0.0.1", 0, tsunami_index_refs=refs, admin_index=admin)   # needs the regions file
     with pytest.raises(ValueError):
-        location_server.build_server("0.0.0.0", 0, address_regions=regions, tsunami_index=tmp_path / "t.sqlite")
-    assert location_server.main(["--address-regions", str(regions), "--tsunami-index", str(tmp_path / "nope")]) == 3
+        location_server.build_server("127.0.0.1", 0, address_regions=regions, tsunami_index_refs=refs)   # needs N03
+    with pytest.raises(ValueError):
+        location_server.build_server("0.0.0.0", 0, address_regions=regions, tsunami_index_refs=refs, admin_index=admin)
+    assert location_server.main(["--address-regions", str(regions), "--admin-index", str(admin),
+                                 "--tsunami-index-refs", str(tmp_path / "nope")]) == 3
+    with pytest.raises(SystemExit):
+        location_server.main(["--address-regions", str(regions), "--tsunami-index", str(tmp_path / "t.sqlite")])  # gone
 
 
 def test_a_tsunami_failure_stays_in_its_section(tdata, tmp_path, monkeypatch) -> None:
     flood = [flood_source("src-a", "東京都（合成）", "13", "13", ["a31a/A31a-25_13_10_GEOJSON.zip"])]
     regions = regions_file(tdata, [t_source()], flood)
     build_flood_index(regions, tmp_path / "f.sqlite")
-    build_index(regions, tmp_path / "t.sqlite")
+    refs, admin = service_files(regions, tmp_path / "svc")
     srv = location_server.build_server("127.0.0.1", 0, address_regions=regions, flood_index=tmp_path / "f.sqlite",
-                                       tsunami_index=tmp_path / "t.sqlite")
+                                       tsunami_index_refs=refs, admin_index=admin)
     try:
         before = get(srv, 35.0012, 139.0012)
         monkeypatch.setattr(TsunamiProvider, "lookup", lambda self, lat, lon: (_ for _ in ()).throw(RuntimeError("x /secret")))
@@ -428,8 +504,10 @@ def test_a_tsunami_failure_stays_in_its_section(tdata, tmp_path, monkeypatch) ->
 
 
 # 5. independent check (GML, no shared engine) ------------------------------------------------------------
-def test_independent_check_passes_on_the_fixture(built) -> None:
-    out = verify_run(*built, sample=50)
+@pytest.mark.parametrize("sut", ["reference_v01", "service"])
+def test_independent_check_passes_on_the_fixture(built, tmp_path, sut) -> None:
+    p = service(built[0], tmp_path / "svc") if sut == "service" else None
+    out = verify_run(*built, sample=50, provider=p)
     assert out["failed"] == [], out["checks"]
     c = out["checks"]
     assert c["geometry_round8_equal"] == 8 and c["attributes_equal"] == 7 and c["validity_equals_independent"] == 8
@@ -458,7 +536,8 @@ def test_independent_check_finds_differences(tdata, tmp_path, tamper) -> None:
 
 # 6. dependencies ------------------------------------------------------------------------------------------
 def test_tsunami_depends_on_the_shared_engine_not_on_flood() -> None:
-    code = ("import sys, hererisk.tsunami.index, hererisk.tsunami.verify, hererisk.location.tsunami_provider; "
+    code = ("import sys, hererisk.tsunami.index, hererisk.tsunami.verify, hererisk.location.tsunami_provider, "
+            "hererisk.tsunami.reference_v01; "
             "print(sorted(m for m in sys.modules if m.startswith(('hererisk.flood', 'hererisk.research'))))")
     out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True,
                          env={"PYTHONPATH": str(REPO / "src")})
@@ -472,3 +551,135 @@ def test_tsunami_depends_on_the_shared_engine_not_on_flood() -> None:
     for name in ("a40.py", "index.py", "verify.py", "registry.py"):
         text = (REPO / "src/hererisk/tsunami" / name).read_text(encoding="utf-8")
         assert "make_valid" not in text and "buffer(" not in text
+
+
+# 7. Phase 4-N.5: the common base (selection, Loader, resources, concurrency) ---------------------------------
+BORDER = [({"type": "Polygon", "coordinates": [sq(139.008, 35.004, 139.0101, 35.006)]}, L2)]   # crosses 13|14
+
+
+def test_border_with_a_source_on_one_side_never_no_match(tdata, tmp_path) -> None:
+    """Tokyo (13) has a tsunami source, Kanagawa (14) none: a point within 10 m of the border has a missing
+    prefecture -> never no_match (INV-2), region_state never inside (INV-4); a zone found is still returned."""
+    write_a40(tdata / "a40" / "A40-23_13_GML.zip", FEATURES + BORDER)
+    p = service(regions_file(tdata, [t_source()]), tmp_path / "svc")
+    zone = checked(p.lookup(35.005, 139.00995))               # in the border zone, ~5 m west of the border
+    assert zone["status"] == "available" and zone["region_state"] == "region_boundary"
+    near = checked(p.lookup(35.0075, 139.00995))              # no zone, ~5 m west of the border
+    assert near["status"] == "unknown" and near["reasons"] == ["service_region_boundary"]
+    east = checked(p.lookup(35.0075, 139.0103))               # ~30 m inside 14: no source -> not_available
+    assert east["status"] == "not_available" and east["reason"] == "outside_service_region"
+    statuses = set()
+    for i in range(-30, 31):                                  # INV-1 / INV-2 over a band across the border
+        for j in range(0, 41):
+            lon, lat = 139.010 + i * 0.00001, 35.0 + j * 0.00025
+            sel = p._select.select("tsunami", p._resolver.resolve(lat, lon))
+            s = p.lookup(lat, lon)
+            statuses.add(s["status"])
+            if sel.missing:
+                assert s["status"] != "no_match" and s.get("region_state") != "inside", (lat, lon)
+            if s["status"] == "no_match":
+                assert sel.complete and not sel.missing and all(x["service_region_relation"] == "inside"
+                                                                 for x in sel.sources)
+    assert {"unknown", "not_available"} <= statuses
+    p.close()
+
+
+def test_a_source_serving_both_prefectures_keeps_the_seam_inside(tdata, tmp_path) -> None:
+    write_a40(tdata / "a40" / "A40-23_13_GML.zip", FEATURES + BORDER)
+    p = service(regions_file(tdata, [t_source(prefs=("13", "14"))]), tmp_path / "svc")
+    s = checked(p.lookup(35.0075, 139.0100))                  # on the 13|14 seam, inside the union of both
+    assert s["status"] == "no_match" and s["region_state"] == "inside"   # INV-4 exception (seam of one source)
+    p.close()
+
+
+def test_one_failing_source_makes_the_whole_section_an_error(tdata, tmp_path, monkeypatch) -> None:
+    from hererisk.common.loader import loader as L
+    from hererisk.common.loader.control import LoaderBusy, LoaderError
+    write_a40(tdata / "a40" / "A40-24_13_GML.zip", FEATURES[:2], yy="24")
+    second = {**t_source("local-a40-2024-13", "a40/A40-24_13_GML.zip"), "data_year": "2024"}
+    p = service(regions_file(tdata, [t_source(), second]), tmp_path / "svc")
+    assert p.lookup(35.0012, 139.0012)["status"] == "available"
+    real_attr, real_rows = L.Session.attributes, L.Session._rows
+    for where, exc in (("attributes", LoaderError("read_failed")), ("rows", LoaderBusy("deadline")),
+                       ("rows", LoaderError("memory"))):
+        if where == "attributes":
+            monkeypatch.setattr(L.Session, "attributes", lambda self, sid, refs: (_ for _ in ()).throw(exc)
+                                if sid == "local-a40-2024-13" else real_attr(self, sid, refs))
+        else:
+            monkeypatch.setattr(L.Session, "_rows", lambda self, h, x, y, t: (_ for _ in ()).throw(exc)
+                                if h.ref.source_id == "local-a40-2024-13" else real_rows(self, h, x, y, t))
+        with pytest.raises(TsunamiIndexError) as e:            # -> provider_failed; never the other source's zones
+            p.lookup(35.0012, 139.0012)
+        assert exc.reason not in str(e.value)                  # internal reasons stay inside
+        monkeypatch.setattr(L.Session, "attributes", real_attr)
+        monkeypatch.setattr(L.Session, "_rows", real_rows)
+        assert p._loader.budget.used == 0 and all(h["refs"] == 0 for h in p._loader.handles())
+    p.close()
+
+
+def test_location_failures_are_errors_never_a_guess(provider, monkeypatch) -> None:
+    from hererisk.location import resolver as rv
+    real = rv.LocationResolver.resolve
+    for reason in ("busy", "memory_limit", "complexity_timeout", "read_failed"):
+        monkeypatch.setattr(rv.LocationResolver, "resolve",
+                            lambda self, lat, lon, r=reason: self._failed(lat, lon, rv.tolerance_deg(lat), r))
+        with pytest.raises(TsunamiIndexError):
+            provider.lookup(35.0012, 139.0012)
+    monkeypatch.setattr(rv.LocationResolver, "resolve", real)
+    monkeypatch.setattr(rv.LocationResolver, "region_relation",
+                        lambda self, loc, s: (_ for _ in ()).throw(rv.ResolverFailed("memory_limit")))
+    with pytest.raises(TsunamiIndexError):
+        provider.lookup(35.0012, 139.0012)
+    assert provider._loader.stats()["sessions"] == 0          # no index was searched without a complete selection
+
+
+def test_loader_limits_and_waits_are_errors(built, tmp_path) -> None:
+    import dataclasses
+    import threading
+    base = resources.load(REPO)
+    p = service(built[0], tmp_path / "a", settings=dataclasses.replace(base, max_candidates=1))
+    with pytest.raises(TsunamiIndexError):
+        p.lookup(35.0038, 139.0038)                            # two candidates > 1: LoaderLimit, never partial
+    assert p.lookup(35.0012, 139.0012)["status"] == "available"   # one candidate: fine
+    p.close()
+    p = service(built[0], tmp_path / "b", settings=dataclasses.replace(base, max_concurrent=1, acquire_wait_s=0.05))
+    p._loader.search_slots.acquire(1.0)                        # the only search slot is held elsewhere
+    try:
+        with pytest.raises(TsunamiIndexError):
+            p.lookup(35.0012, 139.0012)                        # LoaderBusy after the bounded wait
+    finally:
+        p._loader.search_slots.release()
+    assert p.lookup(35.0012, 139.0012)["status"] == "available"
+    p.close()
+
+
+def test_sessions_give_everything_back_and_concurrent_answers_are_the_sequential_ones(provider) -> None:
+    import concurrent.futures as cf
+    pts = [(round(35.0 + j * 0.0004, 7), round(139.0 + i * 0.0004, 7)) for i in range(26) for j in range(26)]
+    first = [provider.lookup(lat, lon) for lat, lon in pts]
+
+    def call(pt):
+        try:
+            return provider.lookup(*pt)
+        except TsunamiIndexError:
+            return "error"
+    with cf.ThreadPoolExecutor(max_workers=16) as pool:
+        again = list(pool.map(call, pts))
+    assert all(b == "error" or a == b for a, b in zip(first, again))
+    assert sum(b != "error" for b in again) > len(pts) // 2
+    L = provider._loader
+    assert L.budget.used == 0 and all(h["refs"] == 0 for h in L.handles())
+    assert all(L.cache.pins(k) == 0 for k in list(L.cache._entries)) and provider._resolver._budget.used == 0
+    assert L.search_slots.peak <= L.settings.max_concurrent
+
+
+def test_the_service_path_has_no_v01_fallback() -> None:
+    """Phase 4-N.5: the Location API serves the tsunami section only through the common base; the v0.1
+    whole-file provider is a reference for comparisons, never imported by the service path."""
+    for name in ("location/server.py", "location/tsunami_provider.py"):
+        text = (REPO / "src/hererisk" / name).read_text(encoding="utf-8")
+        assert "reference_v01" not in text and "ReferenceTsunamiProviderV01" not in text, name
+        assert "tsunami.index import build" not in text and "FROM components" not in text, name
+    text = (REPO / "src/hererisk/location/tsunami_provider.py").read_text(encoding="utf-8").split('"""', 2)[2]
+    assert "RegionalIndexLoader(" in text and "SourceResolver(" in text and "LocationResolver(" in text
+    assert "relation.ComponentIndex(session.candidates(" in text

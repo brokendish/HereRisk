@@ -648,8 +648,10 @@ Polygon共通基盤の責務を [ADR-002](docs/decisions/2026-11-03-polygon-engi
 
 ```sh
 # regions-tsunami.json: regions.json に "tsunami_sources" を加えたもの（Git管理外。ZIPは ~/hererisk-data/a40/）
-docker compose --profile init run --rm tsunami-index        # A40の索引（読取専用で原典を読む）
+docker compose --profile init run --rm tsunami-index        # A40のv0.1索引（独立検証・比較用）
 docker compose --profile verify run --rm tsunami-verify     # GMLとの独立検証（共通Engineを使わない）
+docker compose --profile init run --rm tsunami-index-v2     # Phase 4-N.5: ソース別のv0.2索引と参照ファイル
+docker compose --profile init run --rm admin-index          # Phase 4-N.5: N03の管理索引（Location Resolver）
 docker compose --profile tsunami up -d location-api-tsunami # 住所＋洪水＋津波のLocation API（127.0.0.1:8013）
 ```
 
@@ -657,6 +659,7 @@ docker compose --profile tsunami up -d location-api-tsunami # 住所＋洪水＋
 - 無効な76構成（頂点の自己接触）は、外接矩形に入る地点で判定保留（`unknown`）になります。区域外にはしません。
 - 区域に該当しないときは `no_match` に「津波の影響がないことを意味しません」と、原典の注意書き「実際の津波はこの津波浸水想定よりも大きい場合があります」を付けます。東京都のA40は島しょ部だけを収録しています。
 - 東京都の33,124 Featureで、GMLとの独立検証（属性・8桁の座標・分類・9,297地点）が全件一致しました。1GBのコンテナで、住所＋洪水＋津波のピークRSSは818MBです。
+- **Phase 4-N.5**: 津波Providerは全国対応の共通基盤（Location Resolver・Source Resolver・Regional Index Loader）を使い、地点ごとにソース別のv0.2索引を読みます。起動時に津波の形状を読みません。応答の形と意味は変えていません（v0.1の参照実装と60,905地点で比較、差は既知の分類の71地点だけ。[契約8章](docs/api/tsunami-api-mvp-contract-v0.1.md)）。1GBのコンテナで住所＋洪水＋津波の起動後RSSは501MB、8並列のピークは674MB（`MALLOC_ARENA_MAX=2`、ローカル検証の設定）。
 
 ### 全国対応のための現在地判定・地域別データ参照基盤（Phase 4-N.1、設計のみ）
 

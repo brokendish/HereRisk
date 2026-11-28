@@ -25,7 +25,7 @@ from hererisk.location.flood_provider import FloodProvider               # noqa:
 from hererisk.location.resolver import LocationResolver                  # noqa: E402
 from hererisk.location.source_resolver import (SourceEntry, SourceRegistry, SourceRegistryError,   # noqa: E402
                                                SourceResolver, entries_from_registrations)
-from hererisk.location.tsunami_provider import TsunamiProvider           # noqa: E402
+from hererisk.tsunami.reference_v01 import ReferenceTsunamiProviderV01 as TsunamiProvider   # noqa: E402
 from hererisk.tsunami.index import build_index as build_tsunami_index    # noqa: E402
 from hererisk.tsunami.registry import load_tsunami_sources               # noqa: E402
 from test_flood_provider import data, two_sources                        # noqa: E402,F401
@@ -230,9 +230,10 @@ def test_source_resolver_depends_on_no_hazard_and_holds_no_geometry(world) -> No
     sr = SourceResolver(registry(("flood", "f-13", ["13"])), world)
     assert json.dumps(sr.select("flood", world.resolve(35.002, 139.006)).view())        # plain data only
     for path in (REPO / "src/hererisk").rglob("*.py"):
-        if "research" in path.parts or path.name == "source_resolver.py":
+        # Phase 4-N.5: the tsunami provider is the only product user (the other providers are not moved yet)
+        if "research" in path.parts or path.name in ("source_resolver.py", "tsunami_provider.py"):
             continue
-        assert "source_resolver" not in path.read_text(encoding="utf-8"), path            # not wired in yet
+        assert "source_resolver" not in path.read_text(encoding="utf-8"), path
 
 
 # Phase 4-N.4.2 (V-N2-06): the exact type of SourceEntry.index and the snapshot's immutability ----------------

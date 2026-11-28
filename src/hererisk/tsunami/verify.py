@@ -275,8 +275,10 @@ def expect(rings_deg, x, y) -> str:
     return "inside" if _inside_even_odd(rings_deg, x, y) else "outside"
 
 
-def run(regions: Path, index: Path, sample: int, log=lambda m: None) -> dict[str, Any]:
-    from hererisk.location.tsunami_provider import TsunamiProvider     # the system under test
+def run(regions: Path, index: Path, sample: int, log=lambda m: None, provider: Any = None) -> dict[str, Any]:
+    """``index``: the v0.1 index (its rows are compared with the GML). ``provider``: the system under test
+    (anything with ``lookup(lat, lon)`` answering the tsunami section); default: the v0.1 reference provider
+    on ``index``. Phase 4-N.5: the service provider (common base, v0.2) is passed here to check it."""
     checks: Counter = Counter()
     sources = load_tsunami_sources(regions)
     db = sqlite3.connect(f"file:{Path(index)}?mode=ro", uri=True)
@@ -330,7 +332,9 @@ def run(regions: Path, index: Path, sample: int, log=lambda m: None) -> dict[str
                     comps.append((r[0], r[10], idx_valid, deg, (r[11], r[12], r[13], r[14]), irings))
     checks["components_total"] = len(comps)
     log("points")
-    provider = TsunamiProvider(regions, index)
+    if provider is None:
+        from hererisk.tsunami.reference_v01 import ReferenceTsunamiProviderV01
+        provider = ReferenceTsunamiProviderV01(regions, index)
     grid: dict[tuple[int, int], list[int]] = defaultdict(list)
     for n, c in enumerate(comps):
         minx, miny, maxx, maxy = c[4]
@@ -422,8 +426,23 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--index", type=Path, required=True)
     p.add_argument("--sample", type=int, default=3000, help="valid components sampled for point checks")
     p.add_argument("--report-dir", type=Path)
+    p.add_argument("--index-refs", type=Path, help="check the Location API provider (common base, v0.2 indexes of "
+                                                   "this reference file) instead of the v0.1 reference provider")
+    p.add_argument("--admin-index", type=Path, help="N03 admin index (with --index-refs)")
+    p.add_argument("--resources-env", type=Path, help="resource settings of this environment (with --index-refs)")
     args = p.parse_args(argv)
-    out = run(args.regions, args.index, args.sample, log=lambda m: sys.stderr.write(f"tsunami verify: {m}\n"))
+    provider = None
+    if args.index_refs:
+        if not args.admin_index:
+            p.error("--index-refs needs --admin-index")
+        from hererisk.common.loader import resources
+        from hererisk.location.tsunami_provider import TsunamiProvider
+        repo = Path(__file__).resolve().parents[3]
+        provider = TsunamiProvider(args.regions, args.index_refs, args.admin_index,
+                                   settings=resources.load(repo, args.resources_env))
+    out = run(args.regions, args.index, args.sample, log=lambda m: sys.stderr.write(f"tsunami verify: {m}\n"),
+              provider=provider)
+    out["system_under_test"] = "common_base_v0.2" if provider is not None else "reference_v0.1"
     text = json.dumps(out, ensure_ascii=False, indent=1)
     if args.report_dir:
         d = Path(args.report_dir) / f"tsunami-verify-{datetime.now(timezone.utc):%Y%m%dT%H%M%SZ}"

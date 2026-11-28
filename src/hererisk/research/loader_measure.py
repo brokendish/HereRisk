@@ -162,20 +162,20 @@ def _load_points(p: Path, count: int, per_source: int | None = None) -> list[tup
 
 def points(regions: Path, index: Path, out: Path) -> dict[str, Any]:
     """The independent check's points (hererisk.tsunami.verify), recorded through a provider wrapper."""
-    from hererisk.location import tsunami_provider as tp
+    from hererisk.tsunami import reference_v01 as tp
     from hererisk.tsunami import verify
     seen = []
-    real = tp.TsunamiProvider
+    real = tp.ReferenceTsunamiProviderV01
 
     class Rec(real):
         def lookup(self, lat, lon):
             seen.append({"lon": lon, "lat": lat})
             return super().lookup(lat, lon)
-    tp.TsunamiProvider = Rec
+    tp.ReferenceTsunamiProviderV01 = Rec
     try:
         verify.run(regions, index, 3000)
     finally:
-        tp.TsunamiProvider = real
+        tp.ReferenceTsunamiProviderV01 = real
     with open(out, "w", encoding="utf-8") as fh:
         for s in seen:
             fh.write(json.dumps(s) + "\n")

@@ -8,5 +8,5 @@
 * ``loader``     ``RegionalIndexLoader`` / ``Session``: candidates of a point for ``relation.ComponentIndex``
 
 Imports only ``hererisk.common`` (never a hazard package); the Polygon Engine does not import it. Not used
-by any provider yet (Phase 4-N.5 switches the tsunami provider after OWNER approval).
+by the tsunami provider only (Phase 4-N.5); the other providers are not moved yet.
 """

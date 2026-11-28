@@ -537,7 +537,7 @@ def test_env_sample_is_valid_and_strict(tmp_path) -> None:
         resources.load(REPO, bad)
 
 
-# 6. dependencies: common only, and nothing in the product uses the Loader yet ---------------------------
+# 6. dependencies: common only; in the product only the tsunami provider uses the Loader (Phase 4-N.5) ---------------------------
 def _imports(path: Path) -> set[str]:
     out = set()
     for node in ast.walk(ast.parse(path.read_text("utf-8"))):
@@ -557,7 +557,10 @@ def test_loader_imports_only_common_and_is_not_used_by_the_product() -> None:
         assert all(not m.startswith("hererisk.") or m.startswith("hererisk.common.") for m in _imports(p)), p.name
     for p in (src / "common" / "polygon").glob("*.py"):
         assert not any(m.startswith("hererisk.common.loader") for m in _imports(p))
+    users = {"tsunami_provider.py", "server.py"}     # Phase 4-N.5: the tsunami provider (server: its settings)
     for p in list((src / "location").glob("*.py")) + list((src / "flood").glob("*.py")):
+        if p.parent.name == "location" and p.name in users:
+            continue
         assert not any(m.startswith("hererisk.common.loader") or m == "hererisk.tsunami.index_v2" for m in _imports(p)), p.name
 
 

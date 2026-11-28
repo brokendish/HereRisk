@@ -25,7 +25,7 @@ from hererisk.location import resolver as rv                          # noqa: E4
 from hererisk.location.admin_index import AdminIndexError, build_index, main as admin_cli   # noqa: E402
 from hererisk.location.flood_provider import _Region as FloodRegion    # noqa: E402
 from hererisk.location.n03_municipality import MunicipalityDataError, N03Municipalities, _read_file   # noqa: E402
-from hererisk.location.tsunami_provider import _Region as TsunamiRegion   # noqa: E402
+from hererisk.tsunami.reference_v01 import _Region as TsunamiRegion   # noqa: E402
 
 REPO = Path(__file__).resolve().parents[2]
 LAT = 35.004
@@ -298,8 +298,10 @@ def test_resolver_depends_on_no_hazard_and_is_not_wired_in() -> None:
                          env={"PYTHONPATH": str(REPO / "src")})
     assert out.stdout.strip() == "[]"
     for path in (REPO / "src/hererisk").rglob("*.py"):
-        if "research" in path.parts or path.name in ("resolver.py", "admin_index.py", "source_resolver.py"):
-            continue                                       # Phase 4-N.3: the Source Resolver is its only user
+        if "research" in path.parts or path.name in ("resolver.py", "admin_index.py", "source_resolver.py",
+                                                      "tsunami_provider.py", "server.py") \
+                or path.parts[-2:] == ("tsunami", "verify.py"):  # its CLI can check the service provider
+            continue                                       # Phase 4-N.3 Source Resolver, 4-N.5 tsunami provider
         text = path.read_text(encoding="utf-8")
         assert "location.resolver" not in text and "admin_index" not in text, path       # no provider / API yet
     text = (REPO / "src/hererisk/location/resolver.py").read_text(encoding="utf-8")
