@@ -256,7 +256,7 @@ M_base + C_hazard + C_admin + S_sqlite + R_transient + F  ≤  B_process  ≤  L
 | 4-N.4 | **完了（Phase 4-N.4、[実装仕様](../api/regional-index-loader-impl-v0.1.md)。既定値は OWNER 承認待ち）** Regional Index Loader: ソース別索引に R-tree を追加（津波の索引 `hererisk-tsunami-index-v0.2`）、候補の取得、形状キャッシュ（single-flight・参照数・上限）、同時検索数の上限、世代の照合、資源設定（第15章、`conf/common/` の定義と `env/` の値） | Loader＋`ComponentIndex` の結果が、全件メモリの `ComponentIndex` と全地点で一致（津波の全構成の頂点・外接矩形の角・辺の両側）。M-1〜M-5、C-1〜C-7（第17章）、**MB-1〜MB-9（9.5節）と、計測から導いた既定値の OWNER 承認** |
 | 4-N.5 | 津波ProviderをResolver・Loaderに切り替える | Phase 4-M の独立検証（9,297地点）・契約テスト・接続あり／なしの一致がすべて同じ。M-1・M-3。津波の応答のJSONが変わらない |
 | 4-N.6 | 洪水Providerの切替＝**移行計画 Step 4 と統合**（共通 `relation` への切替とLoaderへの切替を1回で行う）。洪水の正式索引にR-treeを追加した新形式。参考解析（診断索引・Shadow・診断API）は変えない | 回帰基準 RG-1〜RG-14（601地点・2,113組・118／355／1,640・ケースA 15／B 521 等）。Step 4 のロールバック条件のうち応答時間の条件は、方式Dでは見直しが必要（O-5） |
-| 4-N.7 | 住所ProviderをLocation Resolverに切り替える（4-N.2の後ならいつでも） | 住所セクションが全テスト地点で一致 |
+| 4-N.7 | **完了（Phase 4-N.7、2026-11-29）** 住所ProviderをLocation Resolverに切り替える（`hererisk.location.address_n03`、共通基盤の Resolver を共有） | 住所セクションが全テスト地点で一致（実データ 65,905地点で一致、[集計](../research/nationwide-v0.1/address-provider-4n7-summary.json)） |
 | 4-N.8 | Location API の受付の制御（同時リクエスト数の上限、待ちの上限）。応答の形を変える場合はOWNER判断（O-11） | 過負荷の試験で、上限を超えた分が明示的な誤りになり、受け付けた分の結果が逐次と同じ |
 
 - 各段階は単独で戻せる（新しい部品を使わない設定に戻すだけ）。4-N.6 のロールバックは Step 4 と同じく `git revert`。

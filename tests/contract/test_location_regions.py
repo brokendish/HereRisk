@@ -163,7 +163,14 @@ def test_bad_regions_file(tmp_path, doc) -> None:
 def test_server_refuses_bad_data_and_serves_with_elevation(files, tmp_path, capsys) -> None:
     bad = regions_file(tmp_path, [{"prefecture_code": "14", "address_isj": str(files["13"]["isj"]),
                                    "address_n03": str(files["14"]["n03"])}])
+    from hererisk.location.admin_index import build_index as build_admin
+    build_admin(bad, tmp_path / "admin.sqlite")                       # Phase 4-N.7: N03 through the admin index
+    with pytest.raises(ValueError, match="needs --admin-index"):
+        location_server.build_server("127.0.0.1", 0, address_regions=bad)    # the N03 decision needs the index
     assert location_server.main(["--address-regions", str(bad), "--port", "0"]) == 3
+    capsys.readouterr()
+    assert location_server.main(["--address-regions", str(bad), "--admin-index", str(tmp_path / "admin.sqlite"),
+                                 "--port", "0"]) == 3
     assert "registered as 14" in capsys.readouterr().err
 
     class FixedElevation:
@@ -197,3 +204,65 @@ def test_real_tokyo_and_kanagawa() -> None:
     assert muni(35.5422, 139.4466) == "町田市"
     assert p.lookup(35.623307, 139.573312)["status"] == "unknown"   # Komae / Kawasaki border
     assert p.lookup(34.7025, 135.4959)["status"] == "not_available"  # Osaka
+
+
+# Phase 4-N.7: the municipality through the common Location Resolver -----------------------------------------
+def _resolver_provider(files, tmp_path):
+    from hererisk.location.address_n03 import ResolverMunicipalities
+    from hererisk.location.admin_index import build_index as build_admin
+    from hererisk.location.resolver import LocationResolver
+    regions = regions_file(tmp_path, [{"prefecture_code": p, "address_isj": str(files[p]["isj"]),
+                                       "address_n03": str(files[p]["n03"])} for p in ("13", "14")])
+    build_admin(regions, tmp_path / "admin.sqlite")
+    res = LocationResolver(tmp_path / "admin.sqlite", regions_file=regions)
+    return regions, res, MlitAddressProvider([(p, files[p]["isj"]) for p in ("13", "14")], ResolverMunicipalities(res))
+
+
+def test_the_address_section_equals_the_n03_polygons_one(files, tmp_path) -> None:
+    _, res, new = _resolver_provider(files, tmp_path)
+    old = provider(files)
+    assert new.files == old.files and new.codes_without_polygon == old.codes_without_polygon
+    statuses = set()
+    for i in range(-20, 321):
+        for j in range(-20, 121):
+            lat, lon = 35.0 + j * 0.0001, 139.0 + i * 0.0001
+            a, b = new.lookup(lat, lon), old.lookup(lat, lon)
+            assert a == b, (lat, lon)
+            statuses.add(a["status"])
+    assert statuses == {"available", "unknown", "not_available"} and res._budget.used == 0
+    res.close()
+
+
+def test_a_failed_municipality_decision_is_an_error_never_a_guess(files, tmp_path, monkeypatch) -> None:
+    from hererisk.location import resolver as rv
+    from hererisk.location.address_n03 import MunicipalityLookupError
+    regions, res, new = _resolver_provider(files, tmp_path)
+    for reason in ("busy", "memory_limit", "read_failed"):
+        monkeypatch.setattr(rv.LocationResolver, "resolve",
+                            lambda self, lat, lon, r=reason: self._failed(lat, lon, rv.tolerance_deg(lat), r))
+        with pytest.raises(MunicipalityLookupError):
+            new.lookup(35.005, 139.002)
+    res.close()
+    srv = location_server.build_server("127.0.0.1", 0, address_regions=regions, admin_index=tmp_path / "admin.sqlite")
+    try:
+        doc = srv.location_api.handle("GET", PATH, "lat=35.005&lon=139.002").json()
+        assert doc["address"]["status"] == "error" and doc["address"]["error"]["code"] == "provider_failed"
+        assert "busy" not in json.dumps(doc["address"]) and "read_failed" not in json.dumps(doc["address"])
+    finally:
+        srv.server_close()
+    assert srv.common_base.closes == 1
+
+
+def test_the_server_decides_the_municipality_with_the_shared_resolver(files, tmp_path) -> None:
+    regions, res, _ = _resolver_provider(files, tmp_path)
+    res.close()
+    srv = location_server.build_server("127.0.0.1", 0, address_regions=regions, admin_index=tmp_path / "admin.sqlite")
+    try:
+        doc = srv.location_api.handle("GET", PATH, "lat=35.005&lon=139.012").json()
+        assert doc["address"]["result"]["municipality"] == "東市"
+        mun = srv.location_api._orchestrator._providers["address"]._n03
+        assert type(mun).__name__ == "ResolverMunicipalities" and mun._resolver is srv.common_base.resolver
+    finally:
+        srv.server_close()
+    text = (Path(__file__).resolve().parents[2] / "src/hererisk/location/server.py").read_text("utf-8")
+    assert "N03Municipalities(" not in text.split("elif address_isj:")[0]      # the regions path loads no polygons

@@ -1,0 +1,81 @@
+{
+ "phase": "4-N.7",
+ "measured_at": "2026-11-29",
+ "base_commit": "77b78dccc867ea5bfd74eac4e8202f6e18883a86",
+ "container": "docker run -m 1g hererisk-app:local (Python 3.14.3, shapely 2.2.0, GEOS 3.14.1, glibc 2.41), aarch64",
+ "data": "regions.json: 位置参照情報 and N03 of 13 (Tokyo) and 14 (Kanagawa); the N03 admin index of the same files",
+ "settings": "env/samples/location-resources.local-verification.json (OWNER-approved local verification values: C_admin 40 MiB, R_transient 56 MiB, M_base 256 MiB; not production)",
+ "address section: Location Resolver vs N03 polygons in memory (research.address_compare)": {
+  "points": 65905,
+  "point_kinds": {
+   "border_10.1m": 6000,
+   "border_15.0m": 6000,
+   "border_5.0m": 6000,
+   "border_9.9m": 6000,
+   "border_vertex": 3000,
+   "edge_10.1m": 6000,
+   "edge_15.0m": 6000,
+   "edge_5.0m": 6000,
+   "edge_9.9m": 6000,
+   "edge_vertex": 3000,
+   "isj_point": 2000,
+   "isj_point_200m_east": 2000,
+   "isj_point_50m_east": 2000,
+   "isj_point_5m_east": 2000,
+   "micro_gap_0.0m": 181,
+   "micro_gap_10.1m": 181,
+   "micro_gap_15.0m": 181,
+   "micro_gap_5.0m": 181,
+   "micro_gap_9.9m": 181,
+   "uniform": 3000
+  },
+  "statuses": {
+   "unknown": 44668,
+   "available": 16797,
+   "not_available": 4440
+  },
+  "checks": {
+   "section_equal": 65905
+  },
+  "failed": [],
+  "lookup_ms": {
+   "new": {
+    "n": 65905,
+    "median": 0.402,
+    "p95": 5.951,
+    "max": 124.677
+   },
+   "old": {
+    "n": 65905,
+    "median": 0.078,
+    "p95": 0.374,
+    "max": 10.043
+   }
+  },
+  "parallel_8": {
+   "threads": 8,
+   "points": 8000,
+   "answers": {
+    "same": 7972,
+    "error": 28
+   },
+   "seconds": 3.65
+  },
+  "after_requests": {
+   "resolver_reserved": 0
+  },
+  "parallel_errors_note": "the 28 errors of 8,000 parallel lookups are explicit failures of the new side (the Location Resolver's 4 connections, 0.5 s wait: busy); the N03 polygons serialised every request under one lock and never failed. Sequential: 0 errors"
+ },
+ "address provider alone, separate processes (1 GiB)": {
+  "n03_polygons": {
+   "start_s": 1.96,
+   "rss_after_start_mib": 173.9,
+   "rss_after_601_lookups_mib": 173.9
+  },
+  "location_resolver": {
+   "start_s": 0.6,
+   "rss_after_start_mib": 56.6,
+   "rss_after_601_lookups_mib": 62.0
+  }
+ }
+}

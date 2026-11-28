@@ -257,6 +257,18 @@ class LocationResolver:
             self.close()
             raise AdminIndexError("an administrative area exceeds the resolver's memory limits")
 
+    def municipality_names(self) -> tuple[dict[str, dict[str, str]], dict[str, int]]:
+        """Start-up (Phase 4-N.7, the address provider): every municipality code of the index with its
+        prefecture / municipality names as N03 gives them (no geometry is read), and the feature count per
+        prefecture. Read on a pooled connection."""
+        with self._slot() as conn:
+            names, counts = {}, {}
+            for code, pref, pref_name, name in conn.execute(
+                    "SELECT municipality_code, prefecture_code, prefecture_name, municipality_name FROM areas ORDER BY id"):
+                names[code] = {"prefecture": pref_name, "prefecture_code": pref, "municipality": name}
+                counts[pref] = counts.get(pref, 0) + 1
+        return names, counts
+
     def close(self) -> None:
         for c in self._all:
             c.close()

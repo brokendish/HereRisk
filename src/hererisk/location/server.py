@@ -22,8 +22,11 @@
 * ``--address-n03 <N03 ZIP>`` (Phase 3-D, with ``--address-isj``): decide the municipality with the
   国土数値情報 N03 行政区域 polygons first, then search only that municipality's points.
   Needs shapely (``pip install -e '.[address]'``)
-* ``--address-regions <JSON>`` (Phase 3-E): several prefectures at once, one entry per prefecture
-  (``hererisk.location.address_regions``). Replaces ``--address-isj`` / ``--address-n03``
+* ``--address-regions <JSON> --admin-index <admin.sqlite>`` (Phase 3-E; Phase 4-N.7): several prefectures at
+  once, one entry per prefecture (``hererisk.location.address_regions``). Replaces ``--address-isj`` /
+  ``--address-n03``. The municipality is decided by the common Location Resolver on the N03 admin index of the
+  same regions file (``hererisk.location.address_n03``; shared with the hazard providers), not by loading the
+  N03 polygons; a decision that fails (busy, limits) is an error section, never a guessed address
 * ``--flood-index-refs <refs.json> --admin-index <admin.sqlite>`` (Phase 4-A; through the common base since
   Phase 4-N.6, with ``--address-regions``): the ``hazards.flood`` section comes from the ``flood_sources`` of the
   regions file, searched in the per-source v0.2 indexes named by the explicit local verification reference file
@@ -135,10 +138,12 @@ def build_server(host: str, port: int, *, sample_data: bool = False, elevation_a
     if address_regions and (address_isj or address_n03):
         raise ValueError("--address-regions replaces --address-isj / --address-n03")
     hazards = flood_index_refs or tsunami_index_refs
-    if hazards and not (address_regions and admin_index):
+    if hazards and not address_regions:
         raise ValueError("--flood-index-refs / --tsunami-index-refs need --address-regions and --admin-index")
-    if (admin_index or resources_env) and not hazards:
-        raise ValueError("--admin-index / --resources-env are used only with --flood-index-refs / --tsunami-index-refs")
+    if address_regions and not admin_index:            # Phase 4-N.7: the N03 decision is the Location Resolver's
+        raise ValueError("--address-regions needs --admin-index (the N03 admin index of the same regions file)")
+    if (admin_index or resources_env) and not address_regions:
+        raise ValueError("--admin-index / --resources-env are used only with --address-regions")
     shadow = diag_api = False
     if flood_settings or flood_diag_index:
         from hererisk.flood.settings import load_settings
@@ -164,20 +169,17 @@ def build_server(host: str, port: int, *, sample_data: bool = False, elevation_a
             providers["elevation"] = ElevationProvider(elevation_api, token_file=elevation_token_file,
                                                        fixture=elevation_fixture, container=container)
         if address_regions:
-            from hererisk.location.n03_municipality import N03Municipalities   # needs shapely
-            regions = load_regions(address_regions)
-            municipalities = N03Municipalities([(r["prefecture_code"], r["address_n03"]) for r in regions])
-            providers["address"] = MlitAddressProvider([(r["prefecture_code"], r["address_isj"]) for r in regions],
-                                                       municipalities)
-            base = None
-            if hazards:
-                from hererisk.common.loader import resources                       # needs shapely (below)
-                from hererisk.location.common_base import BaseError, CommonBase
-                try:
-                    base = CommonBase(address_regions, admin_index, resources.load(REPO_ROOT, resources_env))
-                except BaseError as exc:
-                    raise ValueError(f"common base not usable ({exc})") from None
+            from hererisk.common.loader import resources                           # needs shapely (below)
+            from hererisk.location.common_base import BaseError, CommonBase
+            try:                                         # one Location Resolver + Loader for address and hazards
+                base = CommonBase(address_regions, admin_index, resources.load(REPO_ROOT, resources_env))
+            except BaseError as exc:
+                raise ValueError(f"common base not usable ({exc})") from None
             try:
+                from hererisk.location.address_n03 import ResolverMunicipalities
+                regions = load_regions(address_regions)
+                providers["address"] = MlitAddressProvider([(r["prefecture_code"], r["address_isj"]) for r in regions],
+                                                           ResolverMunicipalities(base.resolver))
                 if flood_index_refs:
                     from hererisk.location.flood_provider import FloodProvider   # needs shapely
                     providers["flood"] = FloodProvider(address_regions, flood_index_refs, base=base)

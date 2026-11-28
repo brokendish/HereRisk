@@ -130,7 +130,7 @@ def test_flood_index_is_built_offline_and_mounted_read_only() -> None:
     assert "flood-index-v2:/var/lib/hererisk-flood-v2:ro" in loc and "--flood-index-refs" in loc
     assert "admin-index:/var/lib/hererisk-admin:ro" in loc and "environment:" not in loc   # MALLOC_ARENA_MAX: not set
     assert "OOM-killed" in COMPOSE and "MALLOC_ARENA_MAX=2 kept the peak" in COMPOSE   # the 1 GiB limit is stated
-    assert "proposed-4n6-unapproved" not in COMPOSE                     # unapproved values are never used by compose
+    assert "proposed-4n6-unapproved" not in COMPOSE                     # (Phase 4-N.6 proposals, approved in 4-N.7)
     assert "/app/env/samples/location-resources.local-verification.json" in loc   # OWNER's local verification sample
     v2 = _service("flood-index-v2")
     assert 'profiles: ["init"]' in v2 and "network_mode: none" in v2 and "flood-index-v2:/var/lib/hererisk-flood-v2\n" in v2

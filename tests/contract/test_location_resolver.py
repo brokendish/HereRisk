@@ -300,7 +300,7 @@ def test_resolver_depends_on_no_hazard_and_is_not_wired_in() -> None:
     for path in (REPO / "src/hererisk").rglob("*.py"):
         if "research" in path.parts or path.name in ("resolver.py", "admin_index.py", "source_resolver.py",
                                                       "tsunami_provider.py", "server.py", "common_base.py",
-                                                      "flood_provider.py") \
+                                                      "flood_provider.py", "address_n03.py") \
                 or path.parts[-2:] in (("tsunami", "verify.py"), ("flood", "verify.py")):  # CLIs can check the service providers
             continue                                       # Phase 4-N.3 Source Resolver, 4-N.5 tsunami provider
         text = path.read_text(encoding="utf-8")

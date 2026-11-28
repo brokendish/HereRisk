@@ -401,6 +401,10 @@ Phase 2-Cで残ったBlocking（利用条件、認可、派生形状、精度プ
 - 利用条件は東京都と同じである（位置参照情報: 第8.2節、N03: 第8.3節）。
 - 神奈川県のN03のメタデータにも、同じ「測量法に基づく国土地理院長承認（複製）R 7JHf 351」の記載がある。そのため、ローカルでの検証に限る。
 
+### 8.4.1 住所の市区町村の判定の共通化（Phase 4-N.7）
+
+`--address-regions` では、市区町村の判定を共通の Location Resolver（N03 の管理索引、洪水・津波と共有）で行う（`hererisk.location.address_n03.ResolverMunicipalities`）。起動に `--admin-index`（同じ地域ファイルから `python -m hererisk.location.admin_index build`）が要る。規則（10m・`ambiguous`・所属未定地）と住所セクションの形は変わらない（実データ 65,905地点で旧方式と完全一致）。N03 の多角形をメモリに載せないため、住所 Provider の常駐は約174MB → 57MB。Location Resolver が判定できない地点（`busy`・資源の上限）は、推定の住所を返さず住所セクションを `error`（`provider_failed`）にする（8並列の計測で 8,000件中28件。旧方式は全要求を1つの鍵で直列化し、失敗しなかった）。単一ファイルの `--address-isj` / `--address-n03`（Phase 3-D）は従来どおり N03 の多角形を使う。
+
 ### 8.5 FloodProvider（Phase 4-A）
 
 `hererisk.location.flood_provider.FloodProvider` は、地域ファイルの `flood_sources` に登録した公式の洪水浸水想定区域を、ソースごとに独立して検索する。意味の正本は [Flood提示契約（案）](../architecture/flood-official-data-presentation-contract-v0.1.md) 第6〜8章、形は [Flood API MVP契約（案）](flood-api-mvp-contract-v0.1.md) 第5章に従う。**どちらも未承認の契約案であり、本節はそれを正式採用したものではない。**
