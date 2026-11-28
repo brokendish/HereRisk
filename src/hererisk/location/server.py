@@ -109,6 +109,17 @@ def make_handler(api: LocationApi):
     return Handler
 
 
+class LocationServer(ThreadingHTTPServer):
+    """The HTTP server; it owns the providers' shared common base (Phase 4-N.6) and closes it once with the
+    server (the providers do not close a base they did not build)."""
+    common_base = None
+
+    def server_close(self) -> None:
+        super().server_close()
+        if self.common_base is not None:
+            self.common_base.close()
+
+
 def build_server(host: str, port: int, *, sample_data: bool = False, elevation_api: str | None = None,
                  elevation_token_file: Path | None = None, elevation_fixture: bool = False,
                  address_isj: Path | None = None, address_n03: Path | None = None,
@@ -141,6 +152,7 @@ def build_server(host: str, port: int, *, sample_data: bool = False, elevation_a
         raise ValueError("--flood-index (the v0.1 index the diagnosis index was derived from) is used only with "
                          "Shadow / the diagnostic API")
     diagnostics = flood_diagnosis = None
+    base = None
     address = bool(address_isj or address_regions)
     if sample_data and (elevation_api or address):
         raise ValueError("--sample-data cannot be combined with connected providers")
@@ -165,25 +177,30 @@ def build_server(host: str, port: int, *, sample_data: bool = False, elevation_a
                     base = CommonBase(address_regions, admin_index, resources.load(REPO_ROOT, resources_env))
                 except BaseError as exc:
                     raise ValueError(f"common base not usable ({exc})") from None
-            if flood_index_refs:
-                from hererisk.location.flood_provider import FloodProvider   # needs shapely
-                providers["flood"] = FloodProvider(address_regions, flood_index_refs, base=base)
-                if flood_index:                              # the diagnosis index's source: same registration / ZIPs
-                    providers["flood"].check_derived_index(flood_index)
-                if diag_api:
-                    from hererisk.flood.settings import radii
-                    from hererisk.location.flood_diagnostics import FloodDiagnosisApi
-                    flood_diagnosis = FloodDiagnosisApi(providers["flood"], flood_diag_index, flood_index,
-                                                        radii(cfg["local_analysis"])).lookup
-                if shadow:
-                    from hererisk.flood.settings import radii
-                    from hererisk.location.flood_shadow import ShadowFloodProvider
-                    providers["flood"] = ShadowFloodProvider(providers["flood"], flood_diag_index, flood_index,
-                                                             radii(cfg["local_analysis"]))
-                    diagnostics = providers["flood"].stats
-            if tsunami_index_refs:
-                from hererisk.location.tsunami_provider import TsunamiProvider
-                providers["tsunami"] = TsunamiProvider(address_regions, tsunami_index_refs, base=base)
+            try:
+                if flood_index_refs:
+                    from hererisk.location.flood_provider import FloodProvider   # needs shapely
+                    providers["flood"] = FloodProvider(address_regions, flood_index_refs, base=base)
+                    if flood_index:                          # the diagnosis index's source: same registration / ZIPs
+                        providers["flood"].check_derived_index(flood_index)
+                    if diag_api:
+                        from hererisk.flood.settings import radii
+                        from hererisk.location.flood_diagnostics import FloodDiagnosisApi
+                        flood_diagnosis = FloodDiagnosisApi(providers["flood"], flood_diag_index, flood_index,
+                                                            radii(cfg["local_analysis"])).lookup
+                    if shadow:
+                        from hererisk.flood.settings import radii
+                        from hererisk.location.flood_shadow import ShadowFloodProvider
+                        providers["flood"] = ShadowFloodProvider(providers["flood"], flood_diag_index, flood_index,
+                                                                 radii(cfg["local_analysis"]))
+                        diagnostics = providers["flood"].stats
+                if tsunami_index_refs:
+                    from hererisk.location.tsunami_provider import TsunamiProvider
+                    providers["tsunami"] = TsunamiProvider(address_regions, tsunami_index_refs, base=base)
+            except BaseException:
+                if base is not None:
+                    base.close()                             # a failed start leaves nothing open
+                raise
         elif address_isj:
             municipalities = None
             if address_n03:
@@ -194,7 +211,13 @@ def build_server(host: str, port: int, *, sample_data: bool = False, elevation_a
     else:
         orchestrator = Orchestrator(default_providers(), mode="mock", allow_synthetic=False)
     api = LocationApi(orchestrator, diagnostics=diagnostics, flood_diagnosis=flood_diagnosis)
-    server = ThreadingHTTPServer((host, port), make_handler(api))
+    try:
+        server = LocationServer((host, port), make_handler(api))
+    except BaseException:
+        if base is not None:
+            base.close()
+        raise
+    server.common_base = base
     server.daemon_threads = True
     server.location_api = api            # the same request -> response function, for in-process checks
     return server

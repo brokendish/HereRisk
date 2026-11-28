@@ -1,0 +1,12 @@
+{
+ "schema_version": "location-resources-env-v0.1",
+ "environment": "local-verification",
+ "note": "**OWNER 未承認の提案値**（Phase 4-N.6 の測定による。試験設定であり、承認済みの設定ではない）。Phase 4-N.6 の測定の再現にだけ使う。compose・運用では使わない。 R_transient 56MiB: 実データの洪水の地点ごとの一時領域の必要量（最大 50.1MB）に余裕を持たせた値。 M_base 256MiB: 洪水の移行後の Location API の起動後 RSS（実測 176MB）に余裕を持たせた値。 C_admin 40MiB は承認済みのローカル検証値。",
+ "values": {
+  "memory.container_limit_bytes": 1073741824,
+  "search.max_concurrent": 8,
+  "resolver.reserved_bytes": 41943040,
+  "search.transient_budget_bytes": 58720256,
+  "memory.base_bytes": 268435456
+ }
+}

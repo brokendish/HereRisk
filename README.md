@@ -666,13 +666,13 @@ docker compose --profile tsunami up -d location-api-tsunami # 住所＋洪水＋
 洪水Providerも津波と同じ共通基盤（Location Resolver・Source Resolver・Regional Index Loader、1プロセスに1組）を使い、地点ごとにソース別のv0.2索引を読みます。応答の形と意味は変えていません（v0.1の参照実装と74,045地点で比較、差は既知の分類の78地点だけ。[契約14章](docs/api/flood-api-mvp-contract-v0.1.md)）。旧方式の洪水の常駐（約440MB）がなくなり、住所＋洪水＋津波のLocation APIの起動後RSSは約500MB → 176MBになりました。
 
 ```sh
-docker compose --profile init run --rm flood-index-v2   # ソース別のv0.2索引と参照ファイル
+docker compose --profile init run --rm flood-index-v2   # ソース別のv0.2索引と参照ファイル（範囲 service-region）
 docker compose --profile init run --rm admin-index      # N03の管理索引（Location Resolver）
 docker compose up -d --build                            # location-api（住所＋洪水）
 ```
 
-- 実データの国管理河川（関東地方整備局）の巨大な区域のため、地点ごとに最大50MBの一時領域が要ります。compose の location-api 系は、ローカル検証用の暫定値（`env/samples/location-resources.local-verification.json`: 一時領域56MiB・M_base 256MiB・C_admin 40MiB、運用の承認ではない）で起動します。
-- 並列の負荷では、glibc 標準の設定だと1GBのコンテナが停止します（`MALLOC_ARENA_MAX=2` の検証では8並列のピーク290MB）。運用の設定は未決定です。
+- 実データの国管理河川（関東地方整備局）の巨大な区域のため、地点ごとに最大50MBの一時領域が要ります。compose の location-api 系は、OWNERが承認したローカル検証値（`env/samples/location-resources.local-verification.json`: 一時領域24MiB・C_admin 40MiB、運用の承認ではない）で起動し、東京23区の約13%の地点で洪水は明示的な `error` になります。測定による提案値（一時領域56MiB・M_base 256MiB）は未承認です。
+- 並列の負荷では、glibc 標準の設定だと1GBのコンテナがメモリ上限で強制終了します（`restart: unless-stopped` で再起動）。`MALLOC_ARENA_MAX=2` は検証環境の候補設定で（8並列のピーク290〜390MB）、既定のcomposeには入れていません。本番の設定はOWNER判断です。
 
 ### 全国対応のための現在地判定・地域別データ参照基盤（Phase 4-N.1、設計のみ）
 

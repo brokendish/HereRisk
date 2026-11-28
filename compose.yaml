@@ -76,14 +76,19 @@ services:
   location-api:
     <<: *hardening
     restart: unless-stopped
+    # Memory (Phase 4-N.6, measured: docs/research/nationwide-v0.1/flood-provider-4n6-summary.json): with glibc's
+    # default allocator, 8 parallel requests reached the 1 GiB limit and the container was OOM-killed (requests in
+    # flight fail; restart: unless-stopped then restarts it). MALLOC_ARENA_MAX=2 kept the peak at 290-390 MB in
+    # verification: a candidate setting only, not set here; the production setting is an OWNER decision.
     mem_limit: 1g
     command: ["python", "-m", "hererisk.location.server", "--host", "0.0.0.0", "--port", "8001", "--container",
               "--address-regions", "/data/regions.json",
               "--elevation-api", "http://elevation-api:8000", "--elevation-token-file", "/run/secrets/api_token",
               "--elevation-fixture", "--flood-index-refs", "/var/lib/hererisk-flood-v2/refs.json",
               "--admin-index", "/var/lib/hererisk-admin/admin.sqlite",
-              # Phase 4-N.6: local verification sample (C_admin 40 MiB, R_transient 56 MiB, M_base 256 MiB: OWNER's
-              # provisional values for local verification, not approved operational settings; conf defaults unchanged)
+              # Phase 4-N.6: local verification sample (C_admin 40 MiB, R_transient 24 MiB: OWNER-approved values for
+              # local verification only, not operational settings; conf defaults unchanged). With 24 MiB about 13% of
+              # points in the 23 wards answer the flood section "error" (transient_budget_exceeded, explicit; measured)
               "--resources-env", "/app/env/samples/location-resources.local-verification.json"]
     ports:
       - "127.0.0.1:8001:8001"
@@ -230,10 +235,10 @@ services:
     network_mode: none
     restart: "no"
     mem_limit: 1g
-    # --scope all: every feature of each source (no prefecture selection). Its largest component needs 32.3 MB of
-    # search.transient_budget_bytes at start, a point up to 50.1 MB: the local verification sample (56 MiB) is needed
-    # (OWNER's provisional value, Phase 4-N.6). --scope service-region keeps the v0.1 selection (18.2 MB at start).
-    command: ["python", "-m", "hererisk.flood", "build-v2", "--regions", "/data/regions.json", "--scope", "all",
+    # --scope service-region: the v0.1 selection near the registered service region (largest component 18.2 MB of
+    # search.transient_budget_bytes: starts with the approved 24 MiB). --scope all (every feature, no prefecture
+    # selection) needs 32.3 MB at start: refused with 24 MiB (the 56 MiB proposal is not approved). Phase 4-N.6
+    command: ["python", "-m", "hererisk.flood", "build-v2", "--regions", "/data/regions.json", "--scope", "service-region",
               "--output-dir", "/var/lib/hererisk-flood-v2/v2", "--refs-out", "/var/lib/hererisk-flood-v2/refs.json"]
     volumes:
       - ${HERERISK_DATA_DIR:-${HOME}/hererisk-data}:/data:ro
@@ -384,8 +389,8 @@ services:
     environment:
       # Phase 4-N.5 (measured, docs/research/nationwide-v0.1/tsunami-provider-4n5-summary.json): with the tsunami
       # section on the common base, 8 parallel requests grew glibc's per-thread arenas to 1.17 GB RSS (OOM at 1 GiB;
-      # live memory stayed within the budgets). Two arenas: 674 MB peak, same throughput. Local verification only;
-      # the production allocator setting is an OWNER decision (with the other providers' migration).
+      # live memory stayed within the budgets). Two arenas: 674 MB peak, same throughput. A candidate setting for this
+      # verification profile only; the production allocator setting is an OWNER decision.
       MALLOC_ARENA_MAX: "2"
     command: ["python", "-m", "hererisk.location.server", "--host", "0.0.0.0", "--port", "8001", "--container",
               "--address-regions", "/data/${HERERISK_TSUNAMI_REGIONS:-regions-tsunami.json}",

@@ -487,8 +487,32 @@ def test_the_server_shares_one_common_base(data, tmp_path) -> None:
         assert doc["hazards"]["flood"]["status"] == "available" and doc["hazards"]["tsunami"]["status"] in (
             "available", "unknown", "no_match")
         assert prov["flood"]._base.loader.budget.used == 0
+        base = prov["flood"]._base
+        prov["flood"].close(), prov["tsunami"].close()                    # a provider never closes a shared base
+        assert base.closes == 0 and base.loader.handles() and base.loader.pool.total > 0
     finally:
         srv.server_close()
+    assert base.closes == 1 and base.loader.handles() == [] and base.loader.pool.total == 0   # closed once, by the server
+    assert all(c is not None for c in base.resolver._all)
+    srv.server_close()                                                     # again: nothing more is closed
+    assert base.closes == 1
+
+
+def test_a_failed_start_closes_the_common_base(data, tmp_path, monkeypatch) -> None:
+    from hererisk.location import common_base
+    regions = two_sources(data)
+    refs, admin = service_files(regions, tmp_path / "svc")
+    made = []
+    real = common_base.CommonBase.__init__
+
+    def track(self, *a, **k):
+        real(self, *a, **k)
+        made.append(self)
+    monkeypatch.setattr(common_base.CommonBase, "__init__", track)
+    with pytest.raises(Exception):
+        location_server.build_server("127.0.0.1", 0, address_regions=regions, flood_index_refs=refs, admin_index=admin,
+                                     tsunami_index_refs=tmp_path / "missing-refs.json")
+    assert made and made[0].closes == 1 and made[0].loader.handles() == []
 
 
 def test_the_service_path_has_no_v01_fallback() -> None:

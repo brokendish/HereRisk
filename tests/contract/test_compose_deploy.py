@@ -47,6 +47,7 @@ class FakeServer:
 def no_bind(monkeypatch):
     FakeServer.bound = []
     monkeypatch.setattr(location_server, "ThreadingHTTPServer", FakeServer)
+    monkeypatch.setattr(location_server, "LocationServer", FakeServer)     # Phase 4-N.6: the server's own class
     monkeypatch.setattr(web, "ThreadingHTTPServer", FakeServer)
     return FakeServer.bound
 
@@ -127,7 +128,9 @@ def test_flood_index_is_built_offline_and_mounted_read_only() -> None:
     assert "flood-index:/var/lib/hererisk-flood\n" in build                  # only the index volume is writable
     loc = _service("location-api")                                    # Phase 4-N.6: v0.2 through the common base
     assert "flood-index-v2:/var/lib/hererisk-flood-v2:ro" in loc and "--flood-index-refs" in loc
-    assert "admin-index:/var/lib/hererisk-admin:ro" in loc and "MALLOC_ARENA_MAX" not in loc   # not an operational setting
+    assert "admin-index:/var/lib/hererisk-admin:ro" in loc and "environment:" not in loc   # MALLOC_ARENA_MAX: not set
+    assert "OOM-killed" in COMPOSE and "MALLOC_ARENA_MAX=2 kept the peak" in COMPOSE   # the 1 GiB limit is stated
+    assert "proposed-4n6-unapproved" not in COMPOSE                     # unapproved values are never used by compose
     assert "/app/env/samples/location-resources.local-verification.json" in loc   # OWNER's local verification sample
     v2 = _service("flood-index-v2")
     assert 'profiles: ["init"]' in v2 and "network_mode: none" in v2 and "flood-index-v2:/var/lib/hererisk-flood-v2\n" in v2

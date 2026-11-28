@@ -25,6 +25,7 @@ its own section and applies the status rules.
 
 from __future__ import annotations
 
+import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -67,6 +68,9 @@ class CommonBase:
         self._entries: list = []
         self._refs: dict[tuple[str, str], layout.IndexRef] = {}
         self._select: SourceResolver | None = None
+        self._closed = False
+        self._close_lock = threading.Lock()
+        self.closes = 0                                     # observable: the base is closed exactly once
         try:
             self.loader = RegionalIndexLoader(settings)
             self.resolver = LocationResolver(admin_index, regions_file=Path(regions_file).expanduser(),
@@ -127,6 +131,13 @@ class CommonBase:
         return meta
 
     def close(self) -> None:
+        """Closes the Loader and the Location Resolver once (the owner calls it: the server for a shared base,
+        the provider for its own). Later calls do nothing."""
+        with self._close_lock:
+            if self._closed:
+                return
+            self._closed = True
+            self.closes += 1
         if self.loader is not None:
             self.loader.close()
         if self.resolver is not None:
