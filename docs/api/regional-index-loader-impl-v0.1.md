@@ -516,3 +516,12 @@ MB-6 の準備中に、Location API（住所＋洪水）と Loader を同じプ�
 | Session 内の寿命 | 候補・形状・`ComponentIndex`・`attributes` の結果は Session の中だけ。予約・pin・参照は Session の終わりに返す。実装は強制しない（Provider の責務、4-N.5 の監査項目） | 契約 IL-16、`Session.candidates` の docstring |
 
 Source Resolver から正式な Provider への接続は行っていない（`index` は現在も `None`）。
+
+### 12.4 回帰・再計測（修正後、1GBのコンテナ）
+
+- 津波の実データ: 独立検証 9,297点（GML の独立判定と一致 9,297、Loader と全件メモリで 9,297 一致）、全頂点等 813,222点 × キャッシュなし／あり、16並列 60,000点、2ソース 40,000点: **差異0、Loader の誤り0**。
+- 全国相当の合成（1ソース100地点、8/32並列）: 起動後 RSS 52.1・52.6・52.1MiB（1・10・47ソース）、32並列の後 56.6・77.0・113.9MiB、並列の比較は全件一致・誤り0。
+- 代表負荷（住所＋洪水の Location API、津波は Loader、32スレッド、API 20%）: 60秒 74,312検索 差異0・誤り0・最大 RSS 643.3MiB。単独で実行した10分 686,608検索 差異0・**誤り0**・API 137,696件すべて正常・最大 RSS 648.3MiB・最大の待ち 97ms。30分（他の計測のコンテナと 4-N.4.1 の残ったコンテナ2つが同じホストで動作中）3,427,509検索 差異0・最大 RSS 658.0MiB（30分間でほぼ一定 653〜658）、明示的な誤り 183件（`search_busy` 178・`deadline` 5、最大の待ち 2.46秒。単独の10分では0のためホストの競合と判断。誤った結果は0）。
+- cgroup の current は file を含み 1,019〜1,021MiB（anon 618〜632MiB、file 380〜398MiB）。OOM なし。anon と全体を分けて監視する必要がある。
+- 全テスト: 1,473 passed・3 skipped。
+- 実測値: `docs/research/nationwide-v0.1/memory-4n42-summary.json`。
