@@ -1,0 +1,570 @@
+{
+ "phase": "4-N.4.3",
+ "measured_at": "2026-11-28",
+ "base_commit": "e9cae58a281e160d1e7a3cc151c09f955f1034a8",
+ "container": "docker run -m 1g --memory-swap 1g hererisk-app:local (Python 3.14.3, shapely 2.2.0, GEOS 3.14.1, SQLite 3.46.1, glibc), aarch64",
+ "method": "peak = VmHWM during the step - VmRSS before (gc + malloc_trim, clear_refs, MALLOC_MMAP_THRESHOLD_=65536); live = glibc mallinfo2. Measurements of this phase only; earlier phases' values are in loader-4n4-summary.json / memory-4n42-summary.json",
+ "R1-H01 attribute values (research/load_peak.py attributes, after the fix)": {
+  "ascii_2MiB": {
+   "sqlite_type": "text",
+   "bytes": 2097152,
+   "sqlite_length": 2097152,
+   "python_sizeof": 2097193,
+   "peak": 3936256,
+   "live": 2101376,
+   "peak_over_bytes": 1.877,
+   "live_over_bytes": 1.002,
+   "loader": {
+    "peak": 4034560,
+    "live": 2107888,
+    "reserved_peak": 10551650,
+    "reserved_kept": 8388960,
+    "peak_over_reserved": 0.382,
+    "live_over_kept": 0.251
+   }
+  },
+  "ascii_with_nul_2MiB": {
+   "sqlite_type": "text",
+   "bytes": 2097154,
+   "sqlite_length": 1,
+   "python_sizeof": 2097195,
+   "peak": 4038656,
+   "live": 2101248,
+   "peak_over_bytes": 1.926,
+   "live_over_bytes": 1.002,
+   "loader": {
+    "peak": 4034560,
+    "live": 2107984,
+    "reserved_peak": 10551660,
+    "reserved_kept": 8388968,
+    "peak_over_reserved": 0.382,
+    "live_over_kept": 0.251
+   }
+  },
+  "japanese_2Mchars": {
+   "sqlite_type": "text",
+   "bytes": 6291456,
+   "sqlite_length": 2097152,
+   "python_sizeof": 4194362,
+   "peak": 10252288,
+   "live": 4198400,
+   "peak_over_bytes": 1.63,
+   "live_over_bytes": 0.667,
+   "loader": {
+    "peak": 10252288,
+    "live": 4204944,
+    "reserved_peak": 31523170,
+    "reserved_kept": 25166176,
+    "peak_over_reserved": 0.325,
+    "live_over_kept": 0.167
+   }
+  },
+  "ucs4_one_emoji_2MiB": {
+   "sqlite_type": "text",
+   "bytes": 2097156,
+   "sqlite_length": 2097153,
+   "python_sizeof": 8388672,
+   "peak": 10264576,
+   "live": 8392704,
+   "peak_over_bytes": 4.895,
+   "live_over_bytes": 4.002,
+   "loader": {
+    "peak": 10264576,
+    "live": 8399248,
+    "reserved_peak": 10551670,
+    "reserved_kept": 8388976,
+    "peak_over_reserved": 0.973,
+    "live_over_kept": 1.001
+   }
+  },
+  "latin1_2Mchars": {
+   "sqlite_type": "text",
+   "bytes": 4194304,
+   "sqlite_length": 2097152,
+   "python_sizeof": 2097209,
+   "peak": 6037504,
+   "live": 2101248,
+   "peak_over_bytes": 1.439,
+   "live_over_bytes": 0.501,
+   "loader": {
+    "peak": 6037504,
+    "live": 2107792,
+    "reserved_peak": 21037410,
+    "reserved_kept": 16777568,
+    "peak_over_reserved": 0.287,
+    "live_over_kept": 0.126
+   }
+  },
+  "blob_2MiB": {
+   "sqlite_type": "blob",
+   "bytes": 2097152,
+   "sqlite_length": 2097152,
+   "python_sizeof": 2097185,
+   "peak": 4038656,
+   "live": 2101248,
+   "peak_over_bytes": 1.926,
+   "live_over_bytes": 1.002,
+   "loader": {
+    "peak": 4034560,
+    "live": 2107792,
+    "reserved_peak": 10551650,
+    "reserved_kept": 8388960,
+    "peak_over_reserved": 0.382,
+    "live_over_kept": 0.251
+   }
+  },
+  "integer": {
+   "sqlite_type": "integer",
+   "bytes": 19,
+   "sqlite_length": 19,
+   "python_sizeof": 36,
+   "peak": 0,
+   "live": 0,
+   "peak_over_bytes": 0.0,
+   "live_over_bytes": 0.0,
+   "loader": {
+    "peak": 0,
+    "live": 6640,
+    "reserved_peak": 65985,
+    "reserved_kept": 428,
+    "peak_over_reserved": 0.0,
+    "live_over_kept": 15.514
+   }
+  },
+  "real": {
+   "sqlite_type": "real",
+   "bytes": 16,
+   "sqlite_length": 16,
+   "python_sizeof": 24,
+   "peak": 0,
+   "live": 0,
+   "peak_over_bytes": 0.0,
+   "live_over_bytes": 0.0,
+   "loader": {
+    "peak": 4096,
+    "live": 6544,
+    "reserved_peak": 65970,
+    "reserved_kept": 416,
+    "peak_over_reserved": 0.062,
+    "live_over_kept": 15.731
+   }
+  },
+  "null": {
+   "sqlite_type": "null",
+   "bytes": 0,
+   "sqlite_length": 0,
+   "python_sizeof": 16,
+   "peak": 0,
+   "live": 0,
+   "peak_over_bytes": null,
+   "live_over_bytes": null,
+   "loader": {
+    "peak": 0,
+    "live": 6544,
+    "reserved_peak": 65890,
+    "reserved_kept": 352,
+    "peak_over_reserved": 0.0,
+    "live_over_kept": 18.591
+   }
+  },
+  "seconds": 0.3
+ },
+ "R1-H01 sizing query (8 MiB x 20 rows with a NUL)": {
+  "octet_length": {
+   "peak": 0,
+   "ms": 6.4
+  },
+  "length(CAST AS BLOB)": {
+   "peak": 8249344,
+   "ms": 54.1
+  },
+  "length": {
+   "sum_counts_up_to_NUL": 20,
+   "peak": 8249344
+  }
+ },
+ "R1-H01 prepared statements per connection (300 distinct IN lists)": {
+  "cached_statements=128": 8445840,
+  "cached_statements=16": 1372368
+ },
+ "R1-H01 one Loader connection after 1,500 sessions (real tsunami v0.2, 1-259 attributes)": {
+  "live": 732448,
+  "budget_per_connection": 786432
+ },
+ "R1-H02 overlap pre-check cost and real N03 overlaps": {
+  "strips/relate_pattern_2_interior": {
+   "result": true,
+   "peak": 50405376,
+   "ms": 163.1
+  },
+  "strips/intersects": {
+   "result": true,
+   "peak": 0,
+   "ms": 4.5
+  },
+  "strips/union_all": {
+   "result": true,
+   "peak": 166002688,
+   "ms": 633.2
+  },
+  "real_n03_pairs_within_2tol": {
+   "pairs": 13530,
+   "interior_overlapping_pairs": 21,
+   "examples": [
+    {
+     "pair": [
+      "14201",
+      "14301"
+     ],
+     "overlap_area_deg2": 3.4518936212823694e-15
+    },
+    {
+     "pair": [
+      "14201",
+      "14210"
+     ],
+     "overlap_area_deg2": 0.0
+    },
+    {
+     "pair": [
+      "14101",
+      "14131"
+     ],
+     "overlap_area_deg2": 1.6109795898658693e-15
+    },
+    {
+     "pair": [
+      "13108",
+      "13109"
+     ],
+     "overlap_area_deg2": 2.1414936552523607e-17
+    },
+    {
+     "pair": [
+      "13103",
+      "13109"
+     ],
+     "overlap_area_deg2": 0.0
+    },
+    {
+     "pair": [
+      "13103",
+      "13104"
+     ],
+     "overlap_area_deg2": 0.0
+    },
+    {
+     "pair": [
+      "13103",
+      "13113"
+     ],
+     "overlap_area_deg2": 0.0
+    },
+    {
+     "pair": [
+      "13101",
+      "13104"
+     ],
+     "overlap_area_deg2": 1.7165808479225315e-16
+    }
+   ],
+   "seconds": 5.7
+  }
+ },
+ "R1-H02 union peak per node (N + 2K)": {
+  "synthetic": [
+   {
+    "label": "strips200",
+    "cands": 2,
+    "N": 2000,
+    "K": 160401,
+    "out_coords": 200402,
+    "peak": 167809024,
+    "peak_per_node": 519.9
+   },
+   {
+    "label": "strips20",
+    "cands": 2,
+    "N": 200,
+    "K": 1641,
+    "out_coords": 2042,
+    "peak": 1572864,
+    "peak_per_node": 451.7
+   },
+   {
+    "label": "strips60",
+    "cands": 2,
+    "N": 600,
+    "K": 14521,
+    "out_coords": 18122,
+    "peak": 16633856,
+    "peak_per_node": 561.2
+   }
+  ],
+  "real_points": 74,
+  "real_peak_per_node_max": 7876.9,
+  "real_peak_per_node_median": 158.5,
+  "real_largest": [
+   {
+    "label": "real",
+    "cands": 3,
+    "N": 47056,
+    "K": 0,
+    "out_coords": 47056,
+    "peak": 16465920,
+    "peak_per_node": 349.9
+   },
+   {
+    "label": "real",
+    "cands": 4,
+    "N": 47105,
+    "K": 0,
+    "out_coords": 47105,
+    "peak": 15626240,
+    "peak_per_node": 331.7
+   },
+   {
+    "label": "real",
+    "cands": 3,
+    "N": 47070,
+    "K": 0,
+    "out_coords": 47070,
+    "peak": 15593472,
+    "peak_per_node": 331.3
+   },
+   {
+    "label": "real",
+    "cands": 3,
+    "N": 47087,
+    "K": 0,
+    "out_coords": 47087,
+    "peak": 15511552,
+    "peak_per_node": 329.4
+   },
+   {
+    "label": "real",
+    "cands": 2,
+    "N": 47051,
+    "K": 0,
+    "out_coords": 47051,
+    "peak": 13660160,
+    "peak_per_node": 290.3
+   }
+  ],
+  "real_max_K_over_N": 0.561,
+  "D_isolated_process": {
+   "rlimit_as_96MiB": {
+    "rc": 1,
+    "out": "",
+    "err": "or i in range(n)]);\n                                               ^^^^^^^^^^^^^^^^^^^^^^^^\nAttributeError: module 'resource' has no attribute 'R100663296IT_AS'",
+    "s": 0.19
+   },
+   "rlimit_as_160MiB": {
+    "rc": 1,
+    "out": "",
+    "err": "or i in range(n)]);\n                                               ^^^^^^^^^^^^^^^^^^^^^^^^\nAttributeError: module 'resource' has no attribute 'R167772160IT_AS'",
+    "s": 0.18
+   },
+   "rlimit_as_400MiB": {
+    "rc": 1,
+    "out": "",
+    "err": "or i in range(n)]);\n                                               ^^^^^^^^^^^^^^^^^^^^^^^^\nAttributeError: module 'resource' has no attribute 'R419430400IT_AS'",
+    "s": 0.19
+   },
+   "worker_base_maxrss_kib": "75136"
+  }
+ },
+ "R1-H02 isolated process with RLIMIT_AS (strips 200)": {
+  "rlimit_as_128MiB": {
+   "rc": 0,
+   "out": "exc GEOSException",
+   "err": "",
+   "s": 0.15
+  },
+  "rlimit_as_192MiB": {
+   "rc": 0,
+   "out": "exc GEOSException",
+   "err": "",
+   "s": 0.14
+  },
+  "rlimit_as_256MiB": {
+   "rc": 0,
+   "out": "exc GEOSException",
+   "err": "",
+   "s": 0.15
+  },
+  "rlimit_as_512MiB": {
+   "rc": 0,
+   "out": "exc GEOSException",
+   "err": "",
+   "s": 0.32
+  },
+  "rlimit_as_1024MiB": {
+   "rc": 0,
+   "out": "ok 200402",
+   "err": "",
+   "s": 0.74
+  },
+  "worker_base_maxrss_kib": "34328",
+  "default_rlimit_as": "(-1, -1)"
+ },
+ "R1-H02 audit union_probe after the lifetime change": {
+  "n": 200,
+  "input_valid": [
+   true,
+   true
+  ],
+  "sizes": [
+   [
+    18609,
+    1000
+   ],
+   [
+    18609,
+    1000
+   ]
+  ],
+  "need": 4516947,
+  "pool": 16777216,
+  "status": "near_boundary",
+  "reason": null,
+  "observed": [
+   {
+    "reserved": 4516947,
+    "heap_growth": 13833408,
+    "output_vertices": 200402,
+    "output_rings": 39601,
+    "process": {
+     "rss": 218292224,
+     "hwm": 218292224,
+     "cg_current": 197767168,
+     "cg_peak": 197767168,
+     "cg_stat": {
+      "anon": 194109440,
+      "file": 536576,
+      "kernel": 1974272,
+      "sock": 0,
+      "shmem": 0,
+      "file_mapped": 0
+     }
+    }
+   }
+  ],
+  "after_reserved": 0
+ },
+ "R1-H02 Location Resolver real N03 after the lifetime change": {
+  "points": 480,
+  "statuses": {
+   "near_boundary": 434,
+   "inside": 46
+  },
+  "limits": {
+   "reserved_bytes": 16777216,
+   "max_candidates": 64,
+   "max_candidate_wkb_bytes": 4194304,
+   "union_factor": 9.0,
+   "union_fixed_bytes": 1048576
+  },
+  "max_peak_over_reserved": {
+   "candidates": 3,
+   "peak": 11837440,
+   "reserved_peak": 14657090,
+   "peak_over_reserved": 0.808
+  },
+  "largest_reservations": [
+   {
+    "candidates": 1,
+    "peak": 1548288,
+    "reserved_peak": 14724290,
+    "peak_over_reserved": 0.105
+   },
+   {
+    "candidates": 5,
+    "peak": 11026432,
+    "reserved_peak": 14712530,
+    "peak_over_reserved": 0.749
+   },
+   {
+    "candidates": 5,
+    "peak": 11026432,
+    "reserved_peak": 14712530,
+    "peak_over_reserved": 0.749
+   },
+   {
+    "candidates": 4,
+    "peak": 1548288,
+    "reserved_peak": 14706050,
+    "peak_over_reserved": 0.105
+   },
+   {
+    "candidates": 2,
+    "peak": 1548288,
+    "reserved_peak": 14691890,
+    "peak_over_reserved": 0.105
+   }
+  ],
+  "over_reserved_points": 0,
+  "seconds": 4.4
+ },
+ "regression: resolver_compare real Tokyo+Kanagawa": {
+  "points": 57000,
+  "point_kinds": {
+   "border_10.1m": 6000,
+   "border_15.0m": 6000,
+   "border_5.0m": 6000,
+   "border_9.9m": 6000,
+   "border_vertex": 3000,
+   "edge_10.1m": 6000,
+   "edge_15.0m": 6000,
+   "edge_5.0m": 6000,
+   "edge_9.9m": 6000,
+   "edge_vertex": 3000,
+   "uniform": 3000
+  },
+  "checks": {
+   "flood_tsunami_region_equal": 171000,
+   "locate_equal": 57000,
+   "near_boundary_with_two_prefectures": 20691,
+   "region_differs:13+14:reference_union_depends_on_set": 27,
+   "region_differs:13+14:source_micro_gap": 7,
+   "region_differs:13:source_micro_gap": 7,
+   "region_equal:13": 56993,
+   "region_equal:13+14": 56966,
+   "region_equal:14": 57000,
+   "state:ambiguous": 43839,
+   "state:inside": 8729,
+   "state:outside": 4432
+  },
+  "failed": []
+ },
+ "regression: tsunami through the Loader": {
+  "differs_total": 0,
+  "independent_9297": {
+   "verify_failed": [],
+   "point_equals_independent": 9297,
+   "loader_vs_full": {
+    "equal": 9297
+   }
+  },
+  "exhaustive_cache_off": {
+   "points": 813222,
+   "differs": 0,
+   "loader_errors": {}
+  },
+  "exhaustive_cache_on": {
+   "points": 813222,
+   "differs": 0,
+   "loader_errors": {}
+  },
+  "two_sources": {
+   "points": 40000,
+   "differs": 0,
+   "loader_errors": {}
+  },
+  "concurrent": {
+   "points": 60000,
+   "differs": 0,
+   "errors": {}
+  }
+ }
+}

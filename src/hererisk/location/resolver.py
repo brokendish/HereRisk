@@ -321,17 +321,30 @@ class LocationResolver:
             by_code: dict[str, list[_Area]] = {}
             for a in near:
                 by_code.setdefault(a.municipality_code, []).append(a)
+            # one union alive at a time, and one union per distinct set of areas (a prefecture whose areas are
+            # one municipality's reuses its answer): the same unions as before, never two at once (R1-H02)
+            seen: dict[tuple[int, ...], tuple[bool, bool]] = {}
+
+            def contains_and_edge(areas: list[_Area]) -> tuple[bool, bool]:
+                key = tuple(id(a) for a in areas)
+                if key not in seen:
+                    g = _local(areas, x, y, tol)
+                    seen[key] = (bool(g.contains(pt)), bool(shapely.dwithin(g.boundary, pt, tol)))
+                    del g
+                return seen[key]
             munis = []
             for code in sorted(by_code):
-                g = _local(by_code[code], x, y, tol)
                 a0 = by_code[code][0]
+                inside_g, edge = contains_and_edge(by_code[code])
                 munis.append({"code": code, "prefecture_code": a0.prefecture_code, "unassigned": a0.unassigned,
                               "name": None if a0.unassigned else a0.municipality_name,
-                              "prefecture": a0.prefecture_name, "contains_point": bool(g.contains(pt)),
-                              "_edge_near": bool(shapely.dwithin(g.boundary, pt, tol))})
+                              "prefecture": a0.prefecture_name, "contains_point": inside_g, "_edge_near": edge})
             prefs = sorted({a.prefecture_code for a in near})
-            pref_rel = tuple({"code": p, "relation": _relation([a for a in near if a.prefecture_code == p], pt, x, y, tol)}
-                             for p in prefs)
+            pref_rel = []
+            for p in prefs:
+                c, e = contains_and_edge([a for a in near if a.prefecture_code == p])
+                pref_rel.append({"code": p, "relation": INSIDE if c and not e else "boundary"})
+            pref_rel = tuple(pref_rel)
             single = len(munis) == 1 and munis[0]["contains_point"] and not munis[0]["_edge_near"]
             for m in munis:
                 del m["_edge_near"]

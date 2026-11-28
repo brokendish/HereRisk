@@ -442,3 +442,16 @@ def test_a_location_of_another_resolver_is_refused(both, n03) -> None:
     with pytest.raises(ValueError):
         both.region_relation(loc, {"13"})                    # its ids belong to another index / instance
     other.close()
+
+
+def test_one_union_per_distinct_area_set_and_never_two_alive(both, monkeypatch) -> None:
+    """R1-H02 (lifetime only): a prefecture whose areas are one municipality's reuses that union's answer;
+    each union is dropped before the next is built. The answers are unchanged (equality tests above)."""
+    calls = []
+    real = shapely.union_all
+    monkeypatch.setattr(rv.shapely, "union_all", lambda gs, *a, **k: calls.append(len(gs)) or real(gs, *a, **k))
+    loc = both.resolve(35.002, 139.002)                       # the 13101 seam: 2 features, 1 municipality, 1 prefecture
+    assert loc.status == "inside" and calls == [2]
+    calls.clear()
+    loc = both.resolve(35.002, 139.008)                       # the 13 / 14 border: 2 municipalities, 2 prefectures
+    assert loc.status == "near_boundary" and calls == []      # single areas: no union at all
