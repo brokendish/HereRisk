@@ -35,7 +35,7 @@ import shapely
 
 from hererisk.location.address_regions import load_regions
 from hererisk.location.n03_municipality import N03Municipalities, _read_file
-from hererisk.location.resolver import INSIDE, NEAR, LocationResolver, tolerance_deg
+from hererisk.location.resolver import INSIDE, NEAR, LocationResolver, ResolverFailed, tolerance_deg
 
 
 def _rss() -> int:
@@ -149,14 +149,20 @@ def points(regions: Path, baseline: Path | None, tsunami_index: Path | None, per
 
 
 def run(regions: Path, admin_index: Path, baseline: Path | None, tsunami_index: Path | None, per_kind: int,
-        threads: list[int], log=lambda m: None) -> dict[str, Any]:
+        threads: list[int], log=lambda m: None, reserved_mib: int | None = None) -> dict[str, Any]:
     from hererisk.location.flood_provider import _Region as FloodRegion
     from hererisk.location.tsunami_provider import _Region as TsunamiRegion
     out: dict[str, Any] = {"started_at": datetime.now(timezone.utc).isoformat(), "rss": {}}
     rss = out["rss"]
     rss["start_cur"] = _cur_rss()
     t0 = time.perf_counter()
-    res = LocationResolver(admin_index, regions_file=regions)
+    limits = None
+    if reserved_mib:                                  # C_admin for a verification run (Phase 4-N.4.4)
+        import dataclasses
+        from hererisk.location.resolver import ResolverLimits
+        limits = dataclasses.replace(ResolverLimits(), reserved_bytes=reserved_mib << 20)
+    res = LocationResolver(admin_index, regions_file=regions, limits=limits)
+    out["resolver_reserved_bytes"] = res.limits.reserved_bytes
     out["resolver_start_s"] = round(time.perf_counter() - t0, 3)
     rss["after_resolver_start_cur"] = _cur_rss()
     log("points")
@@ -178,6 +184,8 @@ def run(regions: Path, admin_index: Path, baseline: Path | None, tsunami_index: 
     db = sqlite3.connect(f"file:{admin_index}?mode=ro", uri=True)
     views, ms, cands, wkb_bytes = [], [], [], []
     checks, diffs, kinds = Counter(), [], Counter()
+    resolve_failures: list[dict[str, Any]] = []        # explicit failures (limits), listed with their reason
+    region_failures: list[dict[str, Any]] = []
     for x, y, kind in pts:            # one point at a time: a resolved location holds its candidates' geometry
         tol = tolerance_deg(y)
         q = (x - tol, x + tol, y - tol, y + tol)
@@ -191,7 +199,12 @@ def run(regions: Path, admin_index: Path, baseline: Path | None, tsunami_index: 
         views.append(loc.view())
         kinds[kind] += 1
         if not loc.complete:
-            checks["RESOLVER_FAILED"] += 1
+            checks[f"resolve_failed:{loc.reason}"] += 1
+            want = expected_locate(*n03.locate(y, x))
+            resolve_failures.append({"kind": kind, "lon": x, "lat": y, "reason": loc.reason, "reference": list(want),
+                                     "rtree_candidates": c[0], "candidate_wkb_bytes": c[1]})
+            if loc.reason not in ("memory_limit", "too_many_candidates", "candidate_bytes_exceeded"):
+                checks["RESOLVER_FAILED"] += 1             # anything but a resource limit fails the comparison
             continue
         want = expected_locate(*n03.locate(y, x))
         have = got_locate(loc)
@@ -202,9 +215,15 @@ def run(regions: Path, admin_index: Path, baseline: Path | None, tsunami_index: 
         pt = shapely.Point(x, y)
         for s, (fr, tr) in regions_ref.items():
             a, b = fr.relation(pt, y), tr.relation(pt, y)
-            r = res.region_relation(loc, s)
             key = "+".join(sorted(s))
             checks["flood_tsunami_region_equal" if a == b else "FLOOD_TSUNAMI_REGION_DIFFER"] += 1
+            try:
+                r = res.region_relation(loc, s)
+            except ResolverFailed as exc:             # an explicit failure (Phase 4-N.4.4): counted, never compared
+                checks[f"region_failed:{key}:{exc.reason}"] += 1
+                region_failures.append({"kind": kind, "lon": x, "lat": y, "set": key, "reason": exc.reason,
+                                        "reference": a, "candidates": len(loc._near)})
+                continue
             if r == a:
                 checks[f"region_equal:{key}"] += 1
                 continue
@@ -242,6 +261,8 @@ def run(regions: Path, admin_index: Path, baseline: Path | None, tsunami_index: 
     out.update({"points": len(pts), "point_kinds": dict(sorted(kinds.items())), "checks": dict(sorted(checks.items())),
                 "failed": sorted(k for k in checks if k.isupper() or k.split(":")[0].isupper() or k.endswith("UNCLASSIFIED")),
                 "differences": diffs[:200], "differences_total": len(diffs),
+                "resolve_failures": resolve_failures[:500], "resolve_failures_total": len(resolve_failures),
+                "region_failures": region_failures[:500], "region_failures_total": len(region_failures),
                 "resolve_ms": _stats(ms), "rtree_candidates": _stats(cands), "candidate_wkb_bytes": _stats(wkb_bytes),
                 "parallel": par, "index_bytes": Path(admin_index).stat().st_size, "platform": platform.platform()})
     return out
@@ -258,6 +279,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--threads", default="8,32")
     p.add_argument("--report-dir", type=Path)
     p.add_argument("--dump-points", type=Path, help="write the generated points (JSON lines) for resolver_measure")
+    p.add_argument("--reserved-mib", type=int, help="the Location Resolver's C_admin for this run (default: the definition)")
     args = p.parse_args(argv)
     if args.dump_points:
         with open(args.dump_points, "w", encoding="utf-8") as fh:
@@ -265,7 +287,8 @@ def main(argv: list[str] | None = None) -> int:
                 fh.write(json.dumps({"lon": x, "lat": y, "kind": kind}) + "\n")
         return 0
     out = run(args.regions, args.admin_index, args.baseline, args.tsunami_index, args.per_kind,
-              [int(t) for t in args.threads.split(",") if t], log=lambda m: sys.stderr.write(f"compare: {m}\n"))
+              [int(t) for t in args.threads.split(",") if t], log=lambda m: sys.stderr.write(f"compare: {m}\n"),
+              reserved_mib=args.reserved_mib)
     text = json.dumps(out, ensure_ascii=False, indent=1)
     if args.report_dir:
         d = Path(args.report_dir) / f"resolver-compare-{datetime.now(timezone.utc):%Y%m%dT%H%M%SZ}"

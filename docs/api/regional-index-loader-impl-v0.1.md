@@ -3,7 +3,7 @@
 - 状態: **実装済み・製品から未使用**。`hererisk.common.loader`（`layout`・`resources`・`control`・`loader`）、津波の新しい索引 `hererisk.tsunami.index_v2`（`hererisk-tsunami-index-v0.2`）。津波・洪水・住所Provider、Location Resolver、Source Resolver、Location API からは呼び出していない（テストで確認）。津波Providerの切替は Phase 4-N.5（OWNERの承認後）。
 - 作成: 2026-11-27（Claude）。基準コミット `bfa6f4834782ca4afacd4d81debcf9f112e213c5`
 - 契約: [Location Resolver / Source Resolver / Regional Index Loader 契約 v0.1](location-resolver-contract-v0.1.md) 第4章（IL-1〜IL-17）。設計: [全国対応の設計 v0.1](../architecture/nationwide-location-index-design-v0.1.md) 第6章 方式D・9.3〜9.5節・第14〜15章
-- 改訂: 2026-11-27 Phase 4-N.4.1 — 既存の Provider の準備済みの形状の並列利用の不具合を修正、Loader の監査（`close` と利用中の Session、オープンの失敗の共有）を修正（第11章）。2026-11-28 追加補正 — 索引のオープン中の `close()` の競合を修正（11.4節）。2026-11-28 Phase 4-N.4.2 — Codex V-N2 独立監査の指摘の是正（第12章）。2026-11-28 Phase 4-N.4.3 — V-N2-R1 の残存 High の是正（第13章）
+- 改訂: 2026-11-27 Phase 4-N.4.1 — 既存の Provider の準備済みの形状の並列利用の不具合を修正、Loader の監査（`close` と利用中の Session、オープンの失敗の共有）を修正（第11章）。2026-11-28 追加補正 — 索引のオープン中の `close()` の競合を修正（11.4節）。2026-11-28 Phase 4-N.4.2 — Codex V-N2 独立監査の指摘の是正（第12章）。2026-11-28 Phase 4-N.4.3 — V-N2-R1 の残存 High の是正（第13章）。2026-11-28 Phase 4-N.4.4 — R1-H02 を union の複雑度の事前検査で是正（第14章）
 - 計測の記録: [loader-4n4-summary.json](../research/nationwide-v0.1/loader-4n4-summary.json)、Phase 4-N.4.1 の再現と比較 [prepared-geometry-4n41-summary.json](../research/nationwide-v0.1/prepared-geometry-4n41-summary.json)（MiB は 2²⁰ バイト）
 - 資源の設定: [`conf/common/location-resources.json`](../../conf/common/location-resources.json)（定義・型・範囲・既定値、**OWNER承認待ち**）、環境の値のサンプル [`env/samples/`](../../env/samples/)
 
@@ -569,3 +569,46 @@ Source Resolver から正式な Provider への接続は行っていない（`in
 **実装した最小の変更（判定は不変）**: 監査の推奨「不要になった市区町村の union の寿命を短くする」。union は同時に1つだけ生存し、同じ区域の集合（例: 1つの市区町村だけの県）は1回の union の答えを再利用する。監査の再現: 2回の union（生存 27.5MB）→ 1回（13.8MB）。**予約 4.5MB を超えることは変わらず、R1-H02 は未解決**。実 N03 480点のピーク／予約の最大は 0.951 → 0.808。
 
 **回帰**: 実 N03 57,000点の `resolver_compare`: 既存の `locate()` と全点一致、洪水・津波の `_Region` と 171,000 比較で全一致、県の集合の関係の差異は既知の分類（`reference_union_depends_on_set` 27、`source_micro_gap` 7＋7）のみ、未分類 0、失敗 0。Location Resolver・Source Resolver のテスト PASS。
+
+## 14. Phase 4-N.4.4 R1-H02 の是正: Location Resolver の union の複雑度の事前検査（2026-11-28、基準 `a6333d3`）
+
+方式 C（13.2節の比較の結論）を OWNER が採用。`C_admin = 40MiB` は OWNER がローカル検証用に許可した**暫定値**で、運用設定の承認ではない（`conf/common/location-resources.json` の既定値は 16MiB のまま、状態は承認待ち。検証では環境のサンプル `env/samples/location-resources.local-verification.json` とテストの設定で与える）。実測: `docs/research/nationwide-v0.1/union-complexity-4n44-summary.json`（今回の計測のみ）。
+
+### 14.1 交差候補の上限の計数（`hererisk.location.union_complexity`、独立したモジュール）
+
+- union の節点数の上限 `nodes = N + 2K + 2R`: `N` 入力の座標数、`K` 接触・交差・重なりうる線分の組（**異なる Feature の組**、および **GEOS で valid でない Feature の自身の連続しない組**）の上限、`R` 環の数（valid な Polygon でも環どうしが1点で接しうる: 環ごとに最大1節点、安全側に2倍）。valid な Polygon の連続しない線分は交わらない（OGC）。連続する線分は既存の頂点を共有し節点を増やさない。
+- 計数（格子）: 線分を外接矩形が触れる格子のすべてのセルに登録し、**組をその基準セル（2つの線分のセル番号の下限の大きい方、各軸）で1回だけ**数える（セルごとに `C(n,2) − C(n_L,2) − C(n_B,2) + C(n_LB,2)`、L・B はセルより左・下から始まる線分）。同じ Feature の組を同じ方法で数えて引く。組の一覧・N×N の行列は作らない。
+- **過少計上がない根拠**: 接触・交差・重なり・頂点の共有のある2線分の閉じた外接矩形は交わる。各軸で `m = max(min_1, min_2)`（保存された浮動小数）は `min_i ≤ m ≤ max_i`。セル番号 `floor((v − origin) / h)` は1回の丸めた減算と正の定数による1回の丸めた除算で、IEEE では単調（非減少）なので、`m` のセル番号は両方の線分の番号の範囲に入る → 2線分の番号の範囲は重なり、組は（1回）数えられる。許容誤差を使わない。外接矩形が交わらなくても範囲が重なる組は数える（安全側）。
+- 作業量・メモリ: 登録数 `A` を先に `O(S)` で数え、`A ≤ 係数 × S`（係数 4・8・16）になる最も細かいセルの大きさを選ぶ。作業メモリ = `(160 + 96 × 係数) × 線分数 + 256KiB`（実測: 線分あたり 235〜277 バイト（登録 2.5〜3.1/線分、実 N03 8〜16万線分・合成 20万線分）、小さい入力は固定分で最大 500 バイト/線分 → 係数 4 で 1.4〜1.7 倍の余裕）。計算量 `O(S + A log A)`。線分数の上限超過（`too_many_segments`）・上限超過の確定（`complexity_limit`、早期終了）・時間上限（`complexity_timeout`、既定 0.5 秒、予約の待ちを含めない）・非有限の座標（`not_finite`）は例外。プロセスの最初の numpy の利用だけ内部の領域 約3MB を確保する（`M_base`）。
+- 検証（`tests/contract/test_union_complexity.py`）: 交差・頂点での接触・辺上の頂点・接線・共線の重なり・共通境界・同一・重複座標・極端に短い線分・細長い Polygon・穴・穴と外周の接触・MultiPolygon と島・丸め（0.1+0.2、大きい座標）・3 Feature・帯 10/20・無作為 150 組（丸めて座標を共有させた組を含む）で、`K ≥ 真の組の数`、かつ **union の出力の座標数 ≤ nodes**。valid でない自己交差の Feature、上限・時間・非有限の失敗。
+
+### 14.2 予約と拒否（Location Resolver）
+
+- 1判定の予約（`_Hold`。FIFO の枠からの追加取得は待ちに上限、枠を超える追加は待たずに `memory_limit`、失敗時もすべて返す）:
+  1. 基本（WKB を読む前）: 固定 512KiB（Python のオブジェクト等、実測の超過最大 214KB）＋ 候補の常駐 ＋ 1件の読込みのピーク
+  2. 解析後: 読込み分を返す
+  3. 2件以上を結合する集合があれば: 結合する区域の頂点数から検査の作業メモリを予約 → 検査 → 返す。union の予約 `640 × nodes + 1MiB` が枠に入らなければ、係数 8・16（より細かい格子＝より狭い上限、作業メモリは増える）で再検査（作業メモリが枠に入る間だけ）。どれも入らなければ **union を実行せずに `memory_limit`**
+  4. union の予約（結合なしなら最大の区域の境界と述語の一時 `1.5 × 常駐 + 256KiB`）→ 既存と同じ union と判定（union は同時に1つ）→ 終了で全部返す
+- union の係数 640 バイト/節点は検証開始値（実測の最大 561、上限に対するピーク ≤ 0.518）。**証明済みの上限ではない**（GEOS の実装・allocator に依存。計測した範囲での成立）。幾何学的に保証するのは節点数の上限（`nodes`）まで。
+- 失敗の表し方: `memory_limit`・`complexity_timeout`・`too_many_segments`・`not_finite`・`memory`（`MemoryError`）・`busy`。区域外・該当なし・安全にしない。Source Resolver は `complete: false`（`location_<reason>`）。
+- 設定: `resolver.union_factor` を `resolver.union_node_bytes`（640、環境で変えられない）に置換。`decision_fixed_bytes`・`check_timeout_s` は設定にしない定数。
+
+### 14.3 結果（1GBのコンテナ）
+
+| 帯 n×n | N | K（上限 / 真） | 検査 CPU | 検査のピーク / 予約 | union のピーク / 予約 | 16MiB | 40MiB |
+|---|---|---|---|---|---|---|---|
+| 10 | 100 | 625 / 421 | 12ms（初回の numpy を含む） | 3.1MB（初回）/ 0.32MB | 0.50 / 1.94MB（0.26） | 成功 | 成功 |
+| 20 | 200 | 2,521 / 1,641 | 7ms | 8KB / 0.37MB | 1.44 / 4.45MB（0.32） | 成功 | 成功 |
+| 60 | 600 | 22,561 / 14,521 | 7ms | 0.15 / 0.59MB | 13.9 / 30.5MB（0.46） | `memory_limit` | 成功（ピーク／予約 0.45） |
+| 100 | 1,000 | 62,601 / 40,201 | 7ms | 0.32 / 0.81MB | 39.3 / 82.1MB（0.48） | `memory_limit` | `memory_limit` |
+| 200（監査の再現） | 2,000 | 250,201 / 160,401 | 8ms | 0.70 / 1.35MB | 167 / 323MB（0.52） | `memory_limit` | `memory_limit`（union を実行しない） |
+| 400 | 4,000 | 1,000,401 / — | 10ms | 1.55 / 2.44MB | — | `memory_limit` | `memory_limit` |
+| 800 | 8,000 | 4,000,801 / — | 14ms | 2.88 / 4.61MB | — | `memory_limit` | `memory_limit` |
+
+- 実 N03（東京＋神奈川）`resolver_compare` 57,000点:
+  - **40MiB**: `locate()` 全点一致、洪水・津波の `_Region` 171,000 比較で全一致、県集合の差異は既知の分類のみ（`reference_union_depends_on_set` 27、`source_micro_gap` 7＋7）、**未分類 0、失敗 0**、8並列の結果は逐次と一致。
+  - **16MiB**: `resolve` の `memory_limit` 1,305点（大きい区域の外縁・境界の付近）、`region_relation({13,14})` の `memory_limit` 5,937件。残りは一致。現行の判定を保つには 16MiB では不足。
+  - 40MiB の途中の版（係数 4 だけ、重複を数える格子）では `region_relation({13,14})` が10件 `memory_limit` だった（K の上限 25,000〜27,000、真 10,600〜12,500）。基準セルで1回だけ数える方式と細かい格子への段階的な再検査で 0 件になった。
+- 実 N03 480点のピーク／予約（ウォームアップの後）: 40MiB 最大 0.58、16MiB 最大 0.66、超過 0点（途中の版で、結合のない小さい判定が最大 1.45 倍を超過 → 結合なしの予約を `1.5 × 常駐 + 256KiB`、判定の固定 512KiB を追加）。
+- 同時アクセス（32スレッド・60秒、最大の区域の地点に偏った実 N03 ＋ 帯 120 本）: 枠のピーク 41,942,722 ≤ 41,943,040、終了後の予約 0、cgroup の `memory.events` の oom・oom_kill 0、RSS のピーク 303MiB。実 N03 の判定の45%が `busy`（大きい判定 約30MiB が 40MiB の枠で1件ずつになるため。明示的な失敗）。帯は全件 `memory_limit`。
+- 監査の `union_probe.py` 相当（帯 200、16・40MiB）: union を実行せずに `memory_limit`、予約の残留 0（テスト `test_the_audit_strips_are_refused_before_the_union`）。

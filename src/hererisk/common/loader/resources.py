@@ -68,7 +68,7 @@ ITEM_FIELDS = {   # definition item -> ResourceSettings field
     "resolver.connections": "resolver_connections",
     "resolver.max_candidates": "resolver_max_candidates",
     "resolver.max_candidate_wkb_bytes": "resolver_max_candidate_wkb_bytes",
-    "resolver.union_factor": "resolver_union_factor",
+    "resolver.union_node_bytes": "resolver_union_node_bytes",
     "resolver.union_fixed_bytes": "resolver_union_fixed_bytes",
 }
 
@@ -105,7 +105,7 @@ class ResourceSettings:
     resolver_connections: int         # the Location Resolver's connections = concurrent decisions
     resolver_max_candidates: int      # N03 areas per point (R-tree candidates)
     resolver_max_candidate_wkb_bytes: int
-    resolver_union_factor: float      # GEOS union peak per resident byte of the merged areas (measured)
+    resolver_union_node_bytes: int    # GEOS union memory per node of the union complexity bound (measured)
     resolver_union_fixed_bytes: int
     request_timeout_s: float = REQUEST_TIMEOUT_S
 

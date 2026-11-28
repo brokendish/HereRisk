@@ -11,6 +11,7 @@ import concurrent.futures as cf
 import json
 import math
 import sqlite3
+import time
 import subprocess
 import sys
 import zipfile
@@ -371,7 +372,9 @@ def test_the_decision_reserves_before_reading_and_gives_back(both, monkeypatch) 
     loc = both.resolve(35.002, 139.006)
     rel = both.region_relation(loc, {"13", "14"})
     n = loc._near
-    assert rel == "inside" and seen and seen[0] == both.limits.need([(a.wkb_bytes, a.vertices) for a in n])
+    rows = [(a.wkb_bytes, a.vertices) for a in n]
+    assert rel == "inside" and seen and seen[0] == (both.limits.decision_fixed_bytes + both.limits.resident(rows)
+                                                    + both.limits.read(rows))                          # the base
     assert all(v > 0 for v in seen) and both._budget.used == 0
 
 
@@ -455,3 +458,135 @@ def test_one_union_per_distinct_area_set_and_never_two_alive(both, monkeypatch) 
     calls.clear()
     loc = both.resolve(35.002, 139.008)                       # the 13 / 14 border: 2 municipalities, 2 prefectures
     assert loc.status == "near_boundary" and calls == []      # single areas: no union at all
+
+
+# Phase 4-N.4.4 (R1-H02): the union's memory is bounded and reserved before the union runs ---------------
+def _strips_index(tmp_path, n):
+    st = .1 / n
+    gs = [shapely.MultiPolygon([shapely.box(139 + i * st, 35, 139 + (i + .3) * st, 35.1) for i in range(n)]),
+          shapely.MultiPolygon([shapely.box(139, 35 + i * st, 139.1, 35 + (i + .3) * st) for i in range(n)])]
+    feats = [feature("13101", shapely.geometry.mapping(g), "テスト都", "甲区") for g in gs]
+    write_n03(tmp_path / "N03-20260101_13_GML.zip", "13", feats)
+    regions = regions_file(tmp_path, ["13"])
+    build_index(regions, tmp_path / "admin.sqlite")
+    return tmp_path / "admin.sqlite", (35 + st * 0.1, 139 + st * 0.1)       # a crossing of two strips
+
+
+def _limits(mib, **kw):
+    import dataclasses
+    return dataclasses.replace(rv.ResolverLimits(), reserved_bytes=mib * (1 << 20), **kw)
+
+
+def _count_unions(monkeypatch):
+    calls = []
+    real = shapely.union_all
+    monkeypatch.setattr(rv.shapely, "union_all", lambda gs, *a, **k: calls.append(len(gs)) or real(gs, *a, **k))
+    return calls
+
+
+def test_the_audit_strips_are_refused_before_the_union(tmp_path, monkeypatch) -> None:
+    """V-N2-R1 R1-H02: 200 x 200 strips (2 features, 2,000 coordinates; the union has 200,402 coordinates and
+    39,601 holes) passed the old reservation of 4.5 MB and made 13.8 MB."""
+    index, (lat, lon) = _strips_index(tmp_path, 200)
+    calls = _count_unions(monkeypatch)
+    for mib in (16, 40):
+        res = rv.LocationResolver(index, limits=_limits(mib))
+        f = res.resolve(lat, lon)
+        assert f.status == "failed" and f.reason == "memory_limit" and not f.complete
+        assert calls == [] and res._budget.used == 0 and res._budget.peak <= res._budget.total
+        res.close()
+
+
+def test_small_strips_reserve_their_bound_and_succeed(tmp_path, monkeypatch) -> None:
+    from hererisk.location import union_complexity as uc
+    index, (lat, lon) = _strips_index(tmp_path, 20)
+    res = rv.LocationResolver(index, limits=_limits(40))
+    calls, held = [], []
+    real = shapely.union_all
+
+    def watch(gs, *a, **k):
+        held.append(res._budget.used)
+        calls.append(len(gs))
+        return real(gs, *a, **k)
+    monkeypatch.setattr(rv.shapely, "union_all", watch)
+    loc = res.resolve(lat, lon)
+    gs = [shapely.from_wkb(w) for (w,) in sqlite3.connect(index).execute("SELECT wkb FROM areas")]
+    need = res.limits.union(uc.pair_bound(gs, k_cap=10 ** 9, max_segments=10 ** 9, deadline=time.monotonic() + 9))
+    assert loc.status == "inside" and calls == [2]
+    assert held[0] >= need + res.limits.resident([(len(shapely.to_wkb(g)), int(shapely.get_num_coordinates(g))) for g in gs])
+    assert res.region_relation(loc, {"13"}) == "inside" and res._budget.used == 0
+    res.close()
+
+
+def test_a_tiny_pool_refuses_and_the_union_never_runs(tmp_path, monkeypatch) -> None:
+    index, (lat, lon) = _strips_index(tmp_path, 20)
+    calls = _count_unions(monkeypatch)
+    res = rv.LocationResolver(index, limits=_limits(16))
+    import dataclasses
+    res._budget = __import__("hererisk.common.memory", fromlist=["ByteBudget"]).ByteBudget(
+        res.limits.resident([(w, n) for w, n in sqlite3.connect(index).execute("SELECT length(wkb), vertices FROM areas")])
+        + (2 << 20))                                         # room for the areas and their read, not for the union
+    f = res.resolve(lat, lon)
+    assert f.reason == "memory_limit" and calls == [] and res._budget.used == 0
+    res.close()
+
+
+@pytest.mark.parametrize("where", ["check", "union"])
+def test_a_memory_error_in_the_check_or_the_union_is_a_failure(tmp_path, monkeypatch, where) -> None:
+    index, (lat, lon) = _strips_index(tmp_path, 20)
+    res = rv.LocationResolver(index, limits=_limits(40))
+    from hererisk.location import union_complexity as uc
+
+    def oom(*a, **k):
+        raise MemoryError
+    monkeypatch.setattr(uc if where == "check" else rv.shapely, "pair_bound" if where == "check" else "union_all", oom)
+    f = res.resolve(lat, lon)
+    assert f.status == "failed" and f.reason == "memory" and res._budget.used == 0
+    monkeypatch.undo()
+    assert res.resolve(lat, lon).status == "inside" and res._budget.used == 0
+    res.close()
+
+
+def test_the_check_has_a_time_limit(tmp_path) -> None:
+    index, (lat, lon) = _strips_index(tmp_path, 20)
+    res = rv.LocationResolver(index, limits=_limits(40, check_timeout_s=-1.0))
+    f = res.resolve(lat, lon)
+    assert f.status == "failed" and f.reason == "complexity_timeout" and res._budget.used == 0
+    res.close()
+
+
+def test_complex_points_at_once_never_exceed_the_pool(tmp_path) -> None:
+    index, (lat, lon) = _strips_index(tmp_path, 40)
+    res = rv.LocationResolver(index, limits=_limits(40), connections=8, acquire_wait_s=0.2)
+    out = []
+    with cf.ThreadPoolExecutor(max_workers=16) as pool:
+        out = list(pool.map(lambda i: res.resolve(lat + i * 1e-7, lon).view(), range(64)))
+    statuses = {(o["status"], o.get("reason")) for o in out}
+    assert statuses <= {("inside", None), ("failed", "busy")} and ("inside", None) in statuses
+    assert res._budget.peak <= res._budget.total and res._budget.used == 0
+    res.close()
+
+
+def test_the_real_shaped_areas_still_resolve_with_16_mib(both) -> None:
+    assert both.limits.reserved_bytes == 16 << 20
+    assert both.resolve(35.002, 139.002).status == "inside"          # the 13101 seam: two areas merged
+    assert both.resolve(35.002, 139.008).status == "near_boundary"
+    assert both._budget.used == 0
+
+
+def test_a_growing_reservation_never_waits_for_what_cannot_fit() -> None:
+    from hererisk.common.memory import ByteBudget
+    pool = ByteBudget(1000)
+    a = rv._Hold(pool, 5.0)
+    a.take(600)
+    t0 = time.monotonic()
+    with pytest.raises(rv.ResolverFailed) as e:
+        a.take(500)                                          # 600 + 500 > 1000: never grantable -> at once
+    assert e.value.reason == "memory_limit" and time.monotonic() - t0 < 0.5
+    b = rv._Hold(pool, 0.05)
+    with pytest.raises(rv.ResolverBusy):
+        b.take(500)                                          # grantable later: a bounded wait, then busy
+    a.close()
+    b.take(500)
+    b.close()
+    assert pool.used == 0

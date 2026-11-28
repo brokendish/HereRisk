@@ -77,7 +77,7 @@ res.close()
 
 - SQLiteの読取専用の接続を `connections` 本（既定4）持つプール。**1つの地点の判定（読込み・WKBの解析・GEOSの処理）の間は接続を保持する**ので、同時に動く判定は `connections` 件まで。呼び出すスレッドが増えても、一時メモリは増えない（テストで、32スレッドから呼んで同時の判定が3件以下を確認）。空きを `acquire_wait_s` 待って得られなければ `failed`（`busy`）。
 - `region_relation` も同じ枠を使う（空きがなければ `ResolverBusy`。推測した関係を返さない）。
-- （Phase 4-N.4.2 で変更、V-N2-04）`ResolvedLocation` は候補の区域の id・WKB の長さ・頂点数だけを持ち、形状を持たない。形状は判定（`resolve`・`region_relation`）の中だけで生き、判定の前に `resolver.reserved_bytes`（`C_admin`）の枠から予約し、終わりに返す。`region_relation` は同じ索引の同じ行を読み直す。候補の数・WKB の合計の上限を超えた地点は `failed`（区域外にしない）。詳細: [Regional Index Loader 実装仕様](regional-index-loader-impl-v0.1.md) 12.2節。
+- （Phase 4-N.4.2 で変更、V-N2-04）`ResolvedLocation` は候補の区域の id・WKB の長さ・頂点数だけを持ち、形状を持たない。形状は判定（`resolve`・`region_relation`）の中だけで生き、判定の前に `resolver.reserved_bytes`（`C_admin`）の枠から予約し、終わりに返す。union は事前の複雑度の検査で求めた上限で予約してから実行する（Phase 4-N.4.4、Loader 実装仕様 14章）。`region_relation` は同じ索引の同じ行を読み直す。候補の数・WKB の合計の上限を超えた地点は `failed`（区域外にしない）。詳細: [Regional Index Loader 実装仕様](regional-index-loader-impl-v0.1.md) 12.2節。
 - キャッシュは持たない（計測で不要と判断。第6章）。
 
 Regional Index Loader との予算の共有（設計 9.3節への入力）:

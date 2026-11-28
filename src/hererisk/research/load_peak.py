@@ -4,6 +4,7 @@
     python -m hererisk.research.load_peak loader [--settings-env FILE]       # the Loader's reservation vs peak
     python -m hererisk.research.load_peak resolver --admin-index PATH        # the Location Resolver's, real N03
     python -m hererisk.research.load_peak attributes                         # attribute values per SQLite type
+    python -m hererisk.research.load_peak union                              # union complexity check vs union peak
 
 Linux container only (glibc ``mallinfo2`` / ``malloc_trim``, ``/proc/self/clear_refs``). Each measured step:
 ``gc.collect(); malloc_trim(0)``, then the peak resident memory (VmHWM) is reset to the current RSS
@@ -254,12 +255,64 @@ def run_loader(env_file: str | None) -> dict[str, Any]:
     return out
 
 
-def run_resolver(admin_index: str, points: int) -> dict[str, Any]:
+def run_union(sizes: list[int]) -> dict[str, Any]:
+    """Strips n x n (Phase 4-N.4.4): the complexity bound (time, peak against its reserved working memory),
+    the union's peak against ``union_node_bytes x nodes + fixed``, and the Resolver's answer at 16 / 40 MiB."""
+    import dataclasses
+    import zipfile
+    from hererisk.location import union_complexity as uc
+    from hererisk.location.admin_index import build_index
+    from hererisk.location.resolver import LocationResolver, ResolverLimits
+    out = {}
+    base = ResolverLimits()
+    for n in sizes:
+        st = .1 / n
+        gs = [shapely.MultiPolygon([shapely.box(139 + i * st, 35, 139 + (i + .3) * st, 35.1) for i in range(n)]),
+              shapely.MultiPolygon([shapely.box(139, 35 + i * st, 139.1, 35 + (i + .3) * st) for i in range(n)])]
+        t0 = time.process_time()
+        b, mc = step(lambda: uc.pair_bound(gs, k_cap=10 ** 12, max_segments=10 ** 9, deadline=time.monotonic() + 60))
+        cpu = time.process_time() - t0
+        r = {"N": b.vertices, "segments": b.segments, "K_bound": b.pairs, "rings": b.rings, "nodes": b.nodes,
+             "check_cpu_ms": round(cpu * 1000, 1), "check_peak": mc["peak"], "check_reserved": uc.work_bytes(b.vertices),
+             "union_reserved": base.union(b)}
+        if n <= 200:
+            r["K_true"] = uc.true_pairs(gs)
+            u, mu = step(lambda: (lambda g: (int(shapely.get_num_coordinates(g)), int(shapely.get_num_interior_rings(g)
+                                                                                     if g.geom_type == "Polygon" else sum(shapely.get_num_interior_rings(p) for p in g.geoms))))(shapely.union_all(gs)))
+            r.update(union_out_coords=u[0], union_out_holes=u[1], union_peak=mu["peak"],
+                     union_peak_over_reserved=round(mu["peak"] / base.union(b), 3))
+        with tempfile.TemporaryDirectory() as t:
+            d = Path(t)
+            feats = [{"type": "Feature", "properties": {"N03_001": "m", "N03_004": "c", "N03_007": "01101"},
+                      "geometry": shapely.geometry.mapping(g)} for g in gs]
+            with zipfile.ZipFile(d / "N03-20260101_01_GML.zip", "w") as z:
+                z.writestr("N03-20260101_01.geojson", json.dumps({"type": "FeatureCollection", "features": feats}))
+            (d / "regions.json").write_text(json.dumps({"regions": [{"prefecture_code": "01", "address_isj": "x",
+                                                                      "address_n03": str(d / "N03-20260101_01_GML.zip")}]}))
+            build_index(d / "regions.json", d / "admin.sqlite")
+            for mib in (16, 40):
+                res = LocationResolver(d / "admin.sqlite", limits=dataclasses.replace(base, reserved_bytes=mib << 20))
+                res._budget.peak = 0
+                loc, m = step(lambda: res.resolve(35 + st * 0.1, 139 + st * 0.1))
+                r[f"resolver_{mib}MiB"] = {"answer": loc.status if loc.complete else f"failed:{loc.reason}",
+                                           "peak": m["peak"], "reserved_peak": res._budget.peak,
+                                           "peak_over_reserved": round(m["peak"] / res._budget.peak, 3) if res._budget.peak else None,
+                                           "used_after": res._budget.used}
+                res.close()
+        out[f"strips_{n}"] = r
+        del gs
+        _trim()
+    return out
+
+
+def run_resolver(admin_index: str, points: int, reserved_mib: int | None = None) -> dict[str, Any]:
     """Real N03: points on area boundaries (several candidates, the union) and inside; per point the peak of
     ``resolve`` + ``region_relation`` of every candidate prefecture set against the reservation."""
     import random
     from hererisk.location.resolver import LocationResolver, ResolverLimits
     lim = ResolverLimits.from_settings(resources.load(REPO))
+    if reserved_mib:
+        lim = replace(lim, reserved_bytes=reserved_mib << 20)
     res = LocationResolver(Path(admin_index), limits=lim, connections=1)
     db = sqlite3.connect(f"file:{admin_index}?mode=ro", uri=True)
     rows = db.execute("SELECT id, length(wkb) FROM areas").fetchall()
@@ -275,6 +328,13 @@ def run_resolver(admin_index: str, points: int) -> dict[str, Any]:
     db.close()
     del g, ext
     out, statuses, worst = [], {}, None
+    for lat, lon in pts:          # warm-up: numpy's first-use buffers and the connections' page cache (M_base /
+        loc = res.resolve(lat, lon)   # S_sqlite, counted apart) are not the decision's memory
+        if loc.complete and loc.prefectures:
+            try:
+                res.region_relation(loc, {p["code"] for p in loc.prefectures})
+            except Exception:                                     # noqa: BLE001 - the measured pass reports it
+                pass
     for lat, lon in pts:
         res._budget.peak = 0
 
@@ -289,7 +349,8 @@ def run_resolver(admin_index: str, points: int) -> dict[str, Any]:
         (loc, rels), m = step(work)
         statuses[loc.status if loc.complete else f"failed:{loc.reason}"] = statuses.get(
             loc.status if loc.complete else f"failed:{loc.reason}", 0) + 1
-        r = {"candidates": len(loc._near), "peak": m["peak"], "reserved_peak": res._budget.peak,
+        r = {"lat": lat, "lon": lon, "status": loc.status if loc.complete else f"failed:{loc.reason}",
+             "candidates": len(loc._near), "peak": m["peak"], "reserved_peak": res._budget.peak,
              "peak_over_reserved": round(m["peak"] / res._budget.peak, 3) if res._budget.peak else None}
         out.append(r)
         if r["peak_over_reserved"] and (worst is None or r["peak_over_reserved"] > worst["peak_over_reserved"]):
@@ -297,9 +358,11 @@ def run_resolver(admin_index: str, points: int) -> dict[str, Any]:
     res.close()
     big = sorted(out, key=lambda r: -r["reserved_peak"])[:5]
     return {"points": len(out), "statuses": statuses, "limits": {k: getattr(lim, k) for k in (
-        "reserved_bytes", "max_candidates", "max_candidate_wkb_bytes", "union_factor", "union_fixed_bytes")},
+        "reserved_bytes", "max_candidates", "max_candidate_wkb_bytes", "union_node_bytes", "union_fixed_bytes")},
             "max_peak_over_reserved": worst, "largest_reservations": big,
-            "over_reserved_points": sum(1 for r in out if r["peak_over_reserved"] and r["peak_over_reserved"] > 1)}
+            "over_reserved_points": sum(1 for r in out if r["peak_over_reserved"] and r["peak_over_reserved"] > 1),
+            "over_reserved": [r for r in out if r["peak_over_reserved"] and r["peak_over_reserved"] > 1][:20],
+            "max_excess_bytes": max((r["peak"] - r["reserved_peak"] for r in out), default=0)}
 
 
 ATTRIBUTE_CASES = {
@@ -390,7 +453,10 @@ def main(argv: list[str] | None = None) -> int:
     r = sub.add_parser("resolver")
     r.add_argument("--admin-index", required=True)
     r.add_argument("--points", type=int, default=200)
+    r.add_argument("--reserved-mib", type=int)
     sub.add_parser("attributes")
+    u = sub.add_parser("union")
+    u.add_argument("--sizes", default="10,20,60,100,200,400")
     a = ap.parse_args(argv)
     t0 = time.time()
     if a.cmd == "phases":
@@ -398,7 +464,9 @@ def main(argv: list[str] | None = None) -> int:
     elif a.cmd == "loader":
         res = run_loader(a.settings_env)
     elif a.cmd == "resolver":
-        res = run_resolver(a.admin_index, a.points)
+        res = run_resolver(a.admin_index, a.points, a.reserved_mib)
+    elif a.cmd == "union":
+        res = run_union([int(v) for v in a.sizes.split(",")])
     else:
         res = run_attributes()
     res["seconds"] = round(time.time() - t0, 1)

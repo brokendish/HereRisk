@@ -514,7 +514,7 @@ def test_conf_common_definitions_load_and_fit_the_budget() -> None:
     ({"search.acquire_wait_s": 2.0}, False),
     ({"memory.process_budget_bytes": 1024 * MiB}, False),               # above L x r
     ({"search.coordinate_bytes": 16}, False),                           # not settable by an environment
-    ({"resolver.union_factor": 1.0}, False),                            # not settable by an environment
+    ({"resolver.union_node_bytes": 1}, False),                          # not settable by an environment
     ({"loader.max_connections": 0}, False),
     ({"no.such.item": 1}, False),
 ])

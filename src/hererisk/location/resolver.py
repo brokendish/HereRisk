@@ -31,8 +31,13 @@ Memory (Phase 4-N.4.2, V-N2-04; ``ResolverLimits``, ``C_admin`` = ``resolver.res
 rows are streamed without their WKB; more than ``max_candidates`` or ``max_candidate_wkb_bytes`` is
 ``failed`` (``too_many_candidates`` / ``candidate_bytes_exceeded``), never "outside". Before any WKB is read,
 the decision reserves from one pool of ``reserved_bytes``: the resident geometries, the read peak of one
-area at a time and the GEOS union peak (``union_factor`` x resident + ``union_fixed_bytes``); a wait that
-runs out is ``busy``, a point that needs more than the pool is ``failed`` (``memory_limit``). The geometries
+area at a time and the working memory of the union complexity check. After parsing, the check bounds the
+nodes of the unions it will run (``union_complexity``, Phase 4-N.4.4: input vertices + 2 x an upper bound of
+the touching / crossing segment pairs + 2 x rings), the read and check memory is given back and the unions'
+memory (``union_node_bytes`` x nodes + ``union_fixed_bytes``) is reserved *before* any union runs; a wait
+that runs out is ``busy``, a decision that cannot fit the pool is ``failed`` (``memory_limit``; the check
+itself may fail with ``too_many_segments`` / ``complexity_timeout`` / ``not_finite``). Only one union is
+alive at a time. The geometries
 live only inside the decision (``resolve`` and ``region_relation``) and the reservation is given back when it
 ends: a ``ResolvedLocation`` holds the candidate areas' ids, not their geometry; ``region_relation`` reads
 the areas of the set again (same index, same rows) under its own slot and reservation. The result of a
@@ -44,6 +49,7 @@ from __future__ import annotations
 import math
 import queue
 import sqlite3
+import time
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -52,6 +58,7 @@ from typing import Any, Iterable
 import shapely
 
 from hererisk.common.memory import BudgetBusy, BudgetLimit, ByteBudget, GeometryCost
+from hererisk.location import union_complexity
 from hererisk.location.admin_index import AdminIndexError, read_meta, registration, sha256_file
 from hererisk.location.n03_municipality import BOUNDARY_TOLERANCE_M
 
@@ -89,23 +96,50 @@ class ResolverLimits:
     reserved_bytes: int = 16 * MiB                 # C_admin
     max_candidates: int = 64
     max_candidate_wkb_bytes: int = 4 * MiB
-    union_factor: float = 9.0
+    union_node_bytes: int = 640                    # GEOS union memory per node of union_complexity.Bound
     union_fixed_bytes: int = MiB
     sqlite_cache_kib: int = 512
     cost: GeometryCost = GeometryCost()
+    check_timeout_s: float = 0.5                   # the union complexity check (not a setting)
+    decision_fixed_bytes: int = 512 << 10          # per decision: Python objects, cursors, allocator regrowth
+                                                   # (measured excess of small decisions <= 214 KB; not a setting)
 
     @classmethod
     def from_settings(cls, s: Any) -> "ResolverLimits":
         """From ``hererisk.common.loader.resources.ResourceSettings`` (duck-typed: no Loader import here)."""
         return cls(s.resolver_reserved_bytes, s.resolver_max_candidates, s.resolver_max_candidate_wkb_bytes,
-                   s.resolver_union_factor, s.resolver_union_fixed_bytes, s.sqlite_cache_kib, s.cost)
+                   s.resolver_union_node_bytes, s.resolver_union_fixed_bytes, s.sqlite_cache_kib, s.cost)
+
+    # The memory of one decision (Phase 4-N.4.4, R1-H02), reserved in steps (each a bounded wait):
+    #   base:  a fixed part + the parsed areas (resident) + the read peak of one area -- before any WKB is read
+    #   after the parse the read peak is given back; when two or more areas are merged, the complexity
+    #   check's working memory (``union_complexity.work_bytes`` of the merged areas' vertices) is reserved,
+    #   the check runs, its memory is given back, and the union's is reserved *before* the union runs:
+    #   union: ``union_node_bytes x Bound.nodes + union_fixed_bytes``; with no merge, one area's boundary
+    #          (its resident size) + fixed
+    def resident(self, rows: Iterable[tuple[int, int]]) -> int:
+        return sum(self.cost.resident(w, n) for w, n in rows)
+
+    def read(self, rows: Iterable[tuple[int, int]]) -> int:
+        return max((self.cost.read(w) for w, _ in rows), default=0)
+
+    def check(self, rows: Iterable[tuple[int, int]]) -> int:
+        return union_complexity.work_bytes(sum(n for _, n in rows))
+
+    def single(self, rows: Iterable[tuple[int, int]]) -> int:
+        """No merge: the largest area's boundary (a copy, its resident size) and the predicates' temporaries
+        (``contains`` / ``dwithin`` index the edges: measured up to 0.45 x resident + 214 KB over the old
+        reservation) -> 1.5 x resident + 256 KiB (Phase 4-N.4.4, research/load_peak.py resolver)."""
+        return int(1.5 * max((self.cost.resident(w, n) for w, n in rows), default=0)) + (256 << 10)
+
+    def union(self, bound: union_complexity.Bound) -> int:
+        return self.union_node_bytes * bound.nodes + self.union_fixed_bytes
 
     def need(self, rows: Iterable[tuple[int, int]]) -> int:
-        """Bytes to reserve for deciding on areas with these (WKB bytes, vertices)."""
+        """What a decision on these areas holds at most before any union is known: the resident areas plus the
+        larger of the read peak and one area's boundary (the start check uses it for each area alone)."""
         rows = list(rows)
-        resident = sum(self.cost.resident(w, n) for w, n in rows)
-        read = max((self.cost.read(w) for w, _ in rows), default=0)
-        return resident + read + int(self.union_factor * resident) + self.union_fixed_bytes
+        return self.decision_fixed_bytes + self.resident(rows) + max(self.read(rows), self.single(rows))
 
 
 def tolerance_deg(lat: float) -> float:
@@ -275,17 +309,57 @@ class LocationResolver:
 
     @contextmanager
     def _reserved(self, rows: Iterable[tuple[int, int]]):
-        need = self.limits.need(rows)
+        """A reservation held for one decision; starts with the base (resident + read)."""
+        rows = list(rows)
+        hold = _Hold(self._budget, self._acquire_wait_s)
         try:
-            self._budget.reserve(need, self._acquire_wait_s)
-        except BudgetBusy:
-            raise ResolverBusy() from None
-        except BudgetLimit:
-            raise ResolverFailed("memory_limit") from None
-        try:
-            yield
+            hold.take(self.limits.decision_fixed_bytes + self.limits.resident(rows) + self.limits.read(rows))
+            yield hold
         finally:
-            self._budget.release(need)
+            hold.close()
+
+    def _bounded_union(self, hold: "_Hold", merged: list[Any]) -> int:
+        """The union memory of ``merged`` from the complexity bound, computed on a coarse grid first and on
+        finer ones (tighter bound, more working memory) only while the union does not fit the pool. Each
+        attempt reserves its working memory first and gives it back after. Every attempt is a valid upper
+        bound; the first that fits is used. None fits -> ``memory_limit`` before any union."""
+        vertices = int(sum(shapely.get_num_coordinates(g) for g in merged))
+        pool = self._budget.total
+        room = pool - hold.held                            # what this decision could ever add
+        k_cap = max(0, (room - self.limits.union_fixed_bytes) // (2 * self.limits.union_node_bytes)) + 1
+        best = None
+        for factor in union_complexity.FACTORS:
+            work = union_complexity.work_bytes(vertices, factor)
+            if work > room:
+                break                                       # a finer check could never be reserved
+            hold.take(work)
+            try:                                            # the time limit counts the check, not the wait above
+                bound = union_complexity.pair_bound(merged, k_cap=k_cap, max_segments=vertices,
+                                                    deadline=time.monotonic() + self.limits.check_timeout_s,
+                                                    assignment_factor=factor)
+            except union_complexity.ComplexityError as exc:
+                if exc.reason != "complexity_limit":
+                    raise ResolverFailed(exc.reason) from None
+                bound = None                                 # above what could fit: try a finer grid
+            finally:
+                hold.give(work)
+            if bound is not None:
+                best = self.limits.union(bound) if best is None else min(best, self.limits.union(bound))
+                if best <= room:
+                    return best
+        raise ResolverFailed("memory_limit")
+
+    def _union_reservation(self, hold: "_Hold", rows: list[tuple[int, int]], groups: list[list[Any]]) -> None:
+        """After the areas are parsed: gives back the read peak and the check's memory, and reserves what the
+        unions of ``groups`` (sets of geometries, one union alive at a time) need -- computed from the
+        complexity bound of every area merged with another (a superset of each group: a safe bound) -- or
+        refuses before any union (``memory_limit`` / the check's reason)."""
+        hold.give(self.limits.read(rows))                     # the raw WKB is gone
+        merged = list({id(g): g for grp in groups if len(grp) > 1 for g in grp}.values())
+        need = self.limits.single(rows)
+        if merged:
+            need = max(need, self._bounded_union(hold, merged))
+        hold.take(need)
 
     def resolve(self, lat: float, lon: float) -> ResolvedLocation:
         if not all(type(v) in (int, float) and math.isfinite(v) for v in (lat, lon)) \
@@ -298,14 +372,14 @@ class LocationResolver:
                     rows = self._rows(conn, x, y, tol)
                 except sqlite3.Error:
                     return self._failed(lat, lon, tol, "read_failed")
-                with self._reserved((r[6], r[7]) for r in rows):
-                    return self._resolve(conn, rows, lat, lon, x, y, tol)   # its geometries die with it
+                with self._reserved((r[6], r[7]) for r in rows) as hold:
+                    return self._resolve(conn, rows, hold, lat, lon, x, y, tol)   # its geometries die with it
         except ResolverFailed as exc:
             return self._failed(lat, lon, tol, exc.reason)
         except MemoryError:
             return self._failed(lat, lon, tol, "memory")
 
-    def _resolve(self, conn, rows, lat, lon, x, y, tol) -> ResolvedLocation:
+    def _resolve(self, conn, rows, hold, lat, lon, x, y, tol) -> ResolvedLocation:
         try:
             boxed = [(_Near(rid, p, w, n), _Area(p, m, bool(u), pn, mn, self._geometry(conn, rid, w, n)))
                      for rid, p, m, u, pn, mn, w, n in rows]
@@ -321,6 +395,9 @@ class LocationResolver:
             by_code: dict[str, list[_Area]] = {}
             for a in near:
                 by_code.setdefault(a.municipality_code, []).append(a)
+            groups = [[a.geometry for a in v] for v in by_code.values()]
+            groups += [[a.geometry for a in near if a.prefecture_code == p] for p in {a.prefecture_code for a in near}]
+            self._union_reservation(hold, [(r[6], r[7]) for r in rows], groups)
             # one union alive at a time, and one union per distinct set of areas (a prefecture whose areas are
             # one municipality's reuses its answer): the same unions as before, never two at once (R1-H02)
             seen: dict[tuple[int, ...], tuple[bool, bool]] = {}
@@ -369,14 +446,46 @@ class LocationResolver:
         if not refs:
             return None
         try:
-            with self._slot() as conn, self._reserved((n.wkb_bytes, n.vertices) for n in refs):
-                return self._region(conn, refs, loc)
+            with self._slot() as conn, self._reserved((n.wkb_bytes, n.vertices) for n in refs) as hold:
+                return self._region(conn, refs, loc, hold)
         except (sqlite3.Error, shapely.errors.GEOSException, ValueError, TypeError) as exc:
             raise ResolverFailed("read_failed") from exc
         except MemoryError:
             raise ResolverFailed("memory") from None
 
-    def _region(self, conn, refs: list[_Near], loc: ResolvedLocation) -> str | None:
+    def _region(self, conn, refs: list[_Near], loc: ResolvedLocation, hold: "_Hold") -> str | None:
         areas = [_Area(n.prefecture_code, "", False, "", "", self._geometry(conn, n.id, n.wkb_bytes, n.vertices))
                  for n in refs]
+        self._union_reservation(hold, [(n.wkb_bytes, n.vertices) for n in refs], [[a.geometry for a in areas]])
         return _relation(areas, shapely.Point(loc.lon, loc.lat), loc.lon, loc.lat, loc.tolerance_deg)
+
+
+class _Hold:
+    """The bytes one decision holds in the resolver's pool; grows with a bounded wait (FIFO pool), never
+    beyond the pool (a request that could never be granted is ``memory_limit`` at once, not a wait), and is
+    given back whole by ``close`` (also on every failure)."""
+
+    def __init__(self, budget: ByteBudget, wait_s: float) -> None:
+        self._budget, self._wait_s, self.held = budget, wait_s, 0
+
+    def take(self, n: int) -> None:
+        if n <= 0:
+            return
+        if self.held + n > self._budget.total:
+            raise ResolverFailed("memory_limit")
+        try:
+            self._budget.reserve(n, self._wait_s)
+        except BudgetBusy:
+            raise ResolverBusy() from None
+        except BudgetLimit:
+            raise ResolverFailed("memory_limit") from None
+        self.held += n
+
+    def give(self, n: int) -> None:
+        n = min(n, self.held)
+        if n > 0:
+            self._budget.release(n)
+            self.held -= n
+
+    def close(self) -> None:
+        self.give(self.held)

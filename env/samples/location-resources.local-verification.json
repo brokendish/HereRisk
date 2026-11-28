@@ -1,9 +1,10 @@
 {
  "schema_version": "location-resources-env-v0.1",
  "environment": "local-verification",
- "note": "サンプル（ローカル検証用の暫定値）。実環境のファイルは env/<環境>/location-resources.local.json に置き、Gitで追跡しない。",
+ "note": "サンプル（ローカル検証用の暫定値）。実環境のファイルは env/<環境>/location-resources.local.json に置き、Gitで追跡しない。 resolver.reserved_bytes（C_admin）40MiB は Phase 4-N.4.4 で OWNER がローカル検証用に許可した暫定値（運用の承認ではない）。",
  "values": {
   "memory.container_limit_bytes": 1073741824,
-  "search.max_concurrent": 8
+  "search.max_concurrent": 8,
+  "resolver.reserved_bytes": 41943040
  }
 }

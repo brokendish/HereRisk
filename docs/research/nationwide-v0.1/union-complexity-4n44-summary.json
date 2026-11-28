@@ -1,0 +1,1234 @@
+{
+ "phase": "4-N.4.4",
+ "measured_at": "2026-11-28",
+ "base_commit": "a6333d395ada61b02c3fd02aa68e23e91b2afdf7",
+ "container": "docker run -m 1g --memory-swap 1g hererisk-app:local (Python 3.14.3, shapely 2.2.0, GEOS 3.14.1, numpy, glibc), aarch64",
+ "method": "peak = VmHWM during the step - VmRSS before (gc + malloc_trim, clear_refs, MALLOC_MMAP_THRESHOLD_=65536). This phase's measurements only (earlier: r1-4n43 / memory-4n42 / loader-4n4 summaries). C_admin 40 MiB = OWNER's provisional value for local verification, not an approved setting",
+ "check peak per segment (real N03 / synthetic)": [
+  {
+   "label": "real_two_largest",
+   "segments": 79856,
+   "assignments": 243736,
+   "A_over_S": 3.05,
+   "peak": 22114304,
+   "peak_per_segment": 276.9,
+   "reserved": 61593088
+  },
+  {
+   "label": "real_six_largest",
+   "segments": 163922,
+   "assignments": 410753,
+   "A_over_S": 2.51,
+   "peak": 40452096,
+   "peak_per_segment": 246.8,
+   "reserved": 126158848
+  },
+  {
+   "label": "star_and_wiggle_2000",
+   "segments": 4002,
+   "assignments": 12548,
+   "A_over_S": 3.14,
+   "peak": 937984,
+   "peak_per_segment": 234.4,
+   "reserved": 3337216
+  },
+  {
+   "label": "star_and_wiggle_20000",
+   "segments": 40002,
+   "assignments": 125732,
+   "A_over_S": 3.14,
+   "peak": 10891264,
+   "peak_per_segment": 272.3,
+   "reserved": 30985216
+  },
+  {
+   "label": "star_and_wiggle_100000",
+   "segments": 200002,
+   "assignments": 628624,
+   "A_over_S": 3.14,
+   "peak": 55390208,
+   "peak_per_segment": 276.9,
+   "reserved": 153865216
+  }
+ ],
+ "strips n x n: bound, check, union, Resolver at 16 / 40 MiB": {
+  "strips_10": {
+   "N": 100,
+   "segments": 80,
+   "K_bound": 625,
+   "rings": 20,
+   "nodes": 1390,
+   "check_cpu_ms": 12.4,
+   "check_peak": 3096576,
+   "check_reserved": 316544,
+   "union_reserved": 1938176,
+   "K_true": 421,
+   "union_out_coords": 522,
+   "union_out_holes": 81,
+   "union_peak": 503808,
+   "union_peak_over_reserved": 0.26,
+   "resolver_16MiB": {
+    "answer": "inside",
+    "peak": 655360,
+    "reserved_peak": 2481696,
+    "peak_over_reserved": 0.264,
+    "used_after": 0
+   },
+   "resolver_40MiB": {
+    "answer": "inside",
+    "peak": 364544,
+    "reserved_peak": 2481696,
+    "peak_over_reserved": 0.147,
+    "used_after": 0
+   }
+  },
+  "strips_20": {
+   "N": 200,
+   "segments": 160,
+   "K_bound": 2521,
+   "rings": 40,
+   "nodes": 5322,
+   "check_cpu_ms": 7.1,
+   "check_peak": 8192,
+   "check_reserved": 370944,
+   "union_reserved": 4454656,
+   "K_true": 1641,
+   "union_out_coords": 2042,
+   "union_out_holes": 361,
+   "union_peak": 1437696,
+   "union_peak_over_reserved": 0.323,
+   "resolver_16MiB": {
+    "answer": "inside",
+    "peak": 1507328,
+    "reserved_peak": 5014912,
+    "peak_over_reserved": 0.301,
+    "used_after": 0
+   },
+   "resolver_40MiB": {
+    "answer": "inside",
+    "peak": 1454080,
+    "reserved_peak": 5014912,
+    "peak_over_reserved": 0.29,
+    "used_after": 0
+   }
+  },
+  "strips_60": {
+   "N": 600,
+   "segments": 480,
+   "K_bound": 22561,
+   "rings": 120,
+   "nodes": 45962,
+   "check_cpu_ms": 6.6,
+   "check_peak": 151552,
+   "check_reserved": 588544,
+   "union_reserved": 30464256,
+   "K_true": 14521,
+   "union_out_coords": 18122,
+   "union_out_holes": 3481,
+   "union_peak": 13930496,
+   "union_peak_over_reserved": 0.457,
+   "resolver_16MiB": {
+    "answer": "failed:memory_limit",
+    "peak": 462848,
+    "reserved_peak": 1907840,
+    "peak_over_reserved": 0.243,
+    "used_after": 0
+   },
+   "resolver_40MiB": {
+    "answer": "inside",
+    "peak": 14082048,
+    "reserved_peak": 31092352,
+    "peak_over_reserved": 0.453,
+    "used_after": 0
+   }
+  },
+  "strips_100": {
+   "N": 1000,
+   "segments": 800,
+   "K_bound": 62601,
+   "rings": 200,
+   "nodes": 126602,
+   "check_cpu_ms": 6.7,
+   "check_peak": 315392,
+   "check_reserved": 806144,
+   "union_reserved": 82073856,
+   "K_true": 40201,
+   "union_out_coords": 50202,
+   "union_out_holes": 9801,
+   "union_peak": 39260160,
+   "union_peak_over_reserved": 0.478,
+   "resolver_16MiB": {
+    "answer": "failed:memory_limit",
+    "peak": 868352,
+    "reserved_peak": 2654080,
+    "peak_over_reserved": 0.327,
+    "used_after": 0
+   },
+   "resolver_40MiB": {
+    "answer": "failed:memory_limit",
+    "peak": 823296,
+    "reserved_peak": 2654080,
+    "peak_over_reserved": 0.31,
+    "used_after": 0
+   }
+  },
+  "strips_200": {
+   "N": 2000,
+   "segments": 1600,
+   "K_bound": 250201,
+   "rings": 400,
+   "nodes": 503202,
+   "check_cpu_ms": 7.5,
+   "check_peak": 700416,
+   "check_reserved": 1350144,
+   "union_reserved": 323097856,
+   "K_true": 160401,
+   "union_out_coords": 200402,
+   "union_out_holes": 39601,
+   "union_peak": 167223296,
+   "union_peak_over_reserved": 0.518,
+   "resolver_16MiB": {
+    "answer": "failed:memory_limit",
+    "peak": 1523712,
+    "reserved_peak": 4519680,
+    "peak_over_reserved": 0.337,
+    "used_after": 0
+   },
+   "resolver_40MiB": {
+    "answer": "failed:memory_limit",
+    "peak": 1454080,
+    "reserved_peak": 4519680,
+    "peak_over_reserved": 0.322,
+    "used_after": 0
+   }
+  },
+  "strips_400": {
+   "N": 4000,
+   "segments": 3200,
+   "K_bound": 1000401,
+   "rings": 800,
+   "nodes": 2006402,
+   "check_cpu_ms": 9.5,
+   "check_peak": 1548288,
+   "check_reserved": 2438144,
+   "union_reserved": 1285145856,
+   "resolver_16MiB": {
+    "answer": "failed:memory_limit",
+    "peak": 3223552,
+    "reserved_peak": 8250880,
+    "peak_over_reserved": 0.391,
+    "used_after": 0
+   },
+   "resolver_40MiB": {
+    "answer": "failed:memory_limit",
+    "peak": 3203072,
+    "reserved_peak": 8250880,
+    "peak_over_reserved": 0.388,
+    "used_after": 0
+   }
+  },
+  "strips_800": {
+   "N": 8000,
+   "segments": 6400,
+   "K_bound": 4000801,
+   "rings": 1600,
+   "nodes": 8012802,
+   "check_cpu_ms": 13.8,
+   "check_peak": 2879488,
+   "check_reserved": 4614144,
+   "union_reserved": 5129241856,
+   "resolver_16MiB": {
+    "answer": "failed:memory_limit",
+    "peak": 5812224,
+    "reserved_peak": 15713280,
+    "peak_over_reserved": 0.37,
+    "used_after": 0
+   },
+   "resolver_40MiB": {
+    "answer": "failed:memory_limit",
+    "peak": 5259264,
+    "reserved_peak": 15713280,
+    "peak_over_reserved": 0.335,
+    "used_after": 0
+   }
+  },
+  "seconds": 1.5
+ },
+ "real N03 resolver_compare at 16 MiB": {
+  "resolver_reserved_bytes": 16777216,
+  "points": 57000,
+  "point_kinds": {
+   "border_10.1m": 6000,
+   "border_15.0m": 6000,
+   "border_5.0m": 6000,
+   "border_9.9m": 6000,
+   "border_vertex": 3000,
+   "edge_10.1m": 6000,
+   "edge_15.0m": 6000,
+   "edge_5.0m": 6000,
+   "edge_9.9m": 6000,
+   "edge_vertex": 3000,
+   "uniform": 3000
+  },
+  "checks": {
+   "flood_tsunami_region_equal": 167085,
+   "locate_equal": 55695,
+   "near_boundary_with_two_prefectures": 20691,
+   "region_differs:13+14:reference_union_depends_on_set": 5,
+   "region_differs:13+14:source_micro_gap": 7,
+   "region_differs:13:source_micro_gap": 7,
+   "region_equal:13": 55688,
+   "region_equal:13+14": 49746,
+   "region_equal:14": 55695,
+   "region_failed:13+14:memory_limit": 5937,
+   "resolve_failed:memory_limit": 1305,
+   "state:ambiguous": 42534,
+   "state:inside": 8729,
+   "state:outside": 4432
+  },
+  "failed": [],
+  "resolve_failures_total": 1305,
+  "region_failures_total": 5937,
+  "resolve_failures_sample": [
+   {
+    "kind": "edge_9.9m",
+    "lon": 142.17186559765267,
+    "lat": 26.641913766522602,
+    "reason": "memory_limit",
+    "reference": [
+     "ambiguous",
+     [
+      "13421"
+     ]
+    ],
+    "rtree_candidates": 3,
+    "candidate_wkb_bytes": 753058
+   },
+   {
+    "kind": "edge_10.1m",
+    "lon": 142.17186452272648,
+    "lat": 26.641912248391748,
+    "reason": "memory_limit",
+    "reference": [
+     "ambiguous",
+     [
+      "13421"
+     ]
+    ],
+    "rtree_candidates": 3,
+    "candidate_wkb_bytes": 753058
+   },
+   {
+    "kind": "edge_15.0m",
+    "lon": 142.17183818703435,
+    "lat": 26.64187505418576,
+    "reason": "memory_limit",
+    "reference": [
+     "ambiguous",
+     [
+      "13421"
+     ]
+    ],
+    "rtree_candidates": 2,
+    "candidate_wkb_bytes": 752812
+   },
+   {
+    "kind": "edge_vertex",
+    "lon": 142.193757717,
+    "lat": 27.075859441,
+    "reason": "memory_limit",
+    "reference": [
+     "ambiguous",
+     [
+      "13421"
+     ]
+    ],
+    "rtree_candidates": 3,
+    "candidate_wkb_bytes": 526642
+   },
+   {
+    "kind": "edge_5.0m",
+    "lon": 142.19374590397527,
+    "lat": 27.075903181947698,
+    "reason": "memory_limit",
+    "reference": [
+     "ambiguous",
+     [
+      "13421"
+     ]
+    ],
+    "rtree_candidates": 3,
+    "candidate_wkb_bytes": 526642
+   },
+   {
+    "kind": "edge_5.0m",
+    "lon": 142.19377276002476,
+    "lat": 27.075816592052302,
+    "reason": "memory_limit",
+    "reference": [
+     "ambiguous",
+     [
+      "13421"
+     ]
+    ],
+    "rtree_candidates": 3,
+    "candidate_wkb_bytes": 526642
+   },
+   {
+    "kind": "edge_9.9m",
+    "lon": 142.19373274451104,
+    "lat": 27.075945610996442,
+    "reason": "memory_limit",
+    "reference": [
+     "ambiguous",
+     [
+      "13421"
+     ]
+    ],
+    "rtree_candidates": 2,
+    "candidate_wkb_bytes": 525948
+   },
+   {
+    "kind": "edge_9.9m",
+    "lon": 142.193785919489,
+    "lat": 27.075774163003558,
+    "reason": "memory_limit",
+    "reference": [
+     "ambiguous",
+     [
+      "13421"
+     ]
+    ],
+    "rtree_candidates": 3,
+    "candidate_wkb_bytes": 526642
+   },
+   {
+    "kind": "edge_10.1m",
+    "lon": 142.19373220739004,
+    "lat": 27.075947342794347,
+    "reason": "memory_limit",
+    "reference": [
+     "ambiguous",
+     [
+      "13421"
+     ]
+    ],
+    "rtree_candidates": 2,
+    "candidate_wkb_bytes": 525948
+   },
+   {
+    "kind": "edge_10.1m",
+    "lon": 142.19378645660998,
+    "lat": 27.075772431205653,
+    "reason": "memory_limit",
+    "reference": [
+     "ambiguous",
+     [
+      "13421"
+     ]
+    ],
+    "rtree_candidates": 3,
+    "candidate_wkb_bytes": 526642
+   },
+   {
+    "kind": "edge_15.0m",
+    "lon": 142.19379961607424,
+    "lat": 27.07573000215691,
+    "reason": "memory_limit",
+    "reference": [
+     "ambiguous",
+     [
+      "13421"
+     ]
+    ],
+    "rtree_candidates": 2,
+    "candidate_wkb_bytes": 525996
+   },
+   {
+    "kind": "edge_5.0m",
+    "lon": 142.14210241463198,
+    "lat": 26.702335154184567,
+    "reason": "memory_limit",
+    "reference": [
+     "ambiguous",
+     [
+      "13421"
+     ]
+    ],
+    "rtree_candidates": 2,
+    "candidate_wkb_bytes": 752988
+   },
+   {
+    "kind": "edge_9.9m",
+    "lon": 142.14209153627132,
+    "lat": 26.70237808522544,
+    "reason": "memory_limit",
+    "reference": [
+     "ambiguous",
+     [
+      "13421"
+     ]
+    ],
+    "rtree_candidates": 2,
+    "candidate_wkb_bytes": 752988
+   },
+   {
+    "kind": "edge_10.1m",
+    "lon": 142.1420910922566,
+    "lat": 26.702379837512826,
+    "reason": "memory_limit",
+    "reference": [
+     "ambiguous",
+     [
+      "13421"
+     ]
+    ],
+    "rtree_candidates": 2,
+    "candidate_wkb_bytes": 752988
+   },
+   {
+    "kind": "edge_15.0m",
+    "lon": 142.14208021389592,
+    "lat": 26.7024227685537,
+    "reason": "memory_limit",
+    "reference": [
+     "ambiguous",
+     [
+      "13421"
+     ]
+    ],
+    "rtree_candidates": 2,
+    "candidate_wkb_bytes": 752988
+   },
+   {
+    "kind": "edge_vertex",
+    "lon": 142.186340895,
+    "lat": 27.043879829,
+    "reason": "memory_limit",
+    "reference": [
+     "ambiguous",
+     [
+      "13421"
+     ]
+    ],
+    "rtree_candidates": 3,
+    "candidate_wkb_bytes": 526226
+   },
+   {
+    "kind": "edge_5.0m",
+    "lon": 142.186335670938,
+    "lat": 27.043924708215314,
+    "reason": "memory_limit",
+    "reference": [
+     "ambiguous",
+     [
+      "13421"
+     ]
+    ],
+    "rtree_candidates": 3,
+    "candidate_wkb_bytes": 526226
+   },
+   {
+    "kind": "edge_5.0m",
+    "lon": 142.18635366806197,
+    "lat": 27.043836318784685,
+    "reason": "memory_limit",
+    "reference": [
+     "ambiguous",
+     [
+      "13421"
+     ]
+    ],
+    "rtree_candidates": 3,
+    "candidate_wkb_bytes": 526226
+   },
+   {
+    "kind": "edge_9.9m",
+    "lon": 142.18632685234726,
+    "lat": 27.043968019036324,
+    "reason": "memory_limit",
+    "reference": [
+     "ambiguous",
+     [
+      "13421"
+     ]
+    ],
+    "rtree_candidates": 2,
+    "candidate_wkb_bytes": 525836
+   },
+   {
+    "kind": "edge_10.1m",
+    "lon": 142.1863264924048,
+    "lat": 27.04396978682494,
+    "reason": "memory_limit",
+    "reference": [
+     "ambiguous",
+     [
+      "13421"
+     ]
+    ],
+    "rtree_candidates": 2,
+    "candidate_wkb_bytes": 525836
+   },
+   {
+    "kind": "edge_vertex",
+    "lon": 142.237907756,
+    "lat": 27.052173694,
+    "reason": "memory_limit",
+    "reference": [
+     "ambiguous",
+     [
+      "13421"
+     ]
+    ],
+    "rtree_candidates": 3,
+    "candidate_wkb_bytes": 525762
+   },
+   {
+    "kind": "edge_5.0m",
+    "lon": 142.23790776077624,
+    "lat": 27.0522187321186,
+    "reason": "memory_limit",
+    "reference": [
+     "ambiguous",
+     [
+      "13421"
+     ]
+    ],
+    "rtree_candidates": 2,
+    "candidate_wkb_bytes": 525564
+   },
+   {
+    "kind": "edge_9.9m",
+    "lon": 142.23790449862696,
+    "lat": 27.052262653384826,
+    "reason": "memory_limit",
+    "reference": [
+     "ambiguous",
+     [
+      "13421"
+     ]
+    ],
+    "rtree_candidates": 2,
+    "candidate_wkb_bytes": 525564
+   },
+   {
+    "kind": "edge_10.1m",
+    "lon": 142.23790436547802,
+    "lat": 27.05226444608957,
+    "reason": "memory_limit",
+    "reference": [
+     "ambiguous",
+     [
+      "13421"
+     ]
+    ],
+    "rtree_candidates": 2,
+    "candidate_wkb_bytes": 525564
+   },
+   {
+    "kind": "edge_5.0m",
+    "lon": 142.14259727370754,
+    "lat": 26.6771814023089,
+    "reason": "memory_limit",
+    "reference": [
+     "ambiguous",
+     [
+      "13421"
+     ]
+    ],
+    "rtree_candidates": 4,
+    "candidate_wkb_bytes": 754104
+   },
+   {
+    "kind": "edge_9.9m",
+    "lon": 142.1426446632809,
+    "lat": 26.67719341986162,
+    "reason": "memory_limit",
+    "reference": [
+     "ambiguous",
+     [
+      "13421"
+     ]
+    ],
+    "rtree_candidates": 4,
+    "candidate_wkb_bytes": 754104
+   },
+   {
+    "kind": "edge_10.1m",
+    "lon": 142.1426465975492,
+    "lat": 26.677193910373976,
+    "reason": "memory_limit",
+    "reference": [
+     "ambiguous",
+     [
+      "13421"
+     ]
+    ],
+    "rtree_candidates": 4,
+    "candidate_wkb_bytes": 754104
+   },
+   {
+    "kind": "edge_15.0m",
+    "lon": 142.14269398712258,
+    "lat": 26.677205927926696,
+    "reason": "memory_limit",
+    "reference": [
+     "ambiguous",
+     [
+      "13421"
+     ]
+    ],
+    "rtree_candidates": 2,
+    "candidate_wkb_bytes": 752812
+   },
+   {
+    "kind": "edge_9.9m",
+    "lon": 142.1873080207495,
+    "lat": 27.060637955268938,
+    "reason": "memory_limit",
+    "reference": [
+     "ambiguous",
+     [
+      "13421"
+     ]
+    ],
+    "rtree_candidates": 2,
+    "candidate_wkb_bytes": 525964
+   },
+   {
+    "kind": "edge_10.1m",
+    "lon": 142.18730667798684,
+    "lat": 27.06063929616326,
+    "reason": "memory_limit",
+    "reference": [
+     "ambiguous",
+     [
+      "13421"
+     ]
+    ],
+    "rtree_candidates": 2,
+    "candidate_wkb_bytes": 525964
+   }
+  ],
+  "region_failures_sample": [
+   {
+    "kind": "border_vertex",
+    "lon": 139.334329364,
+    "lat": 35.604406685,
+    "set": "13+14",
+    "reason": "memory_limit",
+    "reference": "inside",
+    "candidates": 2
+   },
+   {
+    "kind": "border_5.0m",
+    "lon": 139.33434376244858,
+    "lat": 35.60445209552279,
+    "set": "13+14",
+    "reason": "memory_limit",
+    "reference": "inside",
+    "candidates": 2
+   },
+   {
+    "kind": "border_5.0m",
+    "lon": 139.3343473005514,
+    "lat": 35.604362310477214,
+    "set": "13+14",
+    "reason": "memory_limit",
+    "reference": "inside",
+    "candidates": 2
+   },
+   {
+    "kind": "border_9.9m",
+    "lon": 139.3343420287782,
+    "lat": 35.60449609019512,
+    "set": "13+14",
+    "reason": "memory_limit",
+    "reference": "inside",
+    "candidates": 2
+   },
+   {
+    "kind": "border_9.9m",
+    "lon": 139.3343490342218,
+    "lat": 35.60431831580488,
+    "set": "13+14",
+    "reason": "memory_limit",
+    "reference": "inside",
+    "candidates": 2
+   },
+   {
+    "kind": "border_10.1m",
+    "lon": 139.33434195801615,
+    "lat": 35.60449788589603,
+    "set": "13+14",
+    "reason": "memory_limit",
+    "reference": "inside",
+    "candidates": 2
+   },
+   {
+    "kind": "border_10.1m",
+    "lon": 139.33434910498383,
+    "lat": 35.60431652010397,
+    "set": "13+14",
+    "reason": "memory_limit",
+    "reference": "inside",
+    "candidates": 2
+   },
+   {
+    "kind": "border_15.0m",
+    "lon": 139.33435083865422,
+    "lat": 35.60427252543165,
+    "set": "13+14",
+    "reason": "memory_limit",
+    "reference": "inside",
+    "candidates": 2
+   },
+   {
+    "kind": "border_vertex",
+    "lon": 139.339232957,
+    "lat": 35.60547482,
+    "set": "13+14",
+    "reason": "memory_limit",
+    "reference": "inside",
+    "candidates": 2
+   },
+   {
+    "kind": "border_5.0m",
+    "lon": 139.3392499412044,
+    "lat": 35.60542095186179,
+    "set": "13+14",
+    "reason": "memory_limit",
+    "reference": "inside",
+    "candidates": 2
+   },
+   {
+    "kind": "border_5.0m",
+    "lon": 139.33917177079564,
+    "lat": 35.60548443613821,
+    "set": "13+14",
+    "reason": "memory_limit",
+    "reference": "inside",
+    "candidates": 2
+   },
+   {
+    "kind": "border_9.9m",
+    "lon": 139.33928824470468,
+    "lat": 35.60538984456634,
+    "set": "13+14",
+    "reason": "memory_limit",
+    "reference": "inside",
+    "candidates": 2
+   },
+   {
+    "kind": "border_9.9m",
+    "lon": 139.33913346729537,
+    "lat": 35.60551554343366,
+    "set": "13+14",
+    "reason": "memory_limit",
+    "reference": "inside",
+    "candidates": 2
+   },
+   {
+    "kind": "border_10.1m",
+    "lon": 139.33928980811285,
+    "lat": 35.605388574880806,
+    "set": "13+14",
+    "reason": "memory_limit",
+    "reference": "inside",
+    "candidates": 2
+   },
+   {
+    "kind": "border_10.1m",
+    "lon": 139.3391319038872,
+    "lat": 35.605516813119195,
+    "set": "13+14",
+    "reason": "memory_limit",
+    "reference": "inside",
+    "candidates": 2
+   },
+   {
+    "kind": "border_vertex",
+    "lon": 139.292898885,
+    "lat": 35.61103145,
+    "set": "13+14",
+    "reason": "memory_limit",
+    "reference": "inside",
+    "candidates": 2
+   },
+   {
+    "kind": "border_5.0m",
+    "lon": 139.29295003157637,
+    "lat": 35.611048129443425,
+    "set": "13+14",
+    "reason": "memory_limit",
+    "reference": "inside",
+    "candidates": 2
+   },
+   {
+    "kind": "border_5.0m",
+    "lon": 139.29285343142362,
+    "lat": 35.61100451855658,
+    "set": "13+14",
+    "reason": "memory_limit",
+    "reference": "inside",
+    "candidates": 2
+   },
+   {
+    "kind": "border_9.9m",
+    "lon": 139.29299736565122,
+    "lat": 35.61106949877798,
+    "set": "13+14",
+    "reason": "memory_limit",
+    "reference": "inside",
+    "candidates": 2
+   },
+   {
+    "kind": "border_9.9m",
+    "lon": 139.29280609734877,
+    "lat": 35.61098314922202,
+    "set": "13+14",
+    "reason": "memory_limit",
+    "reference": "inside",
+    "candidates": 2
+   },
+   {
+    "kind": "border_10.1m",
+    "lon": 139.29299929765426,
+    "lat": 35.61107037099572,
+    "set": "13+14",
+    "reason": "memory_limit",
+    "reference": "inside",
+    "candidates": 2
+   },
+   {
+    "kind": "border_10.1m",
+    "lon": 139.29280416534573,
+    "lat": 35.61098227700428,
+    "set": "13+14",
+    "reason": "memory_limit",
+    "reference": "inside",
+    "candidates": 2
+   },
+   {
+    "kind": "border_vertex",
+    "lon": 139.298420389,
+    "lat": 35.607167937,
+    "set": "13+14",
+    "reason": "memory_limit",
+    "reference": "inside",
+    "candidates": 2
+   },
+   {
+    "kind": "border_5.0m",
+    "lon": 139.29847445920933,
+    "lat": 35.60715553172714,
+    "set": "13+14",
+    "reason": "memory_limit",
+    "reference": "inside",
+    "candidates": 2
+   },
+   {
+    "kind": "border_5.0m",
+    "lon": 139.29836465879066,
+    "lat": 35.60716554927287,
+    "set": "13+14",
+    "reason": "memory_limit",
+    "reference": "inside",
+    "candidates": 2
+   },
+   {
+    "kind": "border_9.9m",
+    "lon": 139.29852826141448,
+    "lat": 35.607150623129726,
+    "set": "13+14",
+    "reason": "memory_limit",
+    "reference": "inside",
+    "candidates": 2
+   },
+   {
+    "kind": "border_9.9m",
+    "lon": 139.29831085658552,
+    "lat": 35.60717045787028,
+    "set": "13+14",
+    "reason": "memory_limit",
+    "reference": "inside",
+    "candidates": 2
+   },
+   {
+    "kind": "border_10.1m",
+    "lon": 139.29853045742286,
+    "lat": 35.60715042277881,
+    "set": "13+14",
+    "reason": "memory_limit",
+    "reference": "inside",
+    "candidates": 2
+   },
+   {
+    "kind": "border_vertex",
+    "lon": 139.296748872,
+    "lat": 35.608691387,
+    "set": "13+14",
+    "reason": "memory_limit",
+    "reference": "inside",
+    "candidates": 2
+   },
+   {
+    "kind": "border_5.0m",
+    "lon": 139.29669546652607,
+    "lat": 35.60871951534535,
+    "set": "13+14",
+    "reason": "memory_limit",
+    "reference": "inside",
+    "candidates": 2
+   }
+  ]
+ },
+ "real N03 resolver_compare at 40 MiB": {
+  "resolver_reserved_bytes": 41943040,
+  "points": 57000,
+  "point_kinds": {
+   "border_10.1m": 6000,
+   "border_15.0m": 6000,
+   "border_5.0m": 6000,
+   "border_9.9m": 6000,
+   "border_vertex": 3000,
+   "edge_10.1m": 6000,
+   "edge_15.0m": 6000,
+   "edge_5.0m": 6000,
+   "edge_9.9m": 6000,
+   "edge_vertex": 3000,
+   "uniform": 3000
+  },
+  "checks": {
+   "flood_tsunami_region_equal": 171000,
+   "locate_equal": 57000,
+   "near_boundary_with_two_prefectures": 20691,
+   "region_differs:13+14:reference_union_depends_on_set": 27,
+   "region_differs:13+14:source_micro_gap": 7,
+   "region_differs:13:source_micro_gap": 7,
+   "region_equal:13": 56993,
+   "region_equal:13+14": 56966,
+   "region_equal:14": 57000,
+   "state:ambiguous": 43839,
+   "state:inside": 8729,
+   "state:outside": 4432
+  },
+  "failed": [],
+  "resolve_failures_total": 0,
+  "region_failures_total": 0,
+  "resolve_failures_sample": [],
+  "region_failures_sample": []
+ },
+ "real N03 peak vs reservation at 16 MiB (480 points, after a warm-up pass)": {
+  "points": 480,
+  "statuses": {
+   "failed:memory_limit": 44,
+   "near_boundary": 390,
+   "inside": 46
+  },
+  "limits": {
+   "reserved_bytes": 16777216,
+   "max_candidates": 64,
+   "max_candidate_wkb_bytes": 4194304,
+   "union_node_bytes": 640,
+   "union_fixed_bytes": 1048576
+  },
+  "max_peak_over_reserved": {
+   "lat": 35.253913964,
+   "lon": 139.1195478122708,
+   "status": "inside",
+   "candidates": 1,
+   "peak": 978944,
+   "reserved_peak": 1473468,
+   "peak_over_reserved": 0.664
+  },
+  "over_reserved_points": 0,
+  "max_excess_bytes": -494524,
+  "largest_reservations": [
+   {
+    "lat": 35.253043387,
+    "lon": 139.578065914,
+    "status": "near_boundary",
+    "candidates": 3,
+    "peak": 6836224,
+    "reserved_peak": 14445040,
+    "peak_over_reserved": 0.473
+   },
+   {
+    "lat": 35.2530173335,
+    "lon": 139.57809447396886,
+    "status": "near_boundary",
+    "candidates": 3,
+    "peak": 6832128,
+    "reserved_peak": 14445040,
+    "peak_over_reserved": 0.473
+   },
+   {
+    "lat": 35.25981963999993,
+    "lon": 139.74040577200003,
+    "status": "near_boundary",
+    "candidates": 2,
+    "peak": 6684672,
+    "reserved_peak": 14353600,
+    "peak_over_reserved": 0.466
+   },
+   {
+    "lat": 35.258781613,
+    "lon": 139.742630584,
+    "status": "near_boundary",
+    "candidates": 2,
+    "peak": 6426624,
+    "reserved_peak": 14298952,
+    "peak_over_reserved": 0.449
+   },
+   {
+    "lat": 35.621495838,
+    "lon": 139.337824137,
+    "status": "near_boundary",
+    "candidates": 2,
+    "peak": 4853760,
+    "reserved_peak": 14090248,
+    "peak_over_reserved": 0.344
+   }
+  ]
+ },
+ "real N03 peak vs reservation at 40 MiB (480 points, after a warm-up pass)": {
+  "points": 480,
+  "statuses": {
+   "near_boundary": 434,
+   "inside": 46
+  },
+  "limits": {
+   "reserved_bytes": 41943040,
+   "max_candidates": 64,
+   "max_candidate_wkb_bytes": 4194304,
+   "union_node_bytes": 640,
+   "union_fixed_bytes": 1048576
+  },
+  "max_peak_over_reserved": {
+   "lat": 35.562378859999995,
+   "lon": 139.44278409991202,
+   "status": "inside",
+   "candidates": 1,
+   "peak": 684032,
+   "reserved_peak": 1188272,
+   "peak_over_reserved": 0.576
+  },
+  "over_reserved_points": 0,
+  "max_excess_bytes": -504240,
+  "largest_reservations": [
+   {
+    "lat": 26.643731333,
+    "lon": 142.172146109,
+    "status": "near_boundary",
+    "candidates": 5,
+    "peak": 13750272,
+    "reserved_peak": 32883752,
+    "peak_over_reserved": 0.418
+   },
+   {
+    "lat": 26.643713455,
+    "lon": 142.1721238921303,
+    "status": "near_boundary",
+    "candidates": 5,
+    "peak": 13750272,
+    "reserved_peak": 32883752,
+    "peak_over_reserved": 0.418
+   },
+   {
+    "lat": 26.704376027,
+    "lon": 142.125267108,
+    "status": "near_boundary",
+    "candidates": 2,
+    "peak": 13799424,
+    "reserved_peak": 32862624,
+    "peak_over_reserved": 0.42
+   },
+   {
+    "lat": 26.7043997795,
+    "lon": 142.12530722052446,
+    "status": "near_boundary",
+    "candidates": 2,
+    "peak": 13799424,
+    "reserved_peak": 32860200,
+    "peak_over_reserved": 0.42
+   },
+   {
+    "lat": 26.700082252,
+    "lon": 142.136710052,
+    "status": "near_boundary",
+    "candidates": 3,
+    "peak": 13324288,
+    "reserved_peak": 32848232,
+    "peak_over_reserved": 0.406
+   }
+  ]
+ },
+ "concurrent stress (32 threads, 60 s, real points weighted to the largest areas + strips 120)": {
+  "mem_start": {
+   "rss": 48128000,
+   "hwm": 48128000,
+   "cg_current": 29495296,
+   "cg_peak": 29495296,
+   "cg_stat": {
+    "anon": 26120192,
+    "file": 483328,
+    "kernel": 1662976,
+    "sock": 0,
+    "shmem": 0,
+    "file_mapped": 0
+   }
+  },
+  "events_start": {
+   "low": "0",
+   "high": "0",
+   "max": "0",
+   "oom": "0",
+   "oom_kill": "0",
+   "oom_group_kill": "0",
+   "sock_throttled": "0"
+  },
+  "results": {
+   "real:near_boundary": 3609,
+   "select:complete": 7152,
+   "strips:failed:memory_limit": 1177,
+   "real:failed:busy": 2996,
+   "select:location_busy": 6058
+  },
+  "real_pool": {
+   "peak": 41942722,
+   "total": 41943040,
+   "used_after": 0
+  },
+  "strips_pool": {
+   "peak": 12108800,
+   "total": 41943040,
+   "used_after": 0
+  },
+  "rss_peak_sampled": 317571072,
+  "mem_end": {
+   "rss": 236310528,
+   "hwm": 318406656,
+   "cg_current": 326074368,
+   "cg_peak": 421437440,
+   "cg_stat": {
+    "anon": 210345984,
+    "file": 12767232,
+    "kernel": 2494464,
+    "sock": 0,
+    "shmem": 0,
+    "file_mapped": 0
+   }
+  },
+  "events_end": {
+   "low": "0",
+   "high": "0",
+   "max": "0",
+   "oom": "0",
+   "oom_kill": "0",
+   "oom_group_kill": "0",
+   "sock_throttled": "0"
+  }
+ }
+}

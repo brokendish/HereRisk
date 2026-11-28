@@ -241,13 +241,14 @@
    "unit": "bytes",
    "description": "1地点の N03 候補の WKB の合計の上限（実測 4-N.2 最大752KiB）。超えたら failed"
   },
-  "resolver.union_factor": {
-   "type": "number",
-   "minimum": 1.0,
-   "default": 9.0,
+  "resolver.union_node_bytes": {
+   "type": "integer",
+   "minimum": 1,
+   "default": 640,
    "env": false,
    "term": "C_admin",
-   "description": "候補の結合（GEOS union）のピーク。結合する形状の展開後のバイト数あたり（実測 4-N.4.2: 最大 8.5）"
+   "unit": "bytes",
+   "description": "union のメモリ（union の前に求めた節点数の上限 N＋2K＋2R の1節点あたり。実測 4-N.4.4: 最大 561、検証開始値 640）"
   },
   "resolver.union_fixed_bytes": {
    "type": "integer",
