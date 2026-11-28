@@ -19,13 +19,14 @@
 
 ```python
 SourceEntry(hazard, source_id, service_prefectures: tuple[str, ...], index=None)
-entries_from_registrations(hazard, sources)   # load_flood_sources / load_tsunami_sources の出力 -> [SourceEntry]
+entries_from_registrations(hazard, sources, indexes=None)   # load_*_sources の出力 -> [SourceEntry]。indexes: {source_id: 索引の参照}
 SourceRegistry(entries)                       # 不変のスナップショット（ハザードごと・登録順）
 ```
 
 - 変換は、各ハザードの**検査済みの登録**（`source_id` と `service_prefectures`）の2項目だけを使う。洪水・津波の登録の形式はどちらもこの2項目を持つ。新しいハザードも、この2項目を持つ登録なら Source Resolver を変えずに使える。
 - 正本は当面、地域ファイルの `flood_sources`・`tsunami_sources`（各ハザードの `load_*_sources` が検査する）。Dataset Registry の公開済みエントリに移すときは、同じ `SourceEntry` を作る変換を足すだけにする。
 - `index`: 呼び出し側が知っている索引の参照だけを入れる。**現在は `None`**（地域ファイルは索引のファイル・世代を指定していない）。公開世代・SHA-256 を推測して入れない。
+- `index` の型（Phase 4-N.4.2、V-N2-06）: `None` か、Regional Index Loader の `IndexRef` と同じ5項目 `source_id`（エントリと同じ）・`generation`・`path`・`sha256`・`index_format`（すべて空でない文字列、他の項目なし）の Mapping。`SourceRegistry` が検査し（違えば `SourceRegistryError`）、読取専用の写し（`MappingProxyType`）を持つので、登録後に呼出し側の dict を変えてもスナップショットは変わらない。選択の結果の `index` は毎回新しい `dict`。`IndexRef` への変換は Provider が行う（このモジュールは Loader を import しない）。`entries_from_registrations` の `indexes` はソースごと（1つの参照を全ソースに付けない）。
 - 検査（`SourceRegistryError`）: ハザードID（小文字英数字と `_`）、`source_id`（既存の登録と同じ形式）、同じハザードでの `source_id` の重複、`service_prefectures` が空・重複・2桁のJISコード（01〜47）以外。`SourceResolver` の作成時に、すべての対象都道府県が Location Resolver に登録されていることを確かめる（されていなければ、そのソースは選ばれえないので起動しない）。
 - 都道府県コードによる分岐はない（テストで、コードに都道府県の値がないことを確認）。愛媛（38）は登録だけで選ばれる（テスト）。
 

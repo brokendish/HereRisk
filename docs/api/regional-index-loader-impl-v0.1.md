@@ -54,7 +54,7 @@ python -m hererisk.tsunami build-v2 --regions <regions.json> --output-dir <dir>
 |---|---|
 | v0.1 の津波索引・洪水の正式索引・洪水の診断索引 | 変更しない。Loader は読まない（レイアウトが違えば `index_not_usable`） |
 | Dataset Registry・Data Publish | 未実装。`IndexRef`（`source_id`・`generation`・`path`・`sha256`・`index_format`）は呼び出し側が渡す。ローカル検証では `layout.describe(path)` で作る（**公開済みの世代にはならない**）。将来は Registry の公開済みエントリから同じ `IndexRef` を作る |
-| Source Resolver | `SourceEntry.index` に、呼び出し側が `IndexRef` を入れる（4-N.5 で接続。現在は `None` のまま） |
+| Source Resolver | `SourceEntry.index` は `None` か、`IndexRef` と同じ5項目（`source_id`・`generation`・`path`・`sha256`・`index_format`、すべて文字列）の Mapping（`IndexRef` そのものではない。`location` は Loader を import しない）。`SourceRegistry` が項目・型・`source_id` の一致を検査し、読取専用の写し（`MappingProxyType`）をスナップショットに持つ。選択の結果は毎回新しい `dict`。`IndexRef(**index)`（`path` は `Path` に）への変換は Provider の責務（4-N.5）。現在は `None` のまま。4-N.4.2 で確定（12.3節） |
 
 ## 3. Python API
 
@@ -503,3 +503,16 @@ MB-6 の準備中に、Location API（住所＋洪水）と Loader を同じプ�
 - 索引のオープンの検査の接続を Loader の接続プールから借りる（`ConnectionPool.acquire_unbound`。上限 `loader.max_connections` の中で数え、空きがなければ他のハンドルの空いた接続を閉じる、待ちは `open_wait_s`）。`PRAGMA cache_size` は他の接続と同じ設定値。検査の後・失敗時に閉じて数を戻す。
 - 「接続の上限」の定義: **`loader.max_connections` = Loader のすべての SQLite 接続（検索・属性・索引のオープンの検査）**。Location Resolver の接続は `resolver.connections`（既定4、`PRAGMA cache_size` を設定）。`S_sqlite = (loader.max_connections + resolver.connections) × (sqlite_cache_kib + connection_fixed_bytes)` = 21MiB。既存 Provider（洪水の `_Index`、住所の `N03Municipalities`）の接続は `M_base`（計測値）に含まれ、この上限の外。SHA-256 の計算の読込みの区切り（1MiB × 同時のオープン数 2）は `M_base`・`F` の余裕の中（固定）。
 - 同時に開く索引の検査は最大 `loader.max_concurrent_opens`（2）、その接続も上限の中。テスト: 上限1で検索の接続を使用中にすると検査は `connection_busy` で待つ（2本目を開かない）、空くと他のハンドルの空き接続を閉じて開く、ピーク1、キャッシュ −512、検査の失敗で接続が残らない。
+
+### 12.3 第3段階: V-N2-06（契約の整合）
+
+| 事項 | 確定した内容 | 反映 |
+|---|---|---|
+| `SourceEntry.index` の型 | `None` か、`IndexRef` の5項目（`source_id`＝エントリの値・`generation`・`path`・`sha256`・`index_format`、空でない文字列、他の項目なし）の Mapping | `source_resolver.INDEX_FIELDS`・`SourceRegistry` の検査（テスト: 項目の不足・余分・他のソース・型・空・Mapping でない） |
+| `IndexRef` への変換の責務 | Provider（4-N.5）が `layout.IndexRef(**index)`（`path` を `Path` に）で作る。`location` のモジュールは Loader を import しない（既存の検査を維持） | 2.3節・Source Resolver 実装仕様 2節 |
+| 登録スナップショットの不変性 | `SourceRegistry` が読取専用の写し（`MappingProxyType`、値は文字列）を持つ。登録後に呼出し側の dict を変えても変わらない。選択の結果は毎回新しい `dict` | テスト `test_index_reference_is_checked_frozen_and_copied` |
+| `entries_from_registrations` | `indexes`（`source_id` → 参照）でソースごと。1つの参照を全ソースに付ける旧引数 `index` は廃止（呼出し側は研究用の道具とテストだけで、どれも渡していなかった） | テスト |
+| `prepare` | `shapely.prepare`: Loader は共有する形状に使わない（IL-11 を改訂。採用するなら所有者ごとの鍵とテスト）。`loader.prepare(refs)`: 起動時に索引を開いて照合するだけ（4-N.5 で採用） | 契約 IL-11 |
+| Session 内の寿命 | 候補・形状・`ComponentIndex`・`attributes` の結果は Session の中だけ。予約・pin・参照は Session の終わりに返す。実装は強制しない（Provider の責務、4-N.5 の監査項目） | 契約 IL-16、`Session.candidates` の docstring |
+
+Source Resolver から正式な Provider への接続は行っていない（`index` は現在も `None`）。

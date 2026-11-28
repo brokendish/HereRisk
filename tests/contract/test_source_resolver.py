@@ -233,3 +233,47 @@ def test_source_resolver_depends_on_no_hazard_and_holds_no_geometry(world) -> No
         if "research" in path.parts or path.name == "source_resolver.py":
             continue
         assert "source_resolver" not in path.read_text(encoding="utf-8"), path            # not wired in yet
+
+
+# Phase 4-N.4.2 (V-N2-06): the exact type of SourceEntry.index and the snapshot's immutability ----------------
+def _ref(source_id="f-13", **kw):
+    return {"source_id": source_id, "generation": "g1", "path": "/idx/f-13/g1.sqlite", "sha256": "ab" * 32,
+            "index_format": "hererisk-flood-index-v0.2", **kw}
+
+
+def test_index_reference_is_checked_frozen_and_copied(world) -> None:
+    raw = _ref()
+    reg = SourceRegistry([SourceEntry("flood", "f-13", ("13",), raw)])
+    raw["generation"] = "changed after registration"           # the caller's object, not the snapshot
+    e = reg.entries("flood")[0]
+    assert e.index["generation"] == "g1"
+    with pytest.raises(TypeError):
+        e.index["generation"] = "x"                            # read only
+    sel = SourceResolver(reg, world).select("flood", world.resolve(35.002, 139.006))
+    got = sel.sources[0]["index"]
+    assert got == _ref() and type(got) is dict
+    got["path"] = "/elsewhere"                                 # a selection's copy, not the snapshot
+    assert reg.entries("flood")[0].index["path"] == "/idx/f-13/g1.sqlite"
+    from hererisk.common.loader import layout
+    assert set(_ref()) == {f.name for f in __import__("dataclasses").fields(layout.IndexRef)}
+
+
+@pytest.mark.parametrize("bad", [
+    {"source_id": "f-13"},                                      # fields missing
+    _ref(extra="x"),                                            # an unknown field
+    _ref(source_id="f-14"),                                     # another source's index
+    _ref(sha256=123),                                           # not a string
+    _ref(path=""),                                              # empty
+    "f-13/g1",                                                  # not a mapping
+])
+def test_malformed_index_references_are_refused(bad) -> None:
+    with pytest.raises(SourceRegistryError):
+        SourceRegistry([SourceEntry("flood", "f-13", ("13",), bad)])
+
+
+def test_registrations_take_one_index_per_source() -> None:
+    entries = entries_from_registrations("flood", [{"source_id": "f-13", "service_prefectures": ["13"]},
+                                                   {"source_id": "f-14", "service_prefectures": ["14"]}],
+                                         {"f-13": _ref()})
+    reg = SourceRegistry(entries)
+    assert [e.index is not None for e in reg.entries("flood")] == [True, False]

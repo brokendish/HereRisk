@@ -13,6 +13,13 @@ importing the hazard package; a new hazard needs the same two fields, not a chan
 what the caller knows (``None`` now: the regions file does not name indexes or generations; nothing is
 guessed).
 
+``index`` (Phase 4-N.4.2, V-N2-06): ``None`` or a mapping with exactly the fields of the Loader's
+``IndexRef`` -- ``source_id`` (equal to the entry's), ``generation``, ``path``, ``sha256``,
+``index_format``, all strings. This module does not import the Loader: the provider turns the selected
+``index`` into ``layout.IndexRef(**index)`` (with ``path`` as a ``Path``) when it opens a session. The
+registry checks the fields and keeps a read-only copy (``MappingProxyType`` of strings: nothing reachable
+from the snapshot can be changed by the caller afterwards); a selection gives a new ``dict`` each time.
+
 Rules (per hazard, registration order kept):
 
 * a source is selected when one of its service prefectures is a candidate prefecture of the location;
@@ -31,7 +38,8 @@ Rules (per hazard, registration order kept):
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from types import MappingProxyType
 from typing import Any, Iterable, Mapping
 
 from hererisk.location.resolver import FAILED, INSIDE, OUTSIDE_ADMIN, OUTSIDE_REGISTERED, ResolvedLocation, ResolverFailed
@@ -45,22 +53,39 @@ class SourceRegistryError(ValueError):
     """The registration given to the Source Resolver is malformed or inconsistent. Fixed messages."""
 
 
+INDEX_FIELDS = ("source_id", "generation", "path", "sha256", "index_format")    # = layout.IndexRef's fields
+
+
+def _frozen_index(source_id: str, index: Any) -> Mapping[str, str] | None:
+    if index is None:
+        return None
+    if not isinstance(index, Mapping) or set(index) != set(INDEX_FIELDS) \
+            or not all(isinstance(index[k], str) and index[k] for k in INDEX_FIELDS):
+        raise SourceRegistryError("an index reference needs exactly source_id, generation, path, sha256, index_format")
+    if index["source_id"] != source_id:
+        raise SourceRegistryError("an index reference belongs to another source")
+    return MappingProxyType({k: index[k] for k in INDEX_FIELDS})
+
+
 @dataclass(frozen=True)
 class SourceEntry:
     hazard: str
     source_id: str
     service_prefectures: tuple[str, ...]
-    index: Mapping[str, Any] | None = None       # only what the caller knows; never guessed
+    index: Mapping[str, str] | None = None       # IndexRef's fields (INDEX_FIELDS) or None; never guessed
 
 
 def entries_from_registrations(hazard: str, sources: Iterable[Mapping[str, Any]],
-                               index: Mapping[str, Any] | None = None) -> list[SourceEntry]:
-    """A hazard's checked registration -> common entries (``source_id`` and ``service_prefectures`` only)."""
+                               indexes: Mapping[str, Mapping[str, str]] | None = None) -> list[SourceEntry]:
+    """A hazard's checked registration -> common entries (``source_id`` and ``service_prefectures``), with
+    ``indexes[source_id]`` (the IndexRef fields of that source, if the caller knows it) as ``index``. One
+    reference per source: a reference never applies to every source (V-N2-06)."""
     out = []
+    indexes = indexes or {}
     for s in sources:
         try:
             out.append(SourceEntry(hazard, s["source_id"], tuple(s["service_prefectures"]),
-                                   dict(index) if index else None))
+                                   indexes.get(s["source_id"])))
         except (KeyError, TypeError) as exc:
             raise SourceRegistryError("a registration needs source_id and service_prefectures") from exc
     return out
@@ -84,7 +109,7 @@ class SourceRegistry:
                     or not all(isinstance(p, str) and _PREF.match(p) for p in prefs):
                 raise SourceRegistryError("service_prefectures must be distinct 2-digit JIS codes")
             seen.add((e.hazard, e.source_id))
-            by_hazard.setdefault(e.hazard, []).append(e)
+            by_hazard.setdefault(e.hazard, []).append(replace(e, index=_frozen_index(e.source_id, e.index)))
         self._by_hazard = {h: tuple(v) for h, v in by_hazard.items()}
 
     def hazards(self) -> tuple[str, ...]:
