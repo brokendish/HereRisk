@@ -32,6 +32,13 @@ constant, both monotone (non-decreasing) in IEEE arithmetic, so the index of ``m
 index ranges: their index ranges overlap, and the pair is counted (once). No tolerance is used. Pairs whose
 index ranges overlap without touching are counted too (safe side).
 
+The counting is exact integer arithmetic (Phase 4-N.4.5, V-N2-R2 R2-H01): cell indices are range-checked before
+their conversion, the x and y of a cell are never multiplied into one int64 unless ``W x H <= 2**62`` is proven
+(otherwise the two columns are sorted as they are), the (cell, feature) key uses the dense cell rank with
+``A x F <= 2**62`` proven, the counts and sums stay below 2**62, and K / nodes are Python integers. A grid whose
+values cannot be represented is coarsened, or the call fails (``not_representable``); a negative term fails
+(``arithmetic``). A smaller bound is never returned in place of a failure.
+
 Bounded work: the (segment, cell) assignments ``A`` are counted from the index ranges first (``O(S)``) and
 the grid is sized so that ``A <= ASSIGNMENT_FACTOR x S``; the finest acceptable size and two coarser ones
 are tried, the smallest bound is kept (each is a valid upper bound). Working memory <= ``work_bytes(S)``
@@ -45,6 +52,7 @@ GEOS whether each feature is valid).
 
 from __future__ import annotations
 
+import math
 import time
 from dataclasses import dataclass
 from typing import Any, Sequence
@@ -55,19 +63,26 @@ import shapely
 ASSIGNMENT_FACTOR = 4            # A <= 4 S (cell assignments per segment, on average) by default
 FACTORS = (4, 8, 16)             # finer grids (tighter bounds, more working memory) a caller may retry with
 REFINEMENTS = 3                  # cell sizes tried: the finest acceptable one and two coarser
-# working memory (measured, research/load_peak.py, Phase 4-N.4.4): the check's peak was 235-277 bytes per
-# segment at 2.5-3.1 assignments per segment (real N03, 80,000-164,000 segments; synthetic long-over-short
-# segments up to 200,000), <= 500 per segment for small inputs (fixed part). Reserved as 160 per segment + 80
-# per assignment (at most ASSIGNMENT_FACTOR per segment) = 480 per segment, + 256 KiB: 1.4-1.7 x the measured.
-# A process's first numpy call allocates internal buffers once (about 3 MB, part of M_base), not per check.
+# working memory: work_bytes(n, f) = (_BYTES_PER_SEGMENT + _BYTES_PER_ASSIGNMENT x f) x n + _FIXED, where the
+# caller passes n = the input *coordinates* (N >= the segments S, so the reservation is on the safe side) and
+# f = the assignment factor of the attempt (A <= f x S): 160 + 96 x 4 = 544 bytes per coordinate at the
+# default f = 4 (928 at 8, 1,696 at 16), + 256 KiB. Measured peaks (VmHWM, warm process) and the code revision
+# of each measurement: docs/research/nationwide-v0.1/union-complexity-4n45-addendum.json. A process's first
+# numpy call allocates internal buffers once (about 2.5-3 MB, part of M_base), not per check.
 _BYTES_PER_SEGMENT = 160
 _BYTES_PER_ASSIGNMENT = 96
 _FIXED = 256 << 10
+# integer ranges (Phase 4-N.4.5, R2-H01): every cell index is checked <= _MAX_INDEX before its conversion
+# (exact in float64 and int64, widths and increments stay far from 2**63); the assignments are <= 2**31; an
+# integer key of several fields is built only after its range (<= _MAX_KEY) is proven with Python integers.
+_MAX_INDEX = 2 ** 52
+_MAX_ASSIGNMENTS = 2 ** 31
+_MAX_KEY = 2 ** 62
 
 
 class ComplexityError(Exception):
     """The bound could not be computed within its limits (``reason``: too_many_segments / complexity_limit /
-    complexity_timeout / not_finite)."""
+    complexity_timeout / not_finite / not_representable / arithmetic). Never replaced by a smaller bound."""
 
     def __init__(self, reason: str) -> None:
         super().__init__(reason)
@@ -130,74 +145,133 @@ def _adjacent(starts: np.ndarray, s: int) -> tuple[np.ndarray, np.ndarray]:
     return i[keep], j[keep]
 
 
-def _ranges(xy: np.ndarray, origin: tuple[float, float], h: float) -> np.ndarray:
+def _ranges(xy: np.ndarray, origin: tuple[float, float], h: float) -> np.ndarray | None:
+    """The cell index range of every segment, or None when an index is not exactly representable (the caller
+    coarsens the grid or fails). Indices are ``floor((v - origin) / h)`` with ``origin`` the minimum, so they
+    are >= 0; each is checked finite and <= ``_MAX_INDEX`` *before* the conversion to int64."""
+    if not (math.isfinite(h) and h > 0):
+        return None
     ox, oy = origin
-    return np.stack([np.floor((np.minimum(xy[:, 0], xy[:, 2]) - ox) / h),
-                     np.floor((np.maximum(xy[:, 0], xy[:, 2]) - ox) / h),
-                     np.floor((np.minimum(xy[:, 1], xy[:, 3]) - oy) / h),
-                     np.floor((np.maximum(xy[:, 1], xy[:, 3]) - oy) / h)], axis=1).astype(np.int64)
+    with np.errstate(over="ignore", invalid="ignore", divide="ignore"):
+        f = np.stack([(np.minimum(xy[:, 0], xy[:, 2]) - ox) / h, (np.maximum(xy[:, 0], xy[:, 2]) - ox) / h,
+                      (np.minimum(xy[:, 1], xy[:, 3]) - oy) / h, (np.maximum(xy[:, 1], xy[:, 3]) - oy) / h],
+                     axis=1)
+    if not np.isfinite(f).all() or f.min() < 0 or f.max() > _MAX_INDEX:
+        return None
+    return np.floor(f).astype(np.int64)
 
 
-def _assignments(r: np.ndarray) -> int:
-    return int(((r[:, 1] - r[:, 0] + 1) * (r[:, 3] - r[:, 2] + 1)).sum())
+def _assignments(r: np.ndarray, cap: int) -> int:
+    """The (segment, cell) assignments of ``r``, exact when <= ``cap``; ``cap + 1`` means "more than cap".
+    Widths are <= 2**52 + 1 (indices in [0, 2**52]); a width above ``cap`` alone is more than cap; otherwise
+    each product is <= cap**2 <= 2**62, clipped to cap + 1 before the sum (<= S (cap + 1) <= 2**62)."""
+    nx = r[:, 1] - r[:, 0] + 1
+    ny = r[:, 3] - r[:, 2] + 1
+    if (nx > cap).any() or (ny > cap).any():
+        return cap + 1
+    return min(int(np.minimum(nx * ny, cap + 1).sum()), cap + 1)
 
 
-def _cell_keys(r: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """For every assignment: its cell key, its segment, and its flags (bit 1: the segment starts left of the
-    cell, bit 2: below it). One vectorised pass."""
+def _cell_keys(r: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """For every assignment: its cell (x and y indices as two separate columns, never multiplied together),
+    its segment, and its flags (bit 1: the segment starts left of the cell, bit 2: below it). Called only on a
+    grid whose total assignments are <= the cap (<= 2**31), so the counts and their running sums fit, and
+    every cell index is <= its segment's high index <= 2**52."""
     nx = r[:, 1] - r[:, 0] + 1
     c = nx * (r[:, 3] - r[:, 2] + 1)
-    width = int(r[:, 1].max() - r[:, 0].min() + 1)
     starts = np.cumsum(c) - c
     owner = np.repeat(np.arange(len(r)), c)
     local = np.arange(int(c.sum()), dtype=np.int64) - starts[owner]
     w = nx[owner]
     dx, dy = local % w, local // w
     del local, w
-    keys = (r[owner, 2] - r[:, 2].min() + dy) * width + (r[owner, 0] - r[:, 0].min() + dx)
+    cx = r[owner, 0] + dx
+    cy = r[owner, 2] + dy
     flags = (dx > 0).astype(np.int8) + 2 * (dy > 0).astype(np.int8)
-    return keys, owner, flags
+    return cx, cy, owner, flags
 
 
-def _pairs_once(keys: np.ndarray, flags: np.ndarray) -> int:
+def _by_cell(cx: np.ndarray, cy: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """The assignments ordered by cell, and where a new cell starts in that order (``new[i]``: between i and
+    i + 1). The cell is encoded as ``cy * W + cx`` only when ``W * H <= 2**62`` (checked with Python integers:
+    distinct cells then have distinct keys and no product overflows); otherwise the two columns are sorted as
+    they are (no encoding at all)."""
+    w, hgt = int(cx.max()) + 1, int(cy.max()) + 1
+    if w * hgt <= _MAX_KEY:
+        key = cy * w + cx
+        order = np.argsort(key, kind="stable")
+        ks = key[order]
+        del key
+        return order, ks[1:] != ks[:-1]
+    order = np.lexsort((cx, cy))
+    a = cx[order]
+    new = a[1:] != a[:-1]
+    del a
+    b = cy[order]
+    new |= b[1:] != b[:-1]
+    return order, new
+
+
+def _pairs_once(new: np.ndarray, flags: np.ndarray) -> int:
     """Pairs of assignments with overlapping index ranges, each counted once in its reference cell:
-    sum over cells of C(n) - C(n_L) - C(n_B) + C(n_LB)."""
-    if len(keys) < 2:
+    sum over cells of C(n) - C(n_L) - C(n_B) + C(n_LB) (``flags`` in cell order, ``new`` the cell starts).
+    n <= 2**31, so n (n - 1) < 2**62 and the sums of C(n, 2) are <= C(2**31, 2) < 2**61."""
+    if len(flags) < 2:
         return 0
-    order = np.argsort(keys, kind="stable")
-    k = keys[order]
-    f = flags[order]
-    del order
-    starts = np.concatenate(([0], np.flatnonzero(np.diff(k)) + 1))
-    del k
+    starts = np.flatnonzero(np.concatenate(([True], new)))
 
     def c2(mask: np.ndarray) -> int:
         n = np.add.reduceat(mask.astype(np.int64), starts)
         return int((n * (n - 1) // 2).sum())
-    total = c2(np.ones(len(f), dtype=bool)) - c2((f & 1) > 0) - c2((f & 2) > 0) + c2(f == 3)
+    total = c2(np.ones(len(flags), dtype=bool)) - c2((flags & 1) > 0) - c2((flags & 2) > 0) + c2(flags == 3)
+    if total < 0:                                      # each cell's term is >= 0: an arithmetic fault
+        raise ComplexityError("arithmetic")
     return total
 
 
-def _between(r: np.ndarray, feature: np.ndarray, features: int) -> int:
-    """Pairs of segments of different features whose index ranges overlap (each once)."""
-    keys, owner, flags = _cell_keys(r)
-    combined = keys * features + feature[owner]
+def _between(r: np.ndarray, feature: np.ndarray) -> int:
+    """Pairs of segments of different features whose index ranges overlap (each once): all the pairs minus the
+    pairs of one feature, the latter grouped by (cell, feature) with the key ``cell_number * F + feature``
+    where ``cell_number`` is the dense rank of the cell (< A <= 2**31) and ``A * F <= 2**62`` is checked."""
+    cx, cy, owner, flags = _cell_keys(r)
+    feat = feature[owner]
     del owner
-    total = _pairs_once(keys, flags)
-    del keys
-    return total - _pairs_once(combined, flags)
+    order, new = _by_cell(cx, cy)
+    del cx, cy
+    flags, feat = flags[order], feat[order]
+    del order
+    total = _pairs_once(new, flags)
+    nf = int(feat.max()) + 1
+    if len(flags) * nf > _MAX_KEY:
+        raise ComplexityError("not_representable")
+    key = np.concatenate(([0], np.cumsum(new, dtype=np.int64))) * nf + feat
+    del new, feat
+    order = np.argsort(key, kind="stable")
+    ks = key[order]
+    del key
+    same = _pairs_once(ks[1:] != ks[:-1], flags[order])
+    if same > total:                                   # a subset of the pairs: an arithmetic fault
+        raise ComplexityError("arithmetic")
+    return total - same
 
 
 def _within(r: np.ndarray, adj: tuple[np.ndarray, np.ndarray]) -> int:
     """Pairs of non-consecutive segments with overlapping index ranges (``r``: one feature's segments).
     A consecutive pair shares a vertex, so its ranges overlap: it was counted once and is subtracted once."""
-    keys, _, flags = _cell_keys(r)
-    return _pairs_once(keys, flags) - len(adj[0])
+    if len(r) < 2:
+        return 0
+    cx, cy, _, flags = _cell_keys(r)
+    order, new = _by_cell(cx, cy)
+    del cx, cy
+    k = _pairs_once(new, flags[order]) - len(adj[0])
+    if k < 0:
+        raise ComplexityError("arithmetic")
+    return k
 
 
 def _bound_at(r: np.ndarray, sg: _Segments, features: int, invalid: list[int],
               adj: tuple[np.ndarray, np.ndarray] | None) -> int:
-    k = _between(r, sg.feature, features) if features > 1 else 0
+    k = _between(r, sg.feature) if features > 1 else 0
     for f in invalid:
         m = sg.feature == f
         idx = np.flatnonzero(m)
@@ -209,10 +283,20 @@ def _bound_at(r: np.ndarray, sg: _Segments, features: int, invalid: list[int],
     return k
 
 
+def _coarsen(h: float, deadline: float) -> float:
+    h *= 2.0
+    if not math.isfinite(h):
+        raise ComplexityError("not_representable")
+    if time.monotonic() > deadline:
+        raise ComplexityError("complexity_timeout")
+    return h
+
+
 def pair_bound(geoms: Sequence[Any], *, k_cap: int, max_segments: int, deadline: float,
                assignment_factor: int = ASSIGNMENT_FACTOR) -> Bound:
     """An upper bound of the nodes of ``shapely.union_all(geoms)``. Raises ComplexityError instead of ever
-    returning a bound below the true count."""
+    returning a bound below the true count (a grid whose indices, assignments or keys cannot be represented
+    exactly is coarsened, or the call fails with ``not_representable``)."""
     geoms = list(geoms)
     sg = segments_of(geoms)
     s = len(sg.xy)
@@ -224,25 +308,30 @@ def pair_bound(geoms: Sequence[Any], *, k_cap: int, max_segments: int, deadline:
     invalid = [f for f, g in enumerate(geoms) if not shapely.is_valid(g)]
     if s < 2:
         return Bound(sg.vertices, s, rings, 0, len(invalid), 0.0, s)
+    cap = assignment_factor * s
+    if cap > _MAX_ASSIGNMENTS:
+        raise ComplexityError("too_many_segments")
     minx = float(min(sg.xy[:, 0].min(), sg.xy[:, 2].min()))
     miny = float(min(sg.xy[:, 1].min(), sg.xy[:, 3].min()))
-    extent = max(float(max(sg.xy[:, 0].max(), sg.xy[:, 2].max())) - minx,
-                 float(max(sg.xy[:, 1].max(), sg.xy[:, 3].max())) - miny)
-    lengths = np.maximum(np.abs(sg.xy[:, 2] - sg.xy[:, 0]), np.abs(sg.xy[:, 3] - sg.xy[:, 1]))
-    h = float(np.median(lengths))
+    with np.errstate(over="ignore", invalid="ignore"):   # finite inputs may overflow here: checked below
+        extent = max(float(max(sg.xy[:, 0].max(), sg.xy[:, 2].max())) - minx,
+                     float(max(sg.xy[:, 1].max(), sg.xy[:, 3].max())) - miny)
+        lengths = np.maximum(np.abs(sg.xy[:, 2] - sg.xy[:, 0]), np.abs(sg.xy[:, 3] - sg.xy[:, 1]))
+        h = float(np.median(lengths))
     del lengths
-    if not h > 0:
-        h = extent / np.sqrt(s) if extent > 0 else 1.0
-    cap = assignment_factor * s
+    if not math.isfinite(extent):
+        raise ComplexityError("not_representable")
+    if not (math.isfinite(h) and h > 0):
+        h = extent / math.sqrt(s) if extent > 0 else 1.0
+    if not h > 0:                                      # extent / sqrt(s) underflowed
+        h = math.ulp(0.0)
     r = _ranges(sg.xy, (minx, miny), h)
-    while _assignments(r) > cap:                      # coarsen until the assignments fit
-        h *= 2.0
+    while r is None or _assignments(r, cap) > cap:     # coarsen until the indices and assignments fit
+        h = _coarsen(h, deadline)
         r = _ranges(sg.xy, (minx, miny), h)
-        if time.monotonic() > deadline:
-            raise ComplexityError("complexity_timeout")
     while extent > 0 and h > extent * 1e-9:           # then the finest size that still fits
         finer = _ranges(sg.xy, (minx, miny), h / 2)
-        if _assignments(finer) > cap:
+        if finer is None or _assignments(finer, cap) > cap:
             break
         h, r = h / 2, finer
         if time.monotonic() > deadline:
@@ -254,11 +343,15 @@ def pair_bound(geoms: Sequence[Any], *, k_cap: int, max_segments: int, deadline:
             raise ComplexityError("complexity_timeout")
         k = _bound_at(r, sg, len(geoms), invalid, adj)
         if best is None or k < best.pairs:
-            best = Bound(sg.vertices, s, rings, k, len(invalid), h, _assignments(r))
-        if k == 0 or extent <= 0 or h >= extent:
+            best = Bound(sg.vertices, s, rings, k, len(invalid), h, _assignments(r, cap))
+        if k == 0 or extent <= 0 or h >= extent or not math.isfinite(h * 2.0):
             break
         h *= 2.0
         r = _ranges(sg.xy, (minx, miny), h)
+        if r is None:                                  # cannot happen for a coarser grid; stop with the best
+            break
+    if not (best.pairs >= 0 and best.nodes >= best.vertices and best.assignments <= cap):
+        raise ComplexityError("arithmetic")
     if best.pairs > k_cap:
         raise ComplexityError("complexity_limit")
     return best

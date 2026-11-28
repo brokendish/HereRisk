@@ -572,6 +572,8 @@ Source Resolver から正式な Provider への接続は行っていない（`in
 
 ## 14. Phase 4-N.4.4 R1-H02 の是正: Location Resolver の union の複雑度の事前検査（2026-11-28、基準 `a6333d3`）
 
+> 注（Phase 4-N.4.5 で追記）: 本章の K の計数には int64 のキー衝突による過少計上があった（V-N2-R2 R2-H01）。また 14.1 節の作業メモリの「× 線分数」は「× 入力の座標数」、14.3 節の「40MiB 失敗 0」は Claude の計測で、Codex の同条件の計測では `complexity_timeout` 2件があった。是正と再計測は 15章。本章の記載は当時の記録として残す。
+
 方式 C（13.2節の比較の結論）を OWNER が採用。`C_admin = 40MiB` は OWNER がローカル検証用に許可した**暫定値**で、運用設定の承認ではない（`conf/common/location-resources.json` の既定値は 16MiB のまま、状態は承認待ち。検証では環境のサンプル `env/samples/location-resources.local-verification.json` とテストの設定で与える）。実測: `docs/research/nationwide-v0.1/union-complexity-4n44-summary.json`（今回の計測のみ）。
 
 ### 14.1 交差候補の上限の計数（`hererisk.location.union_complexity`、独立したモジュール）
@@ -612,3 +614,55 @@ Source Resolver から正式な Provider への接続は行っていない（`in
 - 実 N03 480点のピーク／予約（ウォームアップの後）: 40MiB 最大 0.58、16MiB 最大 0.66、超過 0点（途中の版で、結合のない小さい判定が最大 1.45 倍を超過 → 結合なしの予約を `1.5 × 常駐 + 256KiB`、判定の固定 512KiB を追加）。
 - 同時アクセス（32スレッド・60秒、最大の区域の地点に偏った実 N03 ＋ 帯 120 本）: 枠のピーク 41,942,722 ≤ 41,943,040、終了後の予約 0、cgroup の `memory.events` の oom・oom_kill 0、RSS のピーク 303MiB。実 N03 の判定の45%が `busy`（大きい判定 約30MiB が 40MiB の枠で1件ずつになるため。明示的な失敗）。帯は全件 `memory_limit`。
 - 監査の `union_probe.py` 相当（帯 200、16・40MiB）: union を実行せずに `memory_limit`、予約の残留 0（テスト `test_the_audit_strips_are_refused_before_the_union`）。
+
+## 15. Phase 4-N.4.5 V-N2-R2 監査指摘の是正（2026-11-28、基準 `4de46a6`）
+
+方式 C は維持。`C_admin = 40MiB` はローカル検証用の暫定値のまま（運用の既定値 16MiB・承認待ちの状態、`M_base`・`C_hazard`・`S_sqlite`・`R_transient`・`F`・`B_process`・コンテナ上限は変更なし）。実測: `docs/research/nationwide-v0.1/union-complexity-4n45-summary.json`、検査の作業メモリの追補 `union-complexity-4n45-addendum.json`（4-N.4.4 の記録は上書きしない）。
+
+### 15.1 R2-H01: K・nodes の過少計上（int64 のキー衝突）
+
+- 原因: セルの2次元キーを `cy × 幅 + cx` の int64 の積で作り、さらに `× Feature 数 + Feature 番号` を掛けていた。疎に離れたセル（幅 2^30、y セル 2^33）では 2^63 を超えて剰余で衝突し、本来別のセル・別の Feature が同じキーになる。「同じ Feature・同じセル」の組として誤って引かれ、K が過少（真 6 → 0）、負の K・負の nodes になり、Resolver はその値で予約して union を実行していた。有限入力 `box(-1e308, …, 1e308)` では extent が inf になり `cell_size = inf` で成功していた。
+- 採用したキー表現（比較: 複数列のキー／範囲を証明した整数の符号化／NumPy の lexsort）:
+  - セルの X・Y は**別々の列**のまま持つ。`W × H ≤ 2^62` を Python の整数で確認できたときだけ `cy × W + cx` に符号化して並べる（`cx < W`・`cy < H` なので異なるセルは異なるキー、積はあふれない）。確認できないときは符号化せずに `lexsort((cx, cy))` で2列のまま並べ、隣どうしの比較（`!=`、算術なし）でセルの境界を求める。
+  - Feature の組の集計は、並べたセルの**密な番号**（`< A ≤ 2^31`）を使い `番号 × F + Feature` とする。`A × F ≤ 2^62` を Python の整数で確認し、確認できなければ `not_representable`。
+  - 符号化経路と lexsort 経路は同じ K を返す（テストで強制的に切り替えて比較）。
+- 整数演算の範囲検査:
+
+| # | 演算 | 検査・表現 |
+|---|---|---|
+| 1 | 浮動小数→セル番号 | `(v − 最小値) / h` を計算し、有限かつ 0 以上 `2^52` 以下を**変換の前に**確認。満たさなければ格子を粗くする（`h × 2`）。`h` が非有限になれば `not_representable` |
+| 2 | 幅・差分 | 番号は `[0, 2^52]` なので `hi − lo + 1 ≤ 2^52 + 1`（int64 に十分な余裕） |
+| 3 | セルの登録数 | 幅のどちらかが上限 `cap` を超えればそれだけで超過。そうでなければ積 `≤ cap² ≤ 2^62`、`cap + 1` で切ってから合計（`≤ S (cap + 1) ≤ 2^62`）。`cap = 係数 × S ≤ 2^31` を確認（超えれば `too_many_segments`） |
+| 4 | 累積和 | 登録数の合計 `≤ cap ≤ 2^31` の格子でだけ実行 |
+| 5 | セルのキー | 上記（2列のまま、または `W × H ≤ 2^62` の確認後の符号化） |
+| 6 | Feature のキー | 密な番号 × F、`A × F ≤ 2^62` の確認後 |
+| 7 | `n(n−1)/2` | `n ≤ 2^31` → `n(n−1) < 2^62`、合計 `≤ C(2^31, 2) < 2^61` |
+| 8 | 組の加減算 | Python の整数。セルごとの包含排除が負、同じ Feature の組が全体より多い、は `arithmetic` で失敗 |
+| 9 | `nodes = N + 2K + 2R` | Python の整数（あふれない）。`K ≥ 0`・`nodes ≥ N` でなければ `arithmetic` |
+| 10 | 予約への換算 | `640 × nodes + 1MiB` は Python の整数。Resolver は `K < 0` または `nodes < N` の上限を使わずに `complexity_invalid` |
+
+- 非有限の中間演算: extent・線分の長さの中央値・`h` の計算のあふれを検出（`not_representable`）。正しい上限が得られないまま小さい値を返すことはない。
+- 失敗の理由（追加）: `not_representable`・`arithmetic`（`union_complexity`）、`complexity_invalid`（Resolver の防御）。Source Resolver は従来どおり `location_<reason>` の `complete: false`。
+- 検証（`tests/contract/test_union_complexity.py`・`test_location_resolver.py`）: Codex の反例（真 6 → K 0、K −16・−40・−592、nodes −10・−470、縮小版・大座標版、公開 `build_index` → `resolve` の E2E）、セル番号 2^52・2^63 付近、極小・極大の格子、負の座標、極端に離れた Feature、同じセルの大量の線分、多数の Feature、登録数の積・総和の境界、Feature キーの境界、無作為の遠近混在 60組、invalid。参照は (1) 製品の線分抽出を使わない**厳密な有理数**の交差判定（`K ≥ 真`）、(2) Python の整数による組ごとの**索引範囲の総当たり**（`K = 参照`、NumPy の整数演算が正確であること）。修正前のコードでは Codex の反例と非有限・上限のテストが失敗（上限のテストは巨大な配列で強制終了）、修正後は全件成立。
+
+### 15.2 R2-M01: 比較ハーネス（`research.resolver_compare`）
+
+- `resolve` と `region_relation` の失敗を段階別・理由別（`failure_reasons`）・県集合別（`failure_reasons_by_set`）に集計。全件（段階・理由・座標・県集合・参照の答え）を `failures.jsonl` に件数の上限なしで保存し、予期しない失敗は要約にも全件載せる。
+- 既定は**失敗 0 を要求**（1件でも非0終了）。`--allow-resource-refusals` は `memory_limit`・`too_many_candidates`・`candidate_bytes_exceeded` だけを許容し、他の理由（`busy`・`complexity_timeout`・`memory`・`read_failed` 等）は常に非0。未分類の差異も非0。並列の再実行では、逐次と異なる理由の失敗（`busy` 以外）を非0。
+
+### 15.3 R2-L01: 作業メモリの式と記録
+
+- `work_bytes(n, f) = (160 + 96 × f) × n + 256KiB`、`n` = 結合する区域の**入力の座標数**（`≥ 線分数`）、`f` = その試行の係数（4・8・16）。座標あたり 544・928・1,696 バイト。コメントを最終の式に合わせた。
+- 最終コードの検査のピーク／予約（温まったプロセス、係数 4・8・16、実 N03・合成・多島・多穴・Codex の疎な形状）: 最大 0.62。初回の numpy の 2.9MB はプロセスに1回（`M_base`）。
+
+### 15.4 回帰（1GB のコンテナ、各計測を単独で順に実行）
+
+- 実 N03（東京＋神奈川）57,000点:
+  - **40MiB**: `locate()` 全点一致、洪水・津波の `_Region` 171,000 比較で一致、差異は既知の分類のみ（27・7・7）、**予期しない失敗 0（resolve 0・region 0）、未分類 0、終了コード 0**。8並列は busy 12 のほか逐次と一致。
+  - **16MiB**（リソース拒否を許容）: `resolve` の `memory_limit` 1,305、`region_relation({13,14})` の `memory_limit` 5,937（全件 `failures.jsonl`）。予期しない失敗 0。
+- V-N2-R2 の `complexity_timeout` 2地点（40MiB、各40回）: 単独で検査の実時間 最大 33ms・3.5ms、全回が参照どおり。CPU を占有するプロセスを並べると、4・8・16・32個で最大 55・64・163・369ms（全回成功）、**64個で 572ms、`complexity_timeout` を再現**（そのときの検査の CPU 時間は最大 122ms）。原因は計算量ではなく CPU の割当ての待ち（10 CPU に対して 6.4倍の過剰な負荷）。待ち時間の上限は延長しない（明示的な失敗のまま）。監査時の2件は削除・再解釈しない。
+- 津波（Loader 経由）: 独立検査 9,297点一致、全数 813,222点（キャッシュ有・無）・並列 60,000・2 Source 40,000 で差異 0。
+- 帯 n×n: 10・20 は 16/40MiB で成功、60 は 16MiB `memory_limit`・40MiB 成功、100〜800 は両方 `memory_limit`（union を実行しない）。union のピーク／予約 ≤ 0.516、検査 CPU 7〜17ms。
+- 実 N03 480点のピーク／予約: 40MiB 最大 0.742、16MiB 最大 0.698、超過 0点。
+- 同時アクセス（32スレッド・60秒）: 枠のピーク 41,941,802 ≤ 41,943,040、終了後の予約 0、oom・oom_kill 0、RSS のピーク 321MiB。実 N03 の判定の 53% が `busy`（大きい判定の直列化）。
+

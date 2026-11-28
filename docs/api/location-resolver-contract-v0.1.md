@@ -79,6 +79,7 @@ Phase 4-N.4.2 の改訂（V-N2-04。理由: 返した `ResolvedLocation` が形�
 - `ResolvedLocation` は形状を持たない（候補の区域の id 等だけ）。`region_relation` は同じ Resolver の索引から候補を読み直し、同じ予約の規則に従う。別の Resolver が作った地点には ValueError。
 - `region_relation` の失敗は `ResolverFailed`（`reason` 付き。`ResolverBusy` はその一種）。Source Resolver はどの失敗も `complete: false`・`sources: null`（`reason: location_<reason>`）にする。
 - Phase 4-N.4.4（R1-H02）: 2件以上の区域を結合する前に、結合の節点数の上限（座標数＋2×交わりうる線分の組の上限＋2×環の数、[Loader 実装仕様](regional-index-loader-impl-v0.1.md) 14章）から union のメモリを予約する。予約できなければ union を実行せずに `failed`（`memory_limit`）。検査自体の失敗は `complexity_timeout`・`too_many_segments`・`not_finite`。実行できた union は従来と同じ演算・同じ結果。
+- Phase 4-N.4.5（V-N2-R2 R2-H01）: 上限の計算に整数の表現範囲を超える演算を使わない。範囲を保証できない入力は格子を粗くし、それでも保証できなければ `failed`（`not_representable`）。上限が負・節点数が座標数未満などの不正な上限は使わずに `failed`（`complexity_invalid`）。正しい上限を得られないまま union を実行しない。
 - 移行: `ResolverBusy` だけを捕まえていた呼出し側は `ResolverFailed` を捕まえる（製品で `region_relation` を呼ぶのは Source Resolver だけで、本改訂で変更済み）。`ResolvedLocation` の公開の項目・`view()` は変わらない。
 
 ## 3. Source Resolver

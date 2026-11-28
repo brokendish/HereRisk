@@ -2,7 +2,16 @@
 
     python -m hererisk.research.resolver_compare --regions <regions.json> --admin-index <admin.sqlite>
         [--baseline <flood-local-analysis-* dir>] [--tsunami-index <t.sqlite>] [--per-kind 3000]
-        [--threads 8,32] [--report-dir DIR]
+        [--threads 8,32] [--report-dir DIR] [--reserved-mib N] [--allow-resource-refusals]
+
+Exit status (Phase 4-N.4.5, V-N2-R2 R2-M01): 0 only when every check passed. A failure of ``resolve`` or of
+``region_relation`` is counted per stage and reason. By default the run requires **no failure at all**: one
+failure of any reason exits non-zero. ``--allow-resource-refusals`` accepts the expected resource refusals
+(``RESOURCE_REFUSALS``: memory_limit, too_many_candidates, candidate_bytes_exceeded) in the sequential pass;
+any other reason (busy, complexity_timeout, memory, read_failed, ...) is unexpected and always exits non-zero.
+An unclassified difference always exits non-zero. Every failure (stage, reason, coordinates, prefecture set)
+is written to ``failures.jsonl`` in the report directory (no cap); the unexpected ones are listed in full in
+the summary as well.
 
 References (unchanged code, memory-resident): ``N03Municipalities.locate`` (address) and the providers'
 ``_Region.relation`` (flood: ``location.flood_provider._Region``, tsunami: ``location.tsunami_provider._Region``)
@@ -74,6 +83,14 @@ def got_locate(loc) -> tuple:
 
 
 MICRO_GAP_M2 = 1.0
+RESOURCE_REFUSALS = frozenset({"memory_limit", "too_many_candidates", "candidate_bytes_exceeded"})
+
+
+def classify_failure(reason: str | None, allow_resource_refusals: bool) -> str:
+    """``resource_refusal_allowed`` / ``resource_refusal_not_allowed`` / ``unexpected``."""
+    if reason in RESOURCE_REFUSALS:
+        return "resource_refusal_allowed" if allow_resource_refusals else "resource_refusal_not_allowed"
+    return "unexpected"
 
 
 class MicroGap:
@@ -149,10 +166,13 @@ def points(regions: Path, baseline: Path | None, tsunami_index: Path | None, per
 
 
 def run(regions: Path, admin_index: Path, baseline: Path | None, tsunami_index: Path | None, per_kind: int,
-        threads: list[int], log=lambda m: None, reserved_mib: int | None = None) -> dict[str, Any]:
+        threads: list[int], log=lambda m: None, reserved_mib: int | None = None,
+        allow_resource_refusals: bool = False) -> dict[str, Any]:
     from hererisk.location.flood_provider import _Region as FloodRegion
     from hererisk.location.tsunami_provider import _Region as TsunamiRegion
-    out: dict[str, Any] = {"started_at": datetime.now(timezone.utc).isoformat(), "rss": {}}
+    out: dict[str, Any] = {"started_at": datetime.now(timezone.utc).isoformat(), "rss": {},
+                           "acceptance": {"failures_allowed": sorted(RESOURCE_REFUSALS) if allow_resource_refusals
+                                          else [], "unclassified_differences_allowed": False}}
     rss = out["rss"]
     rss["start_cur"] = _cur_rss()
     t0 = time.perf_counter()
@@ -184,8 +204,8 @@ def run(regions: Path, admin_index: Path, baseline: Path | None, tsunami_index: 
     db = sqlite3.connect(f"file:{admin_index}?mode=ro", uri=True)
     views, ms, cands, wkb_bytes = [], [], [], []
     checks, diffs, kinds = Counter(), [], Counter()
-    resolve_failures: list[dict[str, Any]] = []        # explicit failures (limits), listed with their reason
-    region_failures: list[dict[str, Any]] = []
+    failures: list[dict[str, Any]] = []                # every explicit failure, both stages, never capped
+    reasons = {"resolve": Counter(), "region": Counter()}
     for x, y, kind in pts:            # one point at a time: a resolved location holds its candidates' geometry
         tol = tolerance_deg(y)
         q = (x - tol, x + tol, y - tol, y + tol)
@@ -200,11 +220,14 @@ def run(regions: Path, admin_index: Path, baseline: Path | None, tsunami_index: 
         kinds[kind] += 1
         if not loc.complete:
             checks[f"resolve_failed:{loc.reason}"] += 1
+            reasons["resolve"][loc.reason] += 1
             want = expected_locate(*n03.locate(y, x))
-            resolve_failures.append({"kind": kind, "lon": x, "lat": y, "reason": loc.reason, "reference": list(want),
-                                     "rtree_candidates": c[0], "candidate_wkb_bytes": c[1]})
-            if loc.reason not in ("memory_limit", "too_many_candidates", "candidate_bytes_exceeded"):
-                checks["RESOLVER_FAILED"] += 1             # anything but a resource limit fails the comparison
+            cls = classify_failure(loc.reason, allow_resource_refusals)
+            failures.append({"stage": "resolve", "kind": kind, "lon": x, "lat": y, "set": None, "reason": loc.reason,
+                             "class": cls, "reference": list(want), "rtree_candidates": c[0],
+                             "candidate_wkb_bytes": c[1]})
+            if cls != "resource_refusal_allowed":
+                checks[f"RESOLVE_FAILED_{cls.upper()}"] += 1
             continue
         want = expected_locate(*n03.locate(y, x))
         have = got_locate(loc)
@@ -219,10 +242,14 @@ def run(regions: Path, admin_index: Path, baseline: Path | None, tsunami_index: 
             checks["flood_tsunami_region_equal" if a == b else "FLOOD_TSUNAMI_REGION_DIFFER"] += 1
             try:
                 r = res.region_relation(loc, s)
-            except ResolverFailed as exc:             # an explicit failure (Phase 4-N.4.4): counted, never compared
+            except ResolverFailed as exc:             # an explicit failure: counted per reason, never compared
                 checks[f"region_failed:{key}:{exc.reason}"] += 1
-                region_failures.append({"kind": kind, "lon": x, "lat": y, "set": key, "reason": exc.reason,
-                                        "reference": a, "candidates": len(loc._near)})
+                reasons["region"][exc.reason] += 1
+                cls = classify_failure(exc.reason, allow_resource_refusals)
+                failures.append({"stage": "region", "kind": kind, "lon": x, "lat": y, "set": key,
+                                 "reason": exc.reason, "class": cls, "reference": a, "candidates": len(loc._near)})
+                if cls != "resource_refusal_allowed":
+                    checks[f"REGION_FAILED_{cls.upper()}"] += 1
                 continue
             if r == a:
                 checks[f"region_equal:{key}"] += 1
@@ -253,16 +280,29 @@ def run(regions: Path, admin_index: Path, baseline: Path | None, tsunami_index: 
         same = sum(1 for (p, a), b in zip(sample, again) if a == b)
         busy = sum(1 for b in again if not b["complete"])          # explicit failed (busy): not a wrong answer
         wrong = sum(1 for (p, a), b in zip(sample, again) if b["complete"] and a != b)
+        # concurrency beyond the slots answers busy by design; a reason the sequential pass did not give for
+        # that point (other than busy) is unexpected
+        new = Counter(b.get("reason") for (p, a), b in zip(sample, again)
+                      if not b["complete"] and b.get("reason") != "busy" and b.get("reason") != a.get("reason"))
         par[str(n)] = {"points": len(sample), "identical": same, "busy_or_failed": busy, "computed_but_different": wrong,
+                       "failure_reasons": dict(Counter(b.get("reason") for b in again if not b["complete"])),
+                       "unexpected_failure_reasons": dict(new),
                        "seconds": round(time.perf_counter() - t, 2), "rss_cur_after": _cur_rss()}
         if wrong:
             checks[f"PARALLEL_{n}_DIFFERS"] += 1
+        if new:
+            checks[f"PARALLEL_{n}_FAILED_UNEXPECTED"] += 1
     res.close()
     out.update({"points": len(pts), "point_kinds": dict(sorted(kinds.items())), "checks": dict(sorted(checks.items())),
                 "failed": sorted(k for k in checks if k.isupper() or k.split(":")[0].isupper() or k.endswith("UNCLASSIFIED")),
                 "differences": diffs[:200], "differences_total": len(diffs),
-                "resolve_failures": resolve_failures[:500], "resolve_failures_total": len(resolve_failures),
-                "region_failures": region_failures[:500], "region_failures_total": len(region_failures),
+                "failure_reasons": {k: dict(sorted(v.items())) for k, v in reasons.items()},
+                "failure_reasons_by_set": dict(sorted(Counter(f"{f['set']}:{f['reason']}" for f in failures
+                                                              if f["stage"] == "region").items())),
+                "resolve_failures_total": sum(reasons["resolve"].values()),
+                "region_failures_total": sum(reasons["region"].values()),
+                "unexpected_failures": [f for f in failures if f["class"] != "resource_refusal_allowed"],
+                "failures_sample": failures[:500], "failures": failures,
                 "resolve_ms": _stats(ms), "rtree_candidates": _stats(cands), "candidate_wkb_bytes": _stats(wkb_bytes),
                 "parallel": par, "index_bytes": Path(admin_index).stat().st_size, "platform": platform.platform()})
     return out
@@ -280,6 +320,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--report-dir", type=Path)
     p.add_argument("--dump-points", type=Path, help="write the generated points (JSON lines) for resolver_measure")
     p.add_argument("--reserved-mib", type=int, help="the Location Resolver's C_admin for this run (default: the definition)")
+    p.add_argument("--allow-resource-refusals", action="store_true",
+                   help="accept memory_limit / too_many_candidates / candidate_bytes_exceeded (default: no failure)")
     args = p.parse_args(argv)
     if args.dump_points:
         with open(args.dump_points, "w", encoding="utf-8") as fh:
@@ -288,12 +330,21 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     out = run(args.regions, args.admin_index, args.baseline, args.tsunami_index, args.per_kind,
               [int(t) for t in args.threads.split(",") if t], log=lambda m: sys.stderr.write(f"compare: {m}\n"),
-              reserved_mib=args.reserved_mib)
+              reserved_mib=args.reserved_mib, allow_resource_refusals=args.allow_resource_refusals)
+    return finish(out, args.report_dir)
+
+
+def finish(out: dict[str, Any], report_dir: Path | None) -> int:
+    """Writes the summary (and every failure, one JSON line each) and answers the exit status."""
+    failures = out.pop("failures")
     text = json.dumps(out, ensure_ascii=False, indent=1)
-    if args.report_dir:
-        d = Path(args.report_dir) / f"resolver-compare-{datetime.now(timezone.utc):%Y%m%dT%H%M%SZ}"
+    if report_dir:
+        d = Path(report_dir) / f"resolver-compare-{datetime.now(timezone.utc):%Y%m%dT%H%M%SZ}"
         d.mkdir(parents=True)
         (d / "summary.json").write_text(text + "\n", encoding="utf-8")
+        with open(d / "failures.jsonl", "w", encoding="utf-8") as fh:
+            for f in failures:
+                fh.write(json.dumps(f, ensure_ascii=False) + "\n")
         sys.stderr.write(f"compare: report {d}\n")
     print(text)
     return 1 if out["failed"] else 0

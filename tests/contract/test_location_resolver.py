@@ -590,3 +590,118 @@ def test_a_growing_reservation_never_waits_for_what_cannot_fit() -> None:
     b.take(500)
     b.close()
     assert pool.used == 0
+
+
+# Phase 4-N.4.5 (V-N2-R2 R2-H01) ---------------------------------------------------------------------------
+def _codex_index(tmp_path, n):
+    """The V-N2-R2 public-path reproduction: cell keys that overflowed int64 (K -4 ... -592, nodes -470)."""
+    from shapely.affinity import scale
+    h = 2.0 ** -35
+    g = shapely.MultiPolygon([shapely.box(i * 3, y, i * 3 + 1, y + 1) for i in range(n) for y in (0, 2 ** 33)]
+                             + [shapely.box(2 ** 30 - 2, 0, 2 ** 30 - 1, 1)])
+    gs = [scale(z, xfact=h, yfact=h, origin=(0, 0)) for z in (g, shapely.box(.2, .2, .8, .8))]
+    feats = [feature("13101", shapely.geometry.mapping(z), "テスト都", "甲区") for z in gs]
+    write_n03(tmp_path / "N03-20260101_13_GML.zip", "13", feats)
+    build_index(regions_file(tmp_path, ["13"]), tmp_path / "admin.sqlite")
+    return tmp_path / "admin.sqlite", gs, (.5 * h, .5 * h)
+
+
+@pytest.mark.parametrize("n", [1, 2, 4, 50])
+def test_r2_the_union_runs_only_with_a_true_upper_bound(tmp_path, monkeypatch, n) -> None:
+    from hererisk.location import union_complexity as uc
+    index, gs, (lat, lon) = _codex_index(tmp_path, n)
+    out_nodes = int(shapely.get_num_coordinates(shapely.union_all(gs)))
+    res = rv.LocationResolver(index, limits=_limits(40), connections=1)
+    seen, real_bound, real_union = [], uc.pair_bound, shapely.union_all
+
+    def watch_bound(*a, **k):
+        b = real_bound(*a, **k)
+        seen.append(b)
+        return b
+
+    def watch_union(g, *a, **k):
+        seen.append(("union", res._budget.used))
+        return real_union(g, *a, **k)
+    monkeypatch.setattr(uc, "pair_bound", watch_bound)
+    monkeypatch.setattr(rv.shapely, "union_all", watch_union)
+    loc = res.resolve(lat, lon)
+    bounds = [b for b in seen if isinstance(b, uc.Bound)]
+    assert bounds and all(b.pairs >= 0 and b.nodes >= out_nodes for b in bounds)
+    unions = [u for u in seen if isinstance(u, tuple)]
+    assert loc.status == "near_boundary" and unions
+    assert all(u[1] >= res.limits.union(bounds[-1]) for u in unions)
+    assert res._budget.used == 0 and res._pool.qsize() == 1
+    res.close()
+
+
+def test_r2_an_impossible_bound_is_refused_before_the_union(tmp_path, monkeypatch) -> None:
+    from hererisk.location import union_complexity as uc
+    index, gs, (lat, lon) = _codex_index(tmp_path, 4)
+    res = rv.LocationResolver(index, limits=_limits(40), connections=1)
+    calls = _count_unions(monkeypatch)
+    monkeypatch.setattr(uc, "pair_bound", lambda gs, **k: uc.Bound(20, 16, 4, -40, 0, 1.0, 28))
+    f = res.resolve(lat, lon)
+    assert f.status == "failed" and f.reason == "complexity_invalid" and calls == []
+    assert res._budget.used == 0 and res._pool.qsize() == 1
+    monkeypatch.setattr(uc, "pair_bound", lambda gs, **k: (_ for _ in ()).throw(uc.ComplexityError("not_representable")))
+    f = res.resolve(lat, lon)
+    assert f.status == "failed" and f.reason == "not_representable" and calls == [] and res._budget.used == 0
+    res.close()
+
+
+# Phase 4-N.4.5 (V-N2-R2 R2-M01): the comparison harness never exits 0 with an unexpected failure ------------
+def _compare(n03, monkeypatch, tmp_path, *, region=None, resolve=None, allow=False):
+    from hererisk.research import resolver_compare as rc
+    regions = regions_file(n03, ["13", "14"])
+    build_index(regions, n03 / "admin.sqlite")
+    if region:
+        real = rv.LocationResolver.region_relation
+        state = {"n": 0}
+
+        def flaky(self, loc, s):
+            state["n"] += 1
+            if state["n"] == 3:                        # one failure among many successes
+                raise rv.ResolverFailed(region)
+            return real(self, loc, s)
+        monkeypatch.setattr(rv.LocationResolver, "region_relation", flaky)
+    if resolve:
+        real_r = rv.LocationResolver.resolve
+        st = {"n": 0}
+
+        def flaky_r(self, lat, lon):
+            st["n"] += 1
+            loc = real_r(self, lat, lon)
+            return self._failed(lat, lon, loc.tolerance_deg, resolve) if st["n"] == 2 else loc
+        monkeypatch.setattr(rv.LocationResolver, "resolve", flaky_r)
+    out = rc.run(regions, n03 / "admin.sqlite", None, None, 20, [], allow_resource_refusals=allow)
+    rd = tmp_path / "reports"
+    code = rc.finish(out, rd)
+    lines = [json.loads(x) for d in rd.iterdir() for x in (d / "failures.jsonl").read_text("utf-8").splitlines()]
+    return code, out, lines
+
+
+@pytest.mark.parametrize("reason", ["complexity_timeout", "memory", "read_failed", "busy", "memory_limit"])
+def test_r2_one_region_failure_exits_non_zero(n03, monkeypatch, tmp_path, reason) -> None:
+    code, out, lines = _compare(n03, monkeypatch, tmp_path, region=reason)
+    assert code == 1 and out["region_failures_total"] == 1 and out["failure_reasons"]["region"] == {reason: 1}
+    assert len(lines) == 1 and lines[0]["stage"] == "region" and lines[0]["reason"] == reason
+    assert {"lon", "lat", "set"} <= set(lines[0]) and lines[0]["set"]
+    assert out["unexpected_failures"] == lines
+
+
+def test_r2_resource_refusals_pass_only_when_allowed(n03, monkeypatch, tmp_path) -> None:
+    code, out, _ = _compare(n03, monkeypatch, tmp_path, region="memory_limit", allow=True)
+    assert code == 0 and out["region_failures_total"] == 1 and out["unexpected_failures"] == []
+    code, out, _ = _compare(n03, monkeypatch, tmp_path / "b", region="complexity_timeout", allow=True)
+    assert code == 1 and "REGION_FAILED_UNEXPECTED" in out["failed"]
+
+
+def test_r2_a_resolve_failure_is_counted_apart(n03, monkeypatch, tmp_path) -> None:
+    code, out, lines = _compare(n03, monkeypatch, tmp_path, resolve="read_failed", allow=True)
+    assert code == 1 and out["failure_reasons"]["resolve"] == {"read_failed": 1}
+    assert out["failure_reasons"]["region"] == {} and lines[0]["stage"] == "resolve"
+
+
+def test_r2_a_clean_comparison_exits_zero(n03, monkeypatch, tmp_path) -> None:
+    code, out, lines = _compare(n03, monkeypatch, tmp_path)
+    assert code == 0 and out["failed"] == [] and lines == [] and out["acceptance"]["failures_allowed"] == []

@@ -343,6 +343,8 @@ class LocationResolver:
                 bound = None                                 # above what could fit: try a finer grid
             finally:
                 hold.give(work)
+            if bound is not None and not (bound.pairs >= 0 and bound.nodes >= bound.vertices >= 0):
+                raise ResolverFailed("complexity_invalid")    # never reserve from an impossible bound
             if bound is not None:
                 best = self.limits.union(bound) if best is None else min(best, self.limits.union(bound))
                 if best <= room:
