@@ -21,7 +21,7 @@ pytest.importorskip("shapely")
 from hererisk.flood.index import build_index as build_flood_index        # noqa: E402
 from hererisk.flood.registry import load_flood_sources                    # noqa: E402
 from hererisk.location.admin_index import build_index as build_admin     # noqa: E402
-from hererisk.location.flood_provider import FloodProvider               # noqa: E402
+from hererisk.flood.reference_v01 import ReferenceFloodProviderV01 as FloodProvider   # noqa: E402
 from hererisk.location.resolver import LocationResolver                  # noqa: E402
 from hererisk.location.source_resolver import (SourceEntry, SourceRegistry, SourceRegistryError,   # noqa: E402
                                                SourceResolver, entries_from_registrations)
@@ -231,7 +231,7 @@ def test_source_resolver_depends_on_no_hazard_and_holds_no_geometry(world) -> No
     assert json.dumps(sr.select("flood", world.resolve(35.002, 139.006)).view())        # plain data only
     for path in (REPO / "src/hererisk").rglob("*.py"):
         # Phase 4-N.5: the tsunami provider is the only product user (the other providers are not moved yet)
-        if "research" in path.parts or path.name in ("source_resolver.py", "tsunami_provider.py"):
+        if "research" in path.parts or path.name in ("source_resolver.py", "tsunami_provider.py", "common_base.py"):
             continue
         assert "source_resolver" not in path.read_text(encoding="utf-8"), path
 

@@ -26,7 +26,7 @@ from hererisk.common.polygon import validity as val                     # noqa: 
 from hererisk.flood import a31a                                         # noqa: E402
 from hererisk.flood.errors import FloodIndexError                       # noqa: E402
 from hererisk.flood.index import build_index, classify                  # noqa: E402
-from hererisk.location.flood_provider import FloodProvider              # noqa: E402
+from hererisk.flood.reference_v01 import ReferenceFloodProviderV01 as FloodProvider   # noqa: E402
 from test_flood_provider import data, feat, poly, source, two_sources, write_a31a, write_regions   # noqa: E402,F401
 
 REPO = Path(__file__).resolve().parents[2]
@@ -466,7 +466,9 @@ USERS = {("tsunami", "a40.py"), ("tsunami", "index.py"), ("location", "tsunami_p
          # Phase 4-N.4: the tsunami v0.2 builder and the common Regional Index Loader (no provider uses it yet)
          ("tsunami", "index_v2.py"), ("loader", "layout.py"), ("loader", "loader.py"),
          # Phase 4-N.5: the service provider uses the Loader; the v0.1 provider is kept as a reference only
-         ("tsunami", "reference_v01.py")}
+         ("tsunami", "reference_v01.py"),
+         # Phase 4-N.6: the common base runs the engine; the flood provider maps its features
+         ("location", "common_base.py"), ("location", "flood_provider.py")}
 
 
 def test_used_only_by_the_tsunami_provider() -> None:

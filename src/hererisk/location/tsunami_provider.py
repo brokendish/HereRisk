@@ -26,6 +26,8 @@ Start-up (any failure -> TsunamiIndexError, the server does not start; nothing i
 * the Location Resolver opens the N03 admin index of the same regions file (registration and SHA-256)
 * the Source Resolver's registry snapshot holds each source's IndexRef; the requests use only those
 * no tsunami geometry is loaded at start
+* Phase 4-N.6: the Location Resolver, the Loader and the Source Resolver are the process's ``CommonBase``
+  (``hererisk.location.common_base``), shared with the flood provider; the session work is done there
 
 Per point (status rules unchanged; S-1..S-5 of the Location Resolver contract):
 
@@ -45,19 +47,14 @@ its own lists. Internal errors are never put in the section (the orchestrator an
 
 from __future__ import annotations
 
-import time
 from pathlib import Path
 from typing import Any
 
-from hererisk.common.loader import layout
-from hererisk.common.loader.control import LoaderError
-from hererisk.common.loader.loader import RegionalIndexLoader
 from hererisk.common.loader.resources import ResourceSettings
 from hererisk.common.polygon import relation
-from hererisk.location.admin_index import AdminIndexError
+from hererisk.location.common_base import BaseError, CommonBase, SearchIncomplete
 from hererisk.location.model import AVAILABLE, NO_MATCH, NOT_AVAILABLE, UNKNOWN, error_section
-from hererisk.location.resolver import INSIDE, LocationResolver, ResolverLimits
-from hererisk.location.source_resolver import SourceRegistry, SourceRegistryError, SourceResolver, entries_from_registrations
+from hererisk.location.resolver import INSIDE
 from hererisk.tsunami import a40, index_v2
 from hererisk.tsunami.errors import TsunamiIndexError
 from hererisk.tsunami.index import LIMITATIONS
@@ -70,7 +67,6 @@ NO_MATCH_SCOPE_NOTICE = ("登録されている津波浸水想定の区域に該
                          "津波の影響がないことを意味しません。" + a40.SOURCE_CAUTION)
 DATA_USE_NOTICE = "公式データの利用条件は確認中です。ローカルでの検証に限ります（一般公開の承認はありません）。"
 ATTRIBUTES = ("depth_label", "kind")             # the v0.2 attribute columns this provider reads
-START_DEADLINE_S = 600.0
 
 
 class TsunamiLookupError(TsunamiIndexError):
@@ -85,35 +81,34 @@ def _columns(text: str) -> list[str]:
 class TsunamiProvider:
     id = "tsunami-a40-local"
 
-    def __init__(self, regions_file: Path, index_refs: Path, admin_index: Path, *, settings: ResourceSettings,
+    def __init__(self, regions_file: Path, index_refs: Path, admin_index: Path | None = None, *,
+                 settings: ResourceSettings | None = None, base: CommonBase | None = None,
                  ledger_file: Path = DEFAULT_LEDGER) -> None:
+        """``base``: the process's common base (the server shares one between providers). Without it the
+        provider builds its own from ``admin_index`` and ``settings`` (closed with the provider)."""
         regions_file = Path(regions_file).expanduser()
         sources = load_tsunami_sources(regions_file)
         if not sources:
             raise TsunamiIndexError("the regions file has no tsunami_sources")
         refs = index_v2.read_refs(index_refs)
-        by_sid = {r["source_id"]: r for r in refs}
-        if sorted(by_sid) != sorted(s["source_id"] for s in sources):
-            raise TsunamiIndexError("the index references do not name exactly the registered tsunami sources")
-        self._loader: RegionalIndexLoader | None = None
-        self._resolver: LocationResolver | None = None
+        self._own = base is None
         try:
-            self._loader = RegionalIndexLoader(settings)
+            self._base = base or CommonBase(regions_file, admin_index, settings)
+        except BaseError as exc:
+            raise TsunamiIndexError(f"tsunami {exc}") from None
+        try:
+            columns = set(_columns(index_v2.ATTRIBUTE_COLUMNS)) | set(ATTRIBUTES)
+            metas = self._base.register(HAZARD, sources, refs, columns)
             ledger = load_ledger(ledger_file)
             self._public: dict[str, dict[str, Any]] = {}
             self.meta: dict[str, dict[str, Any]] = {}
-            deadline = time.monotonic() + START_DEADLINE_S
             for s in sources:
-                sid = s["source_id"]
-                ref = layout.IndexRef(**by_sid[sid])
-                meta = self._check_index(ref, deadline)
+                sid, meta = s["source_id"], metas[s["source_id"]]
                 if meta.get("registration") != registration_view(s):
                     raise TsunamiIndexError("a tsunami index was built from another registration; rebuild it")
                 for f in s["files"]:
                     if a40.sha256_file(f["path"]) != (meta["files"].get(f["file_name"]) or {}).get("sha256"):
                         raise TsunamiIndexError("a registered tsunami file differs from the indexed one; rebuild the index")
-                if meta.get("publish_state") != layout.PUBLISH_STATE:
-                    raise TsunamiIndexError("a tsunami index has an unexpected publish state")
                 usage = [((ledger.get(f["ledger_entry"]) or {}).get("usage_terms") or {}) for f in s["files"]]
                 statuses = sorted({u.get("status", "unknown") for u in usage})
                 approved = all(u.get("status") == "approved" and u.get("approval_ref") for u in usage)
@@ -126,70 +121,54 @@ class TsunamiProvider:
                     "data_use": {"scope": "local_verification_only",
                                  "usage_terms": statuses[0] if len(statuses) == 1 else statuses,
                                  "public_approval": "approved" if approved else "unconfirmed"}}
-                self.meta[sid] = {"generation": ref.generation, "built_at": meta["built_at"],
+                self.meta[sid] = {"generation": meta["generation"], "built_at": meta["built_at"],
                                   "validator": meta["validator"], "limitations": meta["limitations"]}
-            self._resolver = LocationResolver(admin_index, regions_file=regions_file,
-                                              connections=settings.resolver_connections,
-                                              limits=ResolverLimits.from_settings(settings))
-            indexes = {sid: {k: str(r[k]) for k in index_v2.REF_FIELDS} for sid, r in by_sid.items()}
-            self._select = SourceResolver(SourceRegistry(entries_from_registrations(HAZARD, sources, indexes)),
-                                          self._resolver)
-        except LoaderError as exc:
+        except BaseError as exc:
             self.close()
-            raise TsunamiIndexError(f"tsunami index rejected ({exc.reason})") from None
-        except (AdminIndexError, SourceRegistryError) as exc:
-            self.close()
-            raise TsunamiIndexError(f"tsunami location data rejected ({exc})") from None
+            raise TsunamiIndexError(f"tsunami {exc}") from None
         except BaseException:
             self.close()
             raise
 
-    def _check_index(self, ref: layout.IndexRef, deadline: float) -> dict[str, Any]:
-        """Opens the index once through the Loader (its checks; the handle stays open for the requests) and
-        answers its meta; the attribute columns read per point must be there."""
-        h = self._loader.acquire_handle(ref, deadline)
-        try:
-            conn = self._loader.pool.acquire(h, self._loader.settings.open_wait_s)
-            try:
-                cols = {r[1] for r in conn.execute("PRAGMA table_info(attributes)")}
-            finally:
-                self._loader.pool.release(h, conn)
-            if not set(_columns(index_v2.ATTRIBUTE_COLUMNS)) <= cols or not set(ATTRIBUTES) <= cols:
-                raise TsunamiIndexError("a tsunami index lacks the attribute columns")
-            return dict(h.meta)
-        finally:
-            self._loader.release_handle(h)
+    # the common base's parts (tests and measurements look at them)
+    _loader = property(lambda self: self._base.loader)
+    _resolver = property(lambda self: self._base.resolver)
+    _select = property(lambda self: self._base._select)
 
     def close(self) -> None:
-        if self._loader is not None:
-            self._loader.close()
-        if self._resolver is not None:
-            self._resolver.close()
+        if self._own and getattr(self, "_base", None) is not None:
+            self._base.close()
 
     def stats(self) -> dict[str, Any]:
-        return {"loader": self._loader.stats()}
+        return {"loader": self._base.loader.stats()}
 
     # --- per point ----------------------------------------------------------------------------------
     def lookup(self, lat: float, lon: float) -> dict[str, Any]:
         base = {"provider": self.id, "synthetic": False, "candidate_scope": "registered_sources_in_service_region",
                 "candidate_completeness": "not_guaranteed", "limitations": LIMITATIONS,
                 "identifiers": "provisional_local", "data_use_notice": DATA_USE_NOTICE}
-        selection = self._select.select(HAZARD, self._resolver.resolve(lat, lon))
-        if not selection.complete:
-            raise TsunamiLookupError("the tsunami source selection did not complete")      # S-1
+        try:
+            found = self._base.search(HAZARD, lat, lon, max_features=MAX_ITEMS)
+        except SearchIncomplete:
+            raise TsunamiLookupError("the tsunami search did not complete") from None       # S-1
+        selection = found.selection
         if not selection.sources:
             return {**base, "status": NOT_AVAILABLE, "results": None, "reason": "outside_service_region"}   # S-2
-        listed = [(s["source_id"], s["service_region_relation"]) for s in selection.sources]
-        refs = [layout.IndexRef(**{**s["index"], "path": Path(s["index"]["path"])}) for s in selection.sources]
-        try:
-            with self._loader.session(refs) as session:
-                by_source = self._search(session, lon, lat, [sid for sid, _ in listed])
-        except LoaderError:
-            raise TsunamiLookupError("the tsunami search did not complete") from None       # S-1
-        if by_source is None:
+        if found.limit:
             return error_section(self.id, "tsunami_response_limit_exceeded")
-        sources = [{**self._public[sid], "service_region_relation": rel, "assessed_extent_relation": "unknown",
-                    **by_source[sid]} for sid, rel in listed]
+        sources = []
+        for s in selection.sources:
+            lists: dict[str, list] = {"zones": [], "boundary_contacts": [], "unknowns": []}
+            for f, a in found.features[s["source_id"]]:
+                if f["evaluation"] == relation.PENDING:
+                    lists["unknowns"].append({"zone_ref": f["feature_ref"], "reason": f["geometry_state"]["validity"],
+                                              "invalid_kind": a["kind"], "unknown_level": "L1"})
+                else:
+                    lists["zones" if f["relation"] == relation.INSIDE else "boundary_contacts"].append(
+                        {"zone_ref": f["feature_ref"], "original_class": {"code": None, "label": a["depth_label"]},
+                         "source_attribute": a40.DEPTH_ATTRIBUTE})
+            sources.append({**self._public[s["source_id"]], "service_region_relation": s["service_region_relation"],
+                            "assessed_extent_relation": "unknown", **lists})
         summary = {"sources_total": len(sources), "sources_with_zones": sum(1 for s in sources if s["zones"]),
                    "sources_with_unknown_or_boundary": sum(1 for s in sources if s["unknowns"] or s["boundary_contacts"])}
         # a candidate prefecture without a tsunami source makes the selection's region_state a boundary (SR-8)
@@ -208,33 +187,3 @@ class TsunamiProvider:
         if reasons:
             return {**out, "status": UNKNOWN, "results": None, "reasons": reasons}          # S-4
         return {**out, "status": NO_MATCH, "results": [], "scope_notice": NO_MATCH_SCOPE_NOTICE}   # S-5
-
-    @staticmethod
-    def _search(session: Any, lon: float, lat: float, sids: list[str]) -> dict[str, dict[str, list]] | None:
-        """Inside the session: the candidates, the engine's relation and the attributes, turned into plain
-        values. The candidates, the engine's index and the attribute rows die when this returns (still inside
-        the session). None: more than MAX_ITEMS listed."""
-        found = relation.ComponentIndex(session.candidates(lon, lat)).search(lon, lat, max_features=MAX_ITEMS)
-        if found["status"] == relation.LIMIT_EXCEEDED:
-            return None
-        if not found["complete"]:
-            raise TsunamiLookupError("the tsunami search did not complete")
-        wanted: dict[str, list[str]] = {}
-        for f in found["features"]:
-            if f["source_id"] not in sids:
-                raise TsunamiLookupError("the tsunami search did not complete")
-            wanted.setdefault(f["source_id"], []).append(f["feature_ref"])
-        attrs = {sid: session.attributes(sid, refs) for sid, refs in wanted.items()}
-        out: dict[str, dict[str, list]] = {sid: {"zones": [], "boundary_contacts": [], "unknowns": []} for sid in sids}
-        for f in found["features"]:
-            a = attrs[f["source_id"]][f["feature_ref"]]
-            if f["evaluation"] == relation.PENDING:
-                out[f["source_id"]]["unknowns"].append(
-                    {"zone_ref": f["feature_ref"], "reason": f["geometry_state"]["validity"],
-                     "invalid_kind": a["kind"], "unknown_level": "L1"})
-            else:
-                key = "zones" if f["relation"] == relation.INSIDE else "boundary_contacts"
-                out[f["source_id"]][key].append(
-                    {"zone_ref": f["feature_ref"], "original_class": {"code": None, "label": a["depth_label"]},
-                     "source_attribute": a40.DEPTH_ATTRIBUTE})
-        return out

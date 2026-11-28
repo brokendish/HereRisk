@@ -564,8 +564,10 @@ def _reconcile_source(s, db, meta, products, product_of, out) -> dict[str, Any]:
 # --- run -----------------------------------------------------------------------------------------------
 def run(regions_file: Path, index: Path, *, source_ids: list[str] | None = None, per_category: int = 40,
         per_rank: int = 10, seed: int = 20261102, extra_points: list[tuple[float, float]] = (),
-        log=lambda m: None) -> dict[str, Any]:
-    from hererisk.location.flood_provider import FloodProvider      # the actual side only
+        log=lambda m: None, provider: Any = None) -> dict[str, Any]:
+    """``index``: the v0.1 index (reconciled with the source). ``provider``: the system under test (anything
+    with ``lookup``); default the v0.1 reference provider on ``index``. Phase 4-N.6: the service provider
+    (common base, v0.2) is passed here to check it."""
     started = time.time()
     regs = load_flood_sources(regions_file)
     if source_ids:
@@ -586,7 +588,9 @@ def run(regions_file: Path, index: Path, *, source_ids: list[str] | None = None,
     log("verify: reconciliation with the index")
     recon = reconcile(sources, index)
     log("verify: provider start")
-    provider = FloodProvider(regions_file, index)
+    if provider is None:
+        from hererisk.flood.reference_v01 import ReferenceFloodProviderV01   # the actual side only
+        provider = ReferenceFloodProviderV01(regions_file, index)
     pts = sample_points(sources, seed, per_category, per_rank)
     pts = [{"category": "given", "lat": lat, "lon": lon, "note": "--point"} for lat, lon in extra_points] + pts
     ids = {s.sid for s in sources}
@@ -741,6 +745,10 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--seed", type=int, default=20261102)
     parser.add_argument("--point", action="append", default=[], metavar="LAT,LON")
     parser.add_argument("--report-dir", type=Path, help="write summary.json, points.jsonl, cases.json here")
+    parser.add_argument("--index-refs", type=Path, help="check the Location API provider (common base, v0.2 indexes of "
+                                                        "this reference file) instead of the v0.1 reference provider")
+    parser.add_argument("--admin-index", type=Path, help="N03 admin index (with --index-refs)")
+    parser.add_argument("--resources-env", type=Path, help="resource settings of this environment (with --index-refs)")
     args = parser.parse_args(argv)
     try:
         points = [tuple(float(v) for v in p.split(",")) for p in args.point]
@@ -749,10 +757,20 @@ def main(argv: list[str]) -> int:
     except ValueError:
         sys.stderr.write("flood verify: --point must be LAT,LON\n")
         return 2
+    if args.index_refs and not args.admin_index:
+        sys.stderr.write("flood verify: --index-refs needs --admin-index\n")
+        return 2
     try:
+        provider = None
+        if args.index_refs:
+            from hererisk.common.loader import resources
+            from hererisk.location.flood_provider import FloodProvider
+            provider = FloodProvider(args.regions, args.index_refs, args.admin_index,
+                                     settings=resources.load(Path(__file__).resolve().parents[3], args.resources_env))
         report = run(args.regions, args.index, source_ids=args.source or None, per_category=args.per_category,
                      per_rank=args.per_rank, seed=args.seed, extra_points=points,
-                     log=lambda m: sys.stderr.write(m + "\n"))
+                     log=lambda m: sys.stderr.write(m + "\n"), provider=provider)
+        report["system_under_test"] = "common_base_v0.2" if provider is not None else "reference_v0.1"
     except Exception as exc:    # noqa: BLE001 - the verification itself failed
         sys.stderr.write(f"flood verify: ERROR ({type(exc).__name__}: {exc})\n")
         return 3

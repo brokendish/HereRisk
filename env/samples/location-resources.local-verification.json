@@ -1,10 +1,12 @@
 {
  "schema_version": "location-resources-env-v0.1",
  "environment": "local-verification",
- "note": "サンプル（ローカル検証用の暫定値）。実環境のファイルは env/<環境>/location-resources.local.json に置き、Gitで追跡しない。 resolver.reserved_bytes（C_admin）40MiB は Phase 4-N.4.4 で OWNER がローカル検証用に許可した暫定値（運用の承認ではない）。",
+ "note": "サンプル（ローカル検証用の暫定値）。実環境のファイルは env/<環境>/location-resources.local.json に置き、Gitで追跡しない。 resolver.reserved_bytes（C_admin）40MiB は Phase 4-N.4.4 で OWNER がローカル検証用に許可した暫定値（運用の承認ではない）。 search.transient_budget_bytes（R_transient）56MiB と memory.base_bytes（M_base）256MiB は Phase 4-N.6 で OWNER がローカル検証用に許可した暫定値（洪水の共通基盤への移行後: 実データの地点ごとの一時領域の必要量は最大 50.1MB、Location API の起動後 RSS は実測 176MB。運用の承認ではない）。",
  "values": {
   "memory.container_limit_bytes": 1073741824,
   "search.max_concurrent": 8,
-  "resolver.reserved_bytes": 41943040
+  "resolver.reserved_bytes": 41943040,
+  "search.transient_budget_bytes": 58720256,
+  "memory.base_bytes": 268435456
  }
 }

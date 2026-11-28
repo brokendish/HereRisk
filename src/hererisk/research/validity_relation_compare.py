@@ -33,7 +33,7 @@ import shapely
 from hererisk.common.polygon import relation as rel
 from hererisk.common.polygon import validity as val
 from hererisk.flood.index import classify
-from hererisk.location.flood_provider import FloodProvider
+from hererisk.flood.reference_v01 import ReferenceFloodProviderV01 as FloodProvider
 
 KEYS = {"inside": "zones", "on_boundary": "boundary_contacts", None: "unknowns"}
 

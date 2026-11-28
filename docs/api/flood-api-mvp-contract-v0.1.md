@@ -259,3 +259,16 @@ URLは仮案であり、既存のルーティング契約を変更しない。AP
 | FA-U12 | `not_included_notice` の列挙値と文言 | 提示契約 PD-U5 |
 
 本書の採用は、製品実装・正式Schema・実データの公開の承認ではない。
+
+## 14. 全国対応共通基盤への移行（Phase 4-N.6、2026-11-28、基準 `e843264`）
+
+応答の形・状態の意味（`available`・`unknown`・`no_match`・`not_available`・`error`）・理由の値・区域ごとの項目（`zone_ref`・`product_ref`・河川・管理者・`depth_class`）と並び順は**変えない**。読み方だけを、全件をメモリに載せる方式から、地点ごとにソース別の索引を読む方式（津波 Provider と同じ共通基盤）に変えた。
+
+- 処理: Location Resolver → Source Resolver → Regional Index Loader の Session（候補 → 既存の `relation.ComponentIndex` → 属性 → JSON の値）。洪水と津波は1つの共通基盤（`hererisk.location.common_base`、Resolver・Loader が1組）を共有する。旧 Provider の判定規則（使える構成の `contains` → 区域、`intersects` → 境界上、保留の構成は外接矩形 → `unknowns`）は Engine と同じ。
+- 索引: `python -m hererisk.flood build-v2 --regions <file> --output-dir <dir> --refs-out <refs.json> [--scope all|service-region]`（`hererisk-flood-index-v0.2`、ソースごと、ローカル検証用の参照ファイル）。`all`（既定）は都道府県で地物を選ばない。`service-region` は v0.1 と同じ選別（対象地域の約45m以内）を範囲としてメタ情報に記録し、Provider は登録の対象地域・N03 の SHA-256 と一致するときだけ起動する。どちらの範囲でも、検索する地点の候補は v0.1 と同じ。
+- 起動時の検査（違えば起動しない）: 参照ファイルが登録のソースを過不足なく1件ずつ指す、Loader による SHA-256・形式・世代・`status: complete`、索引の `registration`・原典 ZIP の SHA-256・`publish_state`・範囲・属性の列、N03 管理索引。**洪水の形状は起動時に読まない。**
+- 失敗: 選択の失敗・1ソースでも検索が完了しない → `error`（`provider_failed`）。500件超 → `flood_response_limit_exceeded`。全件読込みへの切替はない。
+- 診断（Shadow・診断 API）: `lookup` だけを使う既存の包み方のまま。診断用索引は v0.1 索引から派生するため、`--flood-index`（v0.1）は診断を有効にしたときの派生元の照合だけに使い、v0.2 と同じ登録・同じ ZIP の SHA-256 であることを起動時に確認する。局所解析・`flood verify` の既定・`shadow-verify`・`diag-api-verify` は v0.1 の参照実装（`hererisk.flood.reference_v01`）で動く。
+- 資源: 実データの関東地方整備局 A31a の最大の構成（東京区部東側、WKB 5.8MB・36万頂点）は読込みに 18.2MB、地点ごとの候補の合計は最大 50.1MB の一時領域を要する。`search.transient_budget_bytes` の既定値 16MiB（承認待ち）では起動できない。ローカル検証用の暫定値（OWNER 許可、運用の承認ではない）: `R_transient` 56MiB・`M_base` 256MiB（移行後の Location API の起動後 RSS は実測 176MB）・`C_admin` 40MiB。`env/samples/location-resources.local-verification.json`。
+- 検証（[集計](../research/nationwide-v0.1/flood-provider-4n6-summary.json)）: v0.1 の参照実装との全面比較 74,045地点（範囲 `all`）: 73,967地点で応答が完全一致、78地点は N03 の微小な隙間で対象地域の関係が `boundary`（ADR-003 の既知の分類）、未分類 0、エラー 0。8並列 8,000地点は逐次と一致。`flood verify`（原典との独立検証）は FAIL 0（新 PASS 179・保留 434、旧 PASS 178・保留 434）。
+

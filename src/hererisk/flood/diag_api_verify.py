@@ -50,7 +50,7 @@ def run(regions: Path, flood_index: Path, diag_index: Path, baseline: Path, *, c
         settings: Path | None = None, threads: int = 8, log=lambda m: None) -> dict[str, Any]:
     from hererisk.location.api import FLOOD_DIAGNOSIS_PATH, PATH, LocationApi
     from hererisk.location.flood_diagnostics import MAX_TARGETS, WORKERS, FloodDiagnosisApi
-    from hererisk.location.flood_provider import FloodProvider
+    from hererisk.flood.reference_v01 import ReferenceFloodProviderV01 as FloodProvider
     from hererisk.location.orchestrator import Orchestrator
     from hererisk.location.providers import default_providers
     radii = setting_radii(load_settings(settings)["local_analysis"])

@@ -1,0 +1,2630 @@
+{
+ "phase": "4-N.6",
+ "measured_at": "2026-11-28",
+ "base_commit": "e843264f1c75b5e0a2baafa885ecf8781631c816",
+ "container": "docker run hererisk-app:local (Python 3.14.3, shapely 2.2.0, GEOS 3.14.1, glibc 2.41), aarch64, src/conf/env mounted read only",
+ "data": "regions-tsunami.json: N03 13 + 14; flood local-a31a-2025-13 (A31a-25_13_10/20) and local-a31a-2025-83 (A31a-25_83_10, 関東地方整備局); tsunami local-a40-2023-13",
+ "settings_note": "env/samples/location-resources.local-verification.json: C_admin 40 MiB, R_transient 56 MiB, M_base 256 MiB = OWNER's provisional local verification values (Phase 4-N.4.4 / 4-N.6), not approved; conf defaults unchanged",
+ "v0.2 indexes": {
+  "scope all": {
+   "local-a31a-2025-13": {
+    "components": 261706,
+    "bytes": 289583104,
+    "max_wkb": 2488225
+   },
+   "local-a31a-2025-83": {
+    "components": 2484456,
+    "bytes": 3020341248,
+    "max_wkb": 9479645,
+    "max_peak_bytes": 32308565
+   },
+   "build_s": 353
+  },
+  "scope service-region": {
+   "local-a31a-2025-13": {
+    "components": 261706,
+    "max_peak_bytes": 8359121
+   },
+   "local-a31a-2025-83": {
+    "components": 126442,
+    "bytes": 211374080,
+    "max_wkb": 5847569,
+    "max_peak_bytes": 18173609,
+    "features_not_in_scope": 2312493
+   },
+   "build_s": 166
+  }
+ },
+ "start-up with the conf default R_transient 16 MiB": "refused (index_exceeds_transient_budget) for both scopes: the largest Tokyo component (A31a 83, WKB 5.8 MB, 363,201 vertices) needs 18.2 MB",
+ "per-point transient need (cold search, sum of resident + largest read)": {
+  "error points at 24 MiB": {
+   "n": 522,
+   "min_mb": 25.2,
+   "median_mb": 39.6,
+   "max_mb": 50.1
+  },
+  "tokyo_23_wards uniform 4000": {
+   "over_16MiB": 1990,
+   "over_24MiB": 525,
+   "over_32MiB": 220,
+   "over_40MiB": 43,
+   "max_mb": 49.7
+  },
+  "eastern_wards uniform 4000": {
+   "over_16MiB": 3368,
+   "over_24MiB": 1358,
+   "over_32MiB": 624,
+   "over_40MiB": 128,
+   "max_mb": 50.1
+  },
+  "tama uniform 4000": {
+   "over_16MiB": 0,
+   "max_mb": 6.2
+  }
+ },
+ "first pass at R_transient 24 MiB (service-region scope)": {
+  "points": 74045,
+  "errors": "522 explicit (all Loader transient_budget_exceeded)",
+  "section_equal": 73445,
+  "o14_source_micro_gap": 78
+ },
+ "service vs v0.1 reference, scope all, sample settings": {
+  "points": 74045,
+  "statuses": {
+   "unknown": 43737,
+   "not_available": 17045,
+   "no_match": 3573,
+   "available": 9690
+  },
+  "checks": {
+   "section_differs:o14_source_micro_gap": 78,
+   "section_equal": 73967
+  },
+  "failed": [],
+  "lookup_ms": {
+   "service": {
+    "boundary": {
+     "n": 60905,
+     "median": 1.065,
+     "p95": 17.325,
+     "p99": 71.434,
+     "max": 152.843
+    },
+    "other": {
+     "n": 13140,
+     "median": 1.406,
+     "p95": 12.92,
+     "p99": 19.304,
+     "max": 43.412
+    }
+   },
+   "reference": {
+    "n": 74045,
+    "median": 0.035,
+    "p95": 0.308,
+    "p99": 0.514,
+    "max": 34.872
+   }
+  },
+  "cache_off": {
+   "points": 5000,
+   "errors": 0,
+   "lookup_ms": {
+    "n": 5000,
+    "median": 1.624,
+    "p95": 6.934,
+    "p99": 10.46,
+    "max": 20.616
+   },
+   "loader": {
+    "opens": 2,
+    "open_failures": 0,
+    "closes": 0,
+    "sessions": 4401,
+    "searches": 4401,
+    "errors": {},
+    "sha256_computed": 2,
+    "cache": {
+     "hits": 0,
+     "misses": 5763,
+     "loads": 5763,
+     "shared_loads": 0,
+     "evictions": 0,
+     "uncached": 5763,
+     "load_failures": 0,
+     "entries": 0,
+     "used_bytes": 0,
+     "peak_bytes": 0,
+     "capacity_bytes": 0,
+     "hit_rate": 0.0
+    },
+    "transient": {
+     "used_bytes": 0,
+     "peak_bytes": 11297813,
+     "total_bytes": 58720256,
+     "timeouts": 0,
+     "refused": 0
+    },
+    "connections": {
+     "open": 2,
+     "peak": 2,
+     "opened": 4,
+     "timeouts": 0
+    },
+    "search_slots": {
+     "peak": 1,
+     "timeouts": 0
+    },
+    "open_slots": {
+     "peak": 1,
+     "timeouts": 0
+    },
+    "handles": 2
+   }
+  },
+  "after_requests": {
+   "transient_used": 0,
+   "handle_refs": [
+    0,
+    0
+   ],
+   "resolver_reserved": 0,
+   "pinned": 0
+  },
+  "after_close": {
+   "handles": 0,
+   "connections_open": 0
+  },
+  "service_start_s": 5.101,
+  "reference_start_s": 4.081,
+  "parallel": {
+   "threads": 8,
+   "points": 8000,
+   "answers": {
+    "same": 8000
+   },
+   "error_rate": 0.0,
+   "seconds": 16.16
+  },
+  "transient": {
+   "used_bytes": 0,
+   "peak_bytes": 48285017,
+   "total_bytes": 58720256,
+   "timeouts": 0,
+   "refused": 0
+  },
+  "cache": {
+   "hits": 88876,
+   "misses": 45410,
+   "loads": 44970,
+   "shared_loads": 436,
+   "evictions": 33786,
+   "uncached": 11123,
+   "load_failures": 0,
+   "entries": 61,
+   "used_bytes": 15340424,
+   "peak_bytes": 16777216,
+   "capacity_bytes": 16777216,
+   "hit_rate": 0.6618
+  },
+  "rss_mib": {
+   "start": 51.0,
+   "after_service_start": 51.4,
+   "after_points": 253.6,
+   "after_reference_start": 510.1,
+   "after_sequential": 819.9,
+   "after_parallel": 891.3,
+   "end": 891.3
+  },
+  "differences_sample": [
+   {
+    "kind": "edge_vertex",
+    "lon": 139.742056226,
+    "lat": 35.698922171,
+    "class": "o14_source_micro_gap",
+    "service": {
+     "status": "unknown",
+     "region_state": "region_boundary"
+    },
+    "reference": {
+     "status": "unknown",
+     "region_state": "inside"
+    },
+    "relations": [
+     [
+      "local-a31a-2025-13",
+      "boundary"
+     ],
+     [
+      "local-a31a-2025-83",
+      "boundary"
+     ]
+    ],
+    "reference_relations": [
+     [
+      "local-a31a-2025-13",
+      "inside"
+     ],
+     [
+      "local-a31a-2025-83",
+      "inside"
+     ]
+    ],
+    "missing": []
+   },
+   {
+    "kind": "edge_5.0m",
+    "lon": 139.74190546058227,
+    "lat": 35.698665980135054,
+    "class": "o14_source_micro_gap",
+    "service": {
+     "status": "unknown",
+     "region_state": "region_boundary"
+    },
+    "reference": {
+     "status": "unknown",
+     "region_state": "inside"
+    },
+    "relations": [
+     [
+      "local-a31a-2025-13",
+      "boundary"
+     ],
+     [
+      "local-a31a-2025-83",
+      "boundary"
+     ]
+    ],
+    "reference_relations": [
+     [
+      "local-a31a-2025-13",
+      "inside"
+     ],
+     [
+      "local-a31a-2025-83",
+      "inside"
+     ]
+    ],
+    "missing": []
+   },
+   {
+    "kind": "edge_5.0m",
+    "lon": 139.74182115441775,
+    "lat": 35.698724136864946,
+    "class": "o14_source_micro_gap",
+    "service": {
+     "status": "unknown",
+     "region_state": "region_boundary"
+    },
+    "reference": {
+     "status": "unknown",
+     "region_state": "inside"
+    },
+    "relations": [
+     [
+      "local-a31a-2025-13",
+      "boundary"
+     ],
+     [
+      "local-a31a-2025-83",
+      "boundary"
+     ]
+    ],
+    "reference_relations": [
+     [
+      "local-a31a-2025-13",
+      "inside"
+     ],
+     [
+      "local-a31a-2025-83",
+      "inside"
+     ]
+    ],
+    "missing": []
+   },
+   {
+    "kind": "edge_9.9m",
+    "lon": 139.74194677060288,
+    "lat": 35.6986374833374,
+    "class": "o14_source_micro_gap",
+    "service": {
+     "status": "unknown",
+     "region_state": "region_boundary"
+    },
+    "reference": {
+     "status": "unknown",
+     "region_state": "inside"
+    },
+    "relations": [
+     [
+      "local-a31a-2025-13",
+      "boundary"
+     ],
+     [
+      "local-a31a-2025-83",
+      "boundary"
+     ]
+    ],
+    "reference_relations": [
+     [
+      "local-a31a-2025-13",
+      "inside"
+     ],
+     [
+      "local-a31a-2025-83",
+      "inside"
+     ]
+    ],
+    "missing": []
+   },
+   {
+    "kind": "edge_9.9m",
+    "lon": 139.74177984439714,
+    "lat": 35.6987526336626,
+    "class": "o14_source_micro_gap",
+    "service": {
+     "status": "unknown",
+     "region_state": "region_boundary"
+    },
+    "reference": {
+     "status": "unknown",
+     "region_state": "inside"
+    },
+    "relations": [
+     [
+      "local-a31a-2025-13",
+      "boundary"
+     ],
+     [
+      "local-a31a-2025-83",
+      "boundary"
+     ]
+    ],
+    "reference_relations": [
+     [
+      "local-a31a-2025-13",
+      "inside"
+     ],
+     [
+      "local-a31a-2025-83",
+      "inside"
+     ]
+    ],
+    "missing": []
+   },
+   {
+    "kind": "edge_10.1m",
+    "lon": 139.74194845672616,
+    "lat": 35.6986363202028,
+    "class": "o14_source_micro_gap",
+    "service": {
+     "status": "unknown",
+     "region_state": "region_boundary"
+    },
+    "reference": {
+     "status": "unknown",
+     "region_state": "inside"
+    },
+    "relations": [
+     [
+      "local-a31a-2025-13",
+      "boundary"
+     ],
+     [
+      "local-a31a-2025-83",
+      "boundary"
+     ]
+    ],
+    "reference_relations": [
+     [
+      "local-a31a-2025-13",
+      "inside"
+     ],
+     [
+      "local-a31a-2025-83",
+      "inside"
+     ]
+    ],
+    "missing": []
+   },
+   {
+    "kind": "edge_10.1m",
+    "lon": 139.74177815827386,
+    "lat": 35.6987537967972,
+    "class": "o14_source_micro_gap",
+    "service": {
+     "status": "unknown",
+     "region_state": "region_boundary"
+    },
+    "reference": {
+     "status": "unknown",
+     "region_state": "inside"
+    },
+    "relations": [
+     [
+      "local-a31a-2025-13",
+      "boundary"
+     ],
+     [
+      "local-a31a-2025-83",
+      "boundary"
+     ]
+    ],
+    "reference_relations": [
+     [
+      "local-a31a-2025-13",
+      "inside"
+     ],
+     [
+      "local-a31a-2025-83",
+      "inside"
+     ]
+    ],
+    "missing": []
+   },
+   {
+    "kind": "micro_gap_0.0m",
+    "lon": 139.73069239074556,
+    "lat": 35.68778599696121,
+    "class": "o14_source_micro_gap",
+    "service": {
+     "status": "unknown",
+     "region_state": "region_boundary"
+    },
+    "reference": {
+     "status": "unknown",
+     "region_state": "inside"
+    },
+    "relations": [
+     [
+      "local-a31a-2025-13",
+      "boundary"
+     ],
+     [
+      "local-a31a-2025-83",
+      "boundary"
+     ]
+    ],
+    "reference_relations": [
+     [
+      "local-a31a-2025-13",
+      "inside"
+     ],
+     [
+      "local-a31a-2025-83",
+      "inside"
+     ]
+    ],
+    "missing": []
+   },
+   {
+    "kind": "micro_gap_5.0m",
+    "lon": 139.73074769131392,
+    "lat": 35.68778599696121,
+    "class": "o14_source_micro_gap",
+    "service": {
+     "status": "unknown",
+     "region_state": "region_boundary"
+    },
+    "reference": {
+     "status": "unknown",
+     "region_state": "inside"
+    },
+    "relations": [
+     [
+      "local-a31a-2025-13",
+      "boundary"
+     ],
+     [
+      "local-a31a-2025-83",
+      "boundary"
+     ]
+    ],
+    "reference_relations": [
+     [
+      "local-a31a-2025-13",
+      "inside"
+     ],
+     [
+      "local-a31a-2025-83",
+      "inside"
+     ]
+    ],
+    "missing": []
+   },
+   {
+    "kind": "micro_gap_9.9m",
+    "lon": 139.7308018858709,
+    "lat": 35.68778599696121,
+    "class": "o14_source_micro_gap",
+    "service": {
+     "status": "available",
+     "region_state": "region_boundary"
+    },
+    "reference": {
+     "status": "available",
+     "region_state": "inside"
+    },
+    "relations": [
+     [
+      "local-a31a-2025-13",
+      "boundary"
+     ],
+     [
+      "local-a31a-2025-83",
+      "boundary"
+     ]
+    ],
+    "reference_relations": [
+     [
+      "local-a31a-2025-13",
+      "inside"
+     ],
+     [
+      "local-a31a-2025-83",
+      "inside"
+     ]
+    ],
+    "missing": []
+   },
+   {
+    "kind": "micro_gap_10.1m",
+    "lon": 139.73080409789364,
+    "lat": 35.68778599696121,
+    "class": "o14_source_micro_gap",
+    "service": {
+     "status": "available",
+     "region_state": "region_boundary"
+    },
+    "reference": {
+     "status": "available",
+     "region_state": "inside"
+    },
+    "relations": [
+     [
+      "local-a31a-2025-13",
+      "boundary"
+     ],
+     [
+      "local-a31a-2025-83",
+      "boundary"
+     ]
+    ],
+    "reference_relations": [
+     [
+      "local-a31a-2025-13",
+      "inside"
+     ],
+     [
+      "local-a31a-2025-83",
+      "inside"
+     ]
+    ],
+    "missing": []
+   },
+   {
+    "kind": "micro_gap_0.0m",
+    "lon": 139.73136931957956,
+    "lat": 35.689386397670496,
+    "class": "o14_source_micro_gap",
+    "service": {
+     "status": "unknown",
+     "region_state": "region_boundary"
+    },
+    "reference": {
+     "status": "unknown",
+     "region_state": "inside"
+    },
+    "relations": [
+     [
+      "local-a31a-2025-13",
+      "boundary"
+     ],
+     [
+      "local-a31a-2025-83",
+      "boundary"
+     ]
+    ],
+    "reference_relations": [
+     [
+      "local-a31a-2025-13",
+      "inside"
+     ],
+     [
+      "local-a31a-2025-83",
+      "inside"
+     ]
+    ],
+    "missing": []
+   },
+   {
+    "kind": "micro_gap_5.0m",
+    "lon": 139.73142462125742,
+    "lat": 35.689386397670496,
+    "class": "o14_source_micro_gap",
+    "service": {
+     "status": "available",
+     "region_state": "region_boundary"
+    },
+    "reference": {
+     "status": "available",
+     "region_state": "inside"
+    },
+    "relations": [
+     [
+      "local-a31a-2025-13",
+      "boundary"
+     ],
+     [
+      "local-a31a-2025-83",
+      "boundary"
+     ]
+    ],
+    "reference_relations": [
+     [
+      "local-a31a-2025-13",
+      "inside"
+     ],
+     [
+      "local-a31a-2025-83",
+      "inside"
+     ]
+    ],
+    "missing": []
+   },
+   {
+    "kind": "micro_gap_9.9m",
+    "lon": 139.73147881690173,
+    "lat": 35.689386397670496,
+    "class": "o14_source_micro_gap",
+    "service": {
+     "status": "available",
+     "region_state": "region_boundary"
+    },
+    "reference": {
+     "status": "available",
+     "region_state": "inside"
+    },
+    "relations": [
+     [
+      "local-a31a-2025-13",
+      "boundary"
+     ],
+     [
+      "local-a31a-2025-83",
+      "boundary"
+     ]
+    ],
+    "reference_relations": [
+     [
+      "local-a31a-2025-13",
+      "inside"
+     ],
+     [
+      "local-a31a-2025-83",
+      "inside"
+     ]
+    ],
+    "missing": []
+   },
+   {
+    "kind": "micro_gap_10.1m",
+    "lon": 139.73148102896883,
+    "lat": 35.689386397670496,
+    "class": "o14_source_micro_gap",
+    "service": {
+     "status": "available",
+     "region_state": "region_boundary"
+    },
+    "reference": {
+     "status": "available",
+     "region_state": "inside"
+    },
+    "relations": [
+     [
+      "local-a31a-2025-13",
+      "boundary"
+     ],
+     [
+      "local-a31a-2025-83",
+      "boundary"
+     ]
+    ],
+    "reference_relations": [
+     [
+      "local-a31a-2025-13",
+      "inside"
+     ],
+     [
+      "local-a31a-2025-83",
+      "inside"
+     ]
+    ],
+    "missing": []
+   },
+   {
+    "kind": "micro_gap_0.0m",
+    "lon": 139.73396505729895,
+    "lat": 35.69094783032624,
+    "class": "o14_source_micro_gap",
+    "service": {
+     "status": "unknown",
+     "region_state": "region_boundary"
+    },
+    "reference": {
+     "status": "unknown",
+     "region_state": "inside"
+    },
+    "relations": [
+     [
+      "local-a31a-2025-13",
+      "boundary"
+     ],
+     [
+      "local-a31a-2025-83",
+      "boundary"
+     ]
+    ],
+    "reference_relations": [
+     [
+      "local-a31a-2025-13",
+      "inside"
+     ],
+     [
+      "local-a31a-2025-83",
+      "inside"
+     ]
+    ],
+    "missing": []
+   },
+   {
+    "kind": "micro_gap_5.0m",
+    "lon": 139.7340203600594,
+    "lat": 35.69094783032624,
+    "class": "o14_source_micro_gap",
+    "service": {
+     "status": "unknown",
+     "region_state": "region_boundary"
+    },
+    "reference": {
+     "status": "unknown",
+     "region_state": "inside"
+    },
+    "relations": [
+     [
+      "local-a31a-2025-13",
+      "boundary"
+     ],
+     [
+      "local-a31a-2025-83",
+      "boundary"
+     ]
+    ],
+    "reference_relations": [
+     [
+      "local-a31a-2025-13",
+      "inside"
+     ],
+     [
+      "local-a31a-2025-83",
+      "inside"
+     ]
+    ],
+    "missing": []
+   },
+   {
+    "kind": "micro_gap_9.9m",
+    "lon": 139.7340745567646,
+    "lat": 35.69094783032624,
+    "class": "o14_source_micro_gap",
+    "service": {
+     "status": "unknown",
+     "region_state": "region_boundary"
+    },
+    "reference": {
+     "status": "unknown",
+     "region_state": "inside"
+    },
+    "relations": [
+     [
+      "local-a31a-2025-13",
+      "boundary"
+     ],
+     [
+      "local-a31a-2025-83",
+      "boundary"
+     ]
+    ],
+    "reference_relations": [
+     [
+      "local-a31a-2025-13",
+      "inside"
+     ],
+     [
+      "local-a31a-2025-83",
+      "inside"
+     ]
+    ],
+    "missing": []
+   },
+   {
+    "kind": "micro_gap_10.1m",
+    "lon": 139.734076768875,
+    "lat": 35.69094783032624,
+    "class": "o14_source_micro_gap",
+    "service": {
+     "status": "unknown",
+     "region_state": "region_boundary"
+    },
+    "reference": {
+     "status": "unknown",
+     "region_state": "inside"
+    },
+    "relations": [
+     [
+      "local-a31a-2025-13",
+      "boundary"
+     ],
+     [
+      "local-a31a-2025-83",
+      "boundary"
+     ]
+    ],
+    "reference_relations": [
+     [
+      "local-a31a-2025-13",
+      "inside"
+     ],
+     [
+      "local-a31a-2025-83",
+      "inside"
+     ]
+    ],
+    "missing": []
+   },
+   {
+    "kind": "micro_gap_0.0m",
+    "lon": 139.73434150594076,
+    "lat": 35.69118698855237,
+    "class": "o14_source_micro_gap",
+    "service": {
+     "status": "unknown",
+     "region_state": "region_boundary"
+    },
+    "reference": {
+     "status": "unknown",
+     "region_state": "inside"
+    },
+    "relations": [
+     [
+      "local-a31a-2025-13",
+      "boundary"
+     ],
+     [
+      "local-a31a-2025-83",
+      "boundary"
+     ]
+    ],
+    "reference_relations": [
+     [
+      "local-a31a-2025-13",
+      "inside"
+     ],
+     [
+      "local-a31a-2025-83",
+      "inside"
+     ]
+    ],
+    "missing": []
+   }
+  ]
+ },
+ "service vs v0.1 reference, scope service-region, sample settings": {
+  "points": 74045,
+  "statuses": {
+   "unknown": 43736,
+   "not_available": 17045,
+   "no_match": 3573,
+   "available": 9690
+  },
+  "checks": {
+   "PROVIDER_ERROR:FloodLookupError": 1,
+   "section_differs:o14_source_micro_gap": 78,
+   "section_equal": 73966
+  },
+  "failed": [
+   "PROVIDER_ERROR:FloodLookupError"
+  ],
+  "lookup_ms": {
+   "service": {
+    "boundary": {
+     "n": 60904,
+     "median": 1.307,
+     "p95": 17.551,
+     "p99": 82.396,
+     "max": 776.601
+    },
+    "other": {
+     "n": 13140,
+     "median": 1.082,
+     "p95": 10.992,
+     "p99": 17.055,
+     "max": 61.082
+    }
+   },
+   "reference": {
+    "n": 74044,
+    "median": 0.043,
+    "p95": 0.267,
+    "p99": 0.536,
+    "max": 50.622
+   }
+  },
+  "cache_off": {
+   "points": 5000,
+   "errors": 0,
+   "lookup_ms": {
+    "n": 5000,
+    "median": 1.19,
+    "p95": 5.026,
+    "p99": 7.639,
+    "max": 18.483
+   },
+   "loader": {
+    "opens": 2,
+    "open_failures": 0,
+    "closes": 0,
+    "sessions": 4401,
+    "searches": 4401,
+    "errors": {},
+    "sha256_computed": 2,
+    "cache": {
+     "hits": 0,
+     "misses": 5755,
+     "loads": 5755,
+     "shared_loads": 0,
+     "evictions": 0,
+     "uncached": 5755,
+     "load_failures": 0,
+     "entries": 0,
+     "used_bytes": 0,
+     "peak_bytes": 0,
+     "capacity_bytes": 0,
+     "hit_rate": 0.0
+    },
+    "transient": {
+     "used_bytes": 0,
+     "peak_bytes": 11297813,
+     "total_bytes": 58720256,
+     "timeouts": 0,
+     "refused": 0
+    },
+    "connections": {
+     "open": 2,
+     "peak": 2,
+     "opened": 4,
+     "timeouts": 0
+    },
+    "search_slots": {
+     "peak": 1,
+     "timeouts": 0
+    },
+    "open_slots": {
+     "peak": 1,
+     "timeouts": 0
+    },
+    "handles": 2
+   }
+  },
+  "after_requests": {
+   "transient_used": 0,
+   "handle_refs": [
+    0,
+    0
+   ],
+   "resolver_reserved": 0,
+   "pinned": 0
+  },
+  "after_close": {
+   "handles": 0,
+   "connections_open": 0
+  },
+  "service_start_s": 1.424,
+  "reference_start_s": 4.94,
+  "parallel": {
+   "threads": 8,
+   "points": 8000,
+   "answers": {
+    "same": 8000
+   },
+   "error_rate": 0.0,
+   "seconds": 11.68
+  },
+  "transient": {
+   "used_bytes": 0,
+   "peak_bytes": 50098273,
+   "total_bytes": 58720256,
+   "timeouts": 0,
+   "refused": 0
+  },
+  "cache": {
+   "hits": 88848,
+   "misses": 45364,
+   "loads": 44865,
+   "shared_loads": 486,
+   "evictions": 33930,
+   "uncached": 10874,
+   "load_failures": 0,
+   "entries": 61,
+   "used_bytes": 15895200,
+   "peak_bytes": 16777216,
+   "capacity_bytes": 16777216,
+   "hit_rate": 0.662
+  },
+  "rss_mib": {
+   "start": 51.0,
+   "after_service_start": 51.4,
+   "after_points": 253.6,
+   "after_reference_start": 509.5,
+   "after_sequential": 819.9,
+   "after_parallel": 896.1,
+   "end": 896.1
+  },
+  "differences_sample": [
+   {
+    "kind": "edge_vertex",
+    "lon": 139.742056226,
+    "lat": 35.698922171,
+    "class": "o14_source_micro_gap",
+    "service": {
+     "status": "unknown",
+     "region_state": "region_boundary"
+    },
+    "reference": {
+     "status": "unknown",
+     "region_state": "inside"
+    },
+    "relations": [
+     [
+      "local-a31a-2025-13",
+      "boundary"
+     ],
+     [
+      "local-a31a-2025-83",
+      "boundary"
+     ]
+    ],
+    "reference_relations": [
+     [
+      "local-a31a-2025-13",
+      "inside"
+     ],
+     [
+      "local-a31a-2025-83",
+      "inside"
+     ]
+    ],
+    "missing": []
+   },
+   {
+    "kind": "edge_5.0m",
+    "lon": 139.74190546058227,
+    "lat": 35.698665980135054,
+    "class": "o14_source_micro_gap",
+    "service": {
+     "status": "unknown",
+     "region_state": "region_boundary"
+    },
+    "reference": {
+     "status": "unknown",
+     "region_state": "inside"
+    },
+    "relations": [
+     [
+      "local-a31a-2025-13",
+      "boundary"
+     ],
+     [
+      "local-a31a-2025-83",
+      "boundary"
+     ]
+    ],
+    "reference_relations": [
+     [
+      "local-a31a-2025-13",
+      "inside"
+     ],
+     [
+      "local-a31a-2025-83",
+      "inside"
+     ]
+    ],
+    "missing": []
+   },
+   {
+    "kind": "edge_5.0m",
+    "lon": 139.74182115441775,
+    "lat": 35.698724136864946,
+    "class": "o14_source_micro_gap",
+    "service": {
+     "status": "unknown",
+     "region_state": "region_boundary"
+    },
+    "reference": {
+     "status": "unknown",
+     "region_state": "inside"
+    },
+    "relations": [
+     [
+      "local-a31a-2025-13",
+      "boundary"
+     ],
+     [
+      "local-a31a-2025-83",
+      "boundary"
+     ]
+    ],
+    "reference_relations": [
+     [
+      "local-a31a-2025-13",
+      "inside"
+     ],
+     [
+      "local-a31a-2025-83",
+      "inside"
+     ]
+    ],
+    "missing": []
+   },
+   {
+    "kind": "edge_9.9m",
+    "lon": 139.74194677060288,
+    "lat": 35.6986374833374,
+    "class": "o14_source_micro_gap",
+    "service": {
+     "status": "unknown",
+     "region_state": "region_boundary"
+    },
+    "reference": {
+     "status": "unknown",
+     "region_state": "inside"
+    },
+    "relations": [
+     [
+      "local-a31a-2025-13",
+      "boundary"
+     ],
+     [
+      "local-a31a-2025-83",
+      "boundary"
+     ]
+    ],
+    "reference_relations": [
+     [
+      "local-a31a-2025-13",
+      "inside"
+     ],
+     [
+      "local-a31a-2025-83",
+      "inside"
+     ]
+    ],
+    "missing": []
+   },
+   {
+    "kind": "edge_9.9m",
+    "lon": 139.74177984439714,
+    "lat": 35.6987526336626,
+    "class": "o14_source_micro_gap",
+    "service": {
+     "status": "unknown",
+     "region_state": "region_boundary"
+    },
+    "reference": {
+     "status": "unknown",
+     "region_state": "inside"
+    },
+    "relations": [
+     [
+      "local-a31a-2025-13",
+      "boundary"
+     ],
+     [
+      "local-a31a-2025-83",
+      "boundary"
+     ]
+    ],
+    "reference_relations": [
+     [
+      "local-a31a-2025-13",
+      "inside"
+     ],
+     [
+      "local-a31a-2025-83",
+      "inside"
+     ]
+    ],
+    "missing": []
+   },
+   {
+    "kind": "edge_10.1m",
+    "lon": 139.74194845672616,
+    "lat": 35.6986363202028,
+    "class": "o14_source_micro_gap",
+    "service": {
+     "status": "unknown",
+     "region_state": "region_boundary"
+    },
+    "reference": {
+     "status": "unknown",
+     "region_state": "inside"
+    },
+    "relations": [
+     [
+      "local-a31a-2025-13",
+      "boundary"
+     ],
+     [
+      "local-a31a-2025-83",
+      "boundary"
+     ]
+    ],
+    "reference_relations": [
+     [
+      "local-a31a-2025-13",
+      "inside"
+     ],
+     [
+      "local-a31a-2025-83",
+      "inside"
+     ]
+    ],
+    "missing": []
+   },
+   {
+    "kind": "edge_10.1m",
+    "lon": 139.74177815827386,
+    "lat": 35.6987537967972,
+    "class": "o14_source_micro_gap",
+    "service": {
+     "status": "unknown",
+     "region_state": "region_boundary"
+    },
+    "reference": {
+     "status": "unknown",
+     "region_state": "inside"
+    },
+    "relations": [
+     [
+      "local-a31a-2025-13",
+      "boundary"
+     ],
+     [
+      "local-a31a-2025-83",
+      "boundary"
+     ]
+    ],
+    "reference_relations": [
+     [
+      "local-a31a-2025-13",
+      "inside"
+     ],
+     [
+      "local-a31a-2025-83",
+      "inside"
+     ]
+    ],
+    "missing": []
+   },
+   {
+    "kind": "edge_5.0m",
+    "lon": 142.14274194051922,
+    "lat": 26.677136086696873,
+    "class": "PROVIDER_ERROR"
+   },
+   {
+    "kind": "micro_gap_0.0m",
+    "lon": 139.73069239074556,
+    "lat": 35.68778599696121,
+    "class": "o14_source_micro_gap",
+    "service": {
+     "status": "unknown",
+     "region_state": "region_boundary"
+    },
+    "reference": {
+     "status": "unknown",
+     "region_state": "inside"
+    },
+    "relations": [
+     [
+      "local-a31a-2025-13",
+      "boundary"
+     ],
+     [
+      "local-a31a-2025-83",
+      "boundary"
+     ]
+    ],
+    "reference_relations": [
+     [
+      "local-a31a-2025-13",
+      "inside"
+     ],
+     [
+      "local-a31a-2025-83",
+      "inside"
+     ]
+    ],
+    "missing": []
+   },
+   {
+    "kind": "micro_gap_5.0m",
+    "lon": 139.73074769131392,
+    "lat": 35.68778599696121,
+    "class": "o14_source_micro_gap",
+    "service": {
+     "status": "unknown",
+     "region_state": "region_boundary"
+    },
+    "reference": {
+     "status": "unknown",
+     "region_state": "inside"
+    },
+    "relations": [
+     [
+      "local-a31a-2025-13",
+      "boundary"
+     ],
+     [
+      "local-a31a-2025-83",
+      "boundary"
+     ]
+    ],
+    "reference_relations": [
+     [
+      "local-a31a-2025-13",
+      "inside"
+     ],
+     [
+      "local-a31a-2025-83",
+      "inside"
+     ]
+    ],
+    "missing": []
+   },
+   {
+    "kind": "micro_gap_9.9m",
+    "lon": 139.7308018858709,
+    "lat": 35.68778599696121,
+    "class": "o14_source_micro_gap",
+    "service": {
+     "status": "available",
+     "region_state": "region_boundary"
+    },
+    "reference": {
+     "status": "available",
+     "region_state": "inside"
+    },
+    "relations": [
+     [
+      "local-a31a-2025-13",
+      "boundary"
+     ],
+     [
+      "local-a31a-2025-83",
+      "boundary"
+     ]
+    ],
+    "reference_relations": [
+     [
+      "local-a31a-2025-13",
+      "inside"
+     ],
+     [
+      "local-a31a-2025-83",
+      "inside"
+     ]
+    ],
+    "missing": []
+   },
+   {
+    "kind": "micro_gap_10.1m",
+    "lon": 139.73080409789364,
+    "lat": 35.68778599696121,
+    "class": "o14_source_micro_gap",
+    "service": {
+     "status": "available",
+     "region_state": "region_boundary"
+    },
+    "reference": {
+     "status": "available",
+     "region_state": "inside"
+    },
+    "relations": [
+     [
+      "local-a31a-2025-13",
+      "boundary"
+     ],
+     [
+      "local-a31a-2025-83",
+      "boundary"
+     ]
+    ],
+    "reference_relations": [
+     [
+      "local-a31a-2025-13",
+      "inside"
+     ],
+     [
+      "local-a31a-2025-83",
+      "inside"
+     ]
+    ],
+    "missing": []
+   },
+   {
+    "kind": "micro_gap_0.0m",
+    "lon": 139.73136931957956,
+    "lat": 35.689386397670496,
+    "class": "o14_source_micro_gap",
+    "service": {
+     "status": "unknown",
+     "region_state": "region_boundary"
+    },
+    "reference": {
+     "status": "unknown",
+     "region_state": "inside"
+    },
+    "relations": [
+     [
+      "local-a31a-2025-13",
+      "boundary"
+     ],
+     [
+      "local-a31a-2025-83",
+      "boundary"
+     ]
+    ],
+    "reference_relations": [
+     [
+      "local-a31a-2025-13",
+      "inside"
+     ],
+     [
+      "local-a31a-2025-83",
+      "inside"
+     ]
+    ],
+    "missing": []
+   },
+   {
+    "kind": "micro_gap_5.0m",
+    "lon": 139.73142462125742,
+    "lat": 35.689386397670496,
+    "class": "o14_source_micro_gap",
+    "service": {
+     "status": "available",
+     "region_state": "region_boundary"
+    },
+    "reference": {
+     "status": "available",
+     "region_state": "inside"
+    },
+    "relations": [
+     [
+      "local-a31a-2025-13",
+      "boundary"
+     ],
+     [
+      "local-a31a-2025-83",
+      "boundary"
+     ]
+    ],
+    "reference_relations": [
+     [
+      "local-a31a-2025-13",
+      "inside"
+     ],
+     [
+      "local-a31a-2025-83",
+      "inside"
+     ]
+    ],
+    "missing": []
+   },
+   {
+    "kind": "micro_gap_9.9m",
+    "lon": 139.73147881690173,
+    "lat": 35.689386397670496,
+    "class": "o14_source_micro_gap",
+    "service": {
+     "status": "available",
+     "region_state": "region_boundary"
+    },
+    "reference": {
+     "status": "available",
+     "region_state": "inside"
+    },
+    "relations": [
+     [
+      "local-a31a-2025-13",
+      "boundary"
+     ],
+     [
+      "local-a31a-2025-83",
+      "boundary"
+     ]
+    ],
+    "reference_relations": [
+     [
+      "local-a31a-2025-13",
+      "inside"
+     ],
+     [
+      "local-a31a-2025-83",
+      "inside"
+     ]
+    ],
+    "missing": []
+   },
+   {
+    "kind": "micro_gap_10.1m",
+    "lon": 139.73148102896883,
+    "lat": 35.689386397670496,
+    "class": "o14_source_micro_gap",
+    "service": {
+     "status": "available",
+     "region_state": "region_boundary"
+    },
+    "reference": {
+     "status": "available",
+     "region_state": "inside"
+    },
+    "relations": [
+     [
+      "local-a31a-2025-13",
+      "boundary"
+     ],
+     [
+      "local-a31a-2025-83",
+      "boundary"
+     ]
+    ],
+    "reference_relations": [
+     [
+      "local-a31a-2025-13",
+      "inside"
+     ],
+     [
+      "local-a31a-2025-83",
+      "inside"
+     ]
+    ],
+    "missing": []
+   },
+   {
+    "kind": "micro_gap_0.0m",
+    "lon": 139.73396505729895,
+    "lat": 35.69094783032624,
+    "class": "o14_source_micro_gap",
+    "service": {
+     "status": "unknown",
+     "region_state": "region_boundary"
+    },
+    "reference": {
+     "status": "unknown",
+     "region_state": "inside"
+    },
+    "relations": [
+     [
+      "local-a31a-2025-13",
+      "boundary"
+     ],
+     [
+      "local-a31a-2025-83",
+      "boundary"
+     ]
+    ],
+    "reference_relations": [
+     [
+      "local-a31a-2025-13",
+      "inside"
+     ],
+     [
+      "local-a31a-2025-83",
+      "inside"
+     ]
+    ],
+    "missing": []
+   },
+   {
+    "kind": "micro_gap_5.0m",
+    "lon": 139.7340203600594,
+    "lat": 35.69094783032624,
+    "class": "o14_source_micro_gap",
+    "service": {
+     "status": "unknown",
+     "region_state": "region_boundary"
+    },
+    "reference": {
+     "status": "unknown",
+     "region_state": "inside"
+    },
+    "relations": [
+     [
+      "local-a31a-2025-13",
+      "boundary"
+     ],
+     [
+      "local-a31a-2025-83",
+      "boundary"
+     ]
+    ],
+    "reference_relations": [
+     [
+      "local-a31a-2025-13",
+      "inside"
+     ],
+     [
+      "local-a31a-2025-83",
+      "inside"
+     ]
+    ],
+    "missing": []
+   },
+   {
+    "kind": "micro_gap_9.9m",
+    "lon": 139.7340745567646,
+    "lat": 35.69094783032624,
+    "class": "o14_source_micro_gap",
+    "service": {
+     "status": "unknown",
+     "region_state": "region_boundary"
+    },
+    "reference": {
+     "status": "unknown",
+     "region_state": "inside"
+    },
+    "relations": [
+     [
+      "local-a31a-2025-13",
+      "boundary"
+     ],
+     [
+      "local-a31a-2025-83",
+      "boundary"
+     ]
+    ],
+    "reference_relations": [
+     [
+      "local-a31a-2025-13",
+      "inside"
+     ],
+     [
+      "local-a31a-2025-83",
+      "inside"
+     ]
+    ],
+    "missing": []
+   },
+   {
+    "kind": "micro_gap_10.1m",
+    "lon": 139.734076768875,
+    "lat": 35.69094783032624,
+    "class": "o14_source_micro_gap",
+    "service": {
+     "status": "unknown",
+     "region_state": "region_boundary"
+    },
+    "reference": {
+     "status": "unknown",
+     "region_state": "inside"
+    },
+    "relations": [
+     [
+      "local-a31a-2025-13",
+      "boundary"
+     ],
+     [
+      "local-a31a-2025-83",
+      "boundary"
+     ]
+    ],
+    "reference_relations": [
+     [
+      "local-a31a-2025-13",
+      "inside"
+     ],
+     [
+      "local-a31a-2025-83",
+      "inside"
+     ]
+    ],
+    "missing": []
+   }
+  ]
+ },
+ "single non-reproducible error (service-region run)": {
+  "point": [
+   26.677136086696873,
+   142.14274194051922
+  ],
+  "kind": "edge_5.0m",
+  "retried": "3 x ok"
+ },
+ "tsunami regression after the CommonBase refactor (40 MiB C_admin sample of 4-N.5)": {
+  "points": 60905,
+  "statuses": {
+   "available": 6090,
+   "unknown": 33314,
+   "not_available": 15382,
+   "no_match": 6119
+  },
+  "checks": {
+   "section_differs:o14_source_micro_gap": 71,
+   "section_equal": 60834
+  },
+  "failed": [],
+  "lookup_ms": {
+   "service": {
+    "other": {
+     "n": 1500,
+     "median": 1.294,
+     "p95": 2.702,
+     "p99": 52.138,
+     "max": 93.554
+    },
+    "boundary": {
+     "n": 59405,
+     "median": 0.723,
+     "p95": 10.629,
+     "p99": 47.29,
+     "max": 89.242
+    }
+   },
+   "reference": {
+    "n": 60905,
+    "median": 0.021,
+    "p95": 0.045,
+    "p99": 0.065,
+    "max": 27.144
+   }
+  },
+  "cache_off": {
+   "points": 5000,
+   "errors": 0,
+   "lookup_ms": {
+    "n": 5000,
+    "median": 1.017,
+    "p95": 2.495,
+    "p99": 38.961,
+    "max": 80.93
+   },
+   "loader": {
+    "opens": 1,
+    "open_failures": 0,
+    "closes": 0,
+    "sessions": 4754,
+    "searches": 4754,
+    "errors": {},
+    "sha256_computed": 1,
+    "cache": {
+     "hits": 0,
+     "misses": 5898,
+     "loads": 5898,
+     "shared_loads": 0,
+     "evictions": 0,
+     "uncached": 5898,
+     "load_failures": 0,
+     "entries": 0,
+     "used_bytes": 0,
+     "peak_bytes": 0,
+     "capacity_bytes": 0,
+     "hit_rate": 0.0
+    },
+    "transient": {
+     "used_bytes": 0,
+     "peak_bytes": 160250,
+     "total_bytes": 25165824,
+     "timeouts": 0,
+     "refused": 0
+    },
+    "connections": {
+     "open": 1,
+     "peak": 1,
+     "opened": 2,
+     "timeouts": 0
+    },
+    "search_slots": {
+     "peak": 1,
+     "timeouts": 0
+    },
+    "open_slots": {
+     "peak": 1,
+     "timeouts": 0
+    },
+    "handles": 1
+   }
+  },
+  "after_requests": {
+   "transient_used": 0,
+   "handle_refs": [
+    0
+   ],
+   "resolver_reserved": 0,
+   "pinned": 0
+  },
+  "after_close": {
+   "handles": 0,
+   "connections_open": 0
+  },
+  "service_start_s": 0.083,
+  "reference_start_s": 1.681,
+  "parallel": {
+   "threads": 8,
+   "points": 8000,
+   "answers": {
+    "same": 8000
+   },
+   "error_rate": 0.0,
+   "seconds": 12.46
+  },
+  "transient": {
+   "used_bytes": 0,
+   "peak_bytes": 426668,
+   "total_bytes": 25165824,
+   "timeouts": 0,
+   "refused": 0
+  },
+  "cache": {
+   "hits": 14619,
+   "misses": 4522,
+   "loads": 4522,
+   "shared_loads": 0,
+   "evictions": 0,
+   "uncached": 0,
+   "load_failures": 0,
+   "entries": 4522,
+   "used_bytes": 7583968,
+   "peak_bytes": 7583968,
+   "capacity_bytes": 16777216,
+   "hit_rate": 0.7638
+  },
+  "rss_mib": {
+   "start": 51.0,
+   "after_service_start": 51.4,
+   "after_points": 209.4,
+   "after_reference_start": 275.7,
+   "after_sequential": 324.6,
+   "after_parallel": 447.0,
+   "end": 448.2
+  },
+  "differences_sample": [
+   {
+    "kind": "micro_gap_0.0m",
+    "lon": 139.73069239074556,
+    "lat": 35.68778599696121,
+    "class": "o14_source_micro_gap",
+    "service": {
+     "status": "unknown",
+     "region_state": "region_boundary"
+    },
+    "reference": {
+     "status": "no_match",
+     "region_state": "inside"
+    },
+    "relations": [
+     [
+      "local-a40-2023-13",
+      "boundary"
+     ]
+    ],
+    "reference_relations": [
+     [
+      "local-a40-2023-13",
+      "inside"
+     ]
+    ],
+    "missing": []
+   },
+   {
+    "kind": "micro_gap_5.0m",
+    "lon": 139.73074769131392,
+    "lat": 35.68778599696121,
+    "class": "o14_source_micro_gap",
+    "service": {
+     "status": "unknown",
+     "region_state": "region_boundary"
+    },
+    "reference": {
+     "status": "no_match",
+     "region_state": "inside"
+    },
+    "relations": [
+     [
+      "local-a40-2023-13",
+      "boundary"
+     ]
+    ],
+    "reference_relations": [
+     [
+      "local-a40-2023-13",
+      "inside"
+     ]
+    ],
+    "missing": []
+   },
+   {
+    "kind": "micro_gap_9.9m",
+    "lon": 139.7308018858709,
+    "lat": 35.68778599696121,
+    "class": "o14_source_micro_gap",
+    "service": {
+     "status": "unknown",
+     "region_state": "region_boundary"
+    },
+    "reference": {
+     "status": "no_match",
+     "region_state": "inside"
+    },
+    "relations": [
+     [
+      "local-a40-2023-13",
+      "boundary"
+     ]
+    ],
+    "reference_relations": [
+     [
+      "local-a40-2023-13",
+      "inside"
+     ]
+    ],
+    "missing": []
+   },
+   {
+    "kind": "micro_gap_10.1m",
+    "lon": 139.73080409789364,
+    "lat": 35.68778599696121,
+    "class": "o14_source_micro_gap",
+    "service": {
+     "status": "unknown",
+     "region_state": "region_boundary"
+    },
+    "reference": {
+     "status": "no_match",
+     "region_state": "inside"
+    },
+    "relations": [
+     [
+      "local-a40-2023-13",
+      "boundary"
+     ]
+    ],
+    "reference_relations": [
+     [
+      "local-a40-2023-13",
+      "inside"
+     ]
+    ],
+    "missing": []
+   },
+   {
+    "kind": "micro_gap_0.0m",
+    "lon": 139.73136931957956,
+    "lat": 35.689386397670496,
+    "class": "o14_source_micro_gap",
+    "service": {
+     "status": "unknown",
+     "region_state": "region_boundary"
+    },
+    "reference": {
+     "status": "no_match",
+     "region_state": "inside"
+    },
+    "relations": [
+     [
+      "local-a40-2023-13",
+      "boundary"
+     ]
+    ],
+    "reference_relations": [
+     [
+      "local-a40-2023-13",
+      "inside"
+     ]
+    ],
+    "missing": []
+   },
+   {
+    "kind": "micro_gap_5.0m",
+    "lon": 139.73142462125742,
+    "lat": 35.689386397670496,
+    "class": "o14_source_micro_gap",
+    "service": {
+     "status": "unknown",
+     "region_state": "region_boundary"
+    },
+    "reference": {
+     "status": "no_match",
+     "region_state": "inside"
+    },
+    "relations": [
+     [
+      "local-a40-2023-13",
+      "boundary"
+     ]
+    ],
+    "reference_relations": [
+     [
+      "local-a40-2023-13",
+      "inside"
+     ]
+    ],
+    "missing": []
+   },
+   {
+    "kind": "micro_gap_9.9m",
+    "lon": 139.73147881690173,
+    "lat": 35.689386397670496,
+    "class": "o14_source_micro_gap",
+    "service": {
+     "status": "unknown",
+     "region_state": "region_boundary"
+    },
+    "reference": {
+     "status": "no_match",
+     "region_state": "inside"
+    },
+    "relations": [
+     [
+      "local-a40-2023-13",
+      "boundary"
+     ]
+    ],
+    "reference_relations": [
+     [
+      "local-a40-2023-13",
+      "inside"
+     ]
+    ],
+    "missing": []
+   },
+   {
+    "kind": "micro_gap_10.1m",
+    "lon": 139.73148102896883,
+    "lat": 35.689386397670496,
+    "class": "o14_source_micro_gap",
+    "service": {
+     "status": "unknown",
+     "region_state": "region_boundary"
+    },
+    "reference": {
+     "status": "no_match",
+     "region_state": "inside"
+    },
+    "relations": [
+     [
+      "local-a40-2023-13",
+      "boundary"
+     ]
+    ],
+    "reference_relations": [
+     [
+      "local-a40-2023-13",
+      "inside"
+     ]
+    ],
+    "missing": []
+   },
+   {
+    "kind": "micro_gap_0.0m",
+    "lon": 139.73396505729895,
+    "lat": 35.69094783032624,
+    "class": "o14_source_micro_gap",
+    "service": {
+     "status": "unknown",
+     "region_state": "region_boundary"
+    },
+    "reference": {
+     "status": "no_match",
+     "region_state": "inside"
+    },
+    "relations": [
+     [
+      "local-a40-2023-13",
+      "boundary"
+     ]
+    ],
+    "reference_relations": [
+     [
+      "local-a40-2023-13",
+      "inside"
+     ]
+    ],
+    "missing": []
+   },
+   {
+    "kind": "micro_gap_5.0m",
+    "lon": 139.7340203600594,
+    "lat": 35.69094783032624,
+    "class": "o14_source_micro_gap",
+    "service": {
+     "status": "unknown",
+     "region_state": "region_boundary"
+    },
+    "reference": {
+     "status": "no_match",
+     "region_state": "inside"
+    },
+    "relations": [
+     [
+      "local-a40-2023-13",
+      "boundary"
+     ]
+    ],
+    "reference_relations": [
+     [
+      "local-a40-2023-13",
+      "inside"
+     ]
+    ],
+    "missing": []
+   },
+   {
+    "kind": "micro_gap_9.9m",
+    "lon": 139.7340745567646,
+    "lat": 35.69094783032624,
+    "class": "o14_source_micro_gap",
+    "service": {
+     "status": "unknown",
+     "region_state": "region_boundary"
+    },
+    "reference": {
+     "status": "no_match",
+     "region_state": "inside"
+    },
+    "relations": [
+     [
+      "local-a40-2023-13",
+      "boundary"
+     ]
+    ],
+    "reference_relations": [
+     [
+      "local-a40-2023-13",
+      "inside"
+     ]
+    ],
+    "missing": []
+   },
+   {
+    "kind": "micro_gap_10.1m",
+    "lon": 139.734076768875,
+    "lat": 35.69094783032624,
+    "class": "o14_source_micro_gap",
+    "service": {
+     "status": "unknown",
+     "region_state": "region_boundary"
+    },
+    "reference": {
+     "status": "no_match",
+     "region_state": "inside"
+    },
+    "relations": [
+     [
+      "local-a40-2023-13",
+      "boundary"
+     ]
+    ],
+    "reference_relations": [
+     [
+      "local-a40-2023-13",
+      "inside"
+     ]
+    ],
+    "missing": []
+   },
+   {
+    "kind": "micro_gap_0.0m",
+    "lon": 139.73434150594076,
+    "lat": 35.69118698855237,
+    "class": "o14_source_micro_gap",
+    "service": {
+     "status": "unknown",
+     "region_state": "region_boundary"
+    },
+    "reference": {
+     "status": "no_match",
+     "region_state": "inside"
+    },
+    "relations": [
+     [
+      "local-a40-2023-13",
+      "boundary"
+     ]
+    ],
+    "reference_relations": [
+     [
+      "local-a40-2023-13",
+      "inside"
+     ]
+    ],
+    "missing": []
+   },
+   {
+    "kind": "micro_gap_5.0m",
+    "lon": 139.73439680886702,
+    "lat": 35.69118698855237,
+    "class": "o14_source_micro_gap",
+    "service": {
+     "status": "unknown",
+     "region_state": "region_boundary"
+    },
+    "reference": {
+     "status": "no_match",
+     "region_state": "inside"
+    },
+    "relations": [
+     [
+      "local-a40-2023-13",
+      "boundary"
+     ]
+    ],
+    "reference_relations": [
+     [
+      "local-a40-2023-13",
+      "inside"
+     ]
+    ],
+    "missing": []
+   },
+   {
+    "kind": "micro_gap_9.9m",
+    "lon": 139.73445100573474,
+    "lat": 35.69118698855237,
+    "class": "o14_source_micro_gap",
+    "service": {
+     "status": "unknown",
+     "region_state": "region_boundary"
+    },
+    "reference": {
+     "status": "no_match",
+     "region_state": "inside"
+    },
+    "relations": [
+     [
+      "local-a40-2023-13",
+      "boundary"
+     ]
+    ],
+    "reference_relations": [
+     [
+      "local-a40-2023-13",
+      "inside"
+     ]
+    ],
+    "missing": []
+   },
+   {
+    "kind": "micro_gap_10.1m",
+    "lon": 139.7344532178518,
+    "lat": 35.69118698855237,
+    "class": "o14_source_micro_gap",
+    "service": {
+     "status": "unknown",
+     "region_state": "region_boundary"
+    },
+    "reference": {
+     "status": "no_match",
+     "region_state": "inside"
+    },
+    "relations": [
+     [
+      "local-a40-2023-13",
+      "boundary"
+     ]
+    ],
+    "reference_relations": [
+     [
+      "local-a40-2023-13",
+      "inside"
+     ]
+    ],
+    "missing": []
+   },
+   {
+    "kind": "micro_gap_0.0m",
+    "lon": 139.73524139293966,
+    "lat": 35.69165408723112,
+    "class": "o14_source_micro_gap",
+    "service": {
+     "status": "unknown",
+     "region_state": "region_boundary"
+    },
+    "reference": {
+     "status": "no_match",
+     "region_state": "inside"
+    },
+    "relations": [
+     [
+      "local-a40-2023-13",
+      "boundary"
+     ]
+    ],
+    "reference_relations": [
+     [
+      "local-a40-2023-13",
+      "inside"
+     ]
+    ],
+    "missing": []
+   },
+   {
+    "kind": "micro_gap_5.0m",
+    "lon": 139.73529669618978,
+    "lat": 35.69165408723112,
+    "class": "o14_source_micro_gap",
+    "service": {
+     "status": "unknown",
+     "region_state": "region_boundary"
+    },
+    "reference": {
+     "status": "no_match",
+     "region_state": "inside"
+    },
+    "relations": [
+     [
+      "local-a40-2023-13",
+      "boundary"
+     ]
+    ],
+    "reference_relations": [
+     [
+      "local-a40-2023-13",
+      "inside"
+     ]
+    ],
+    "missing": []
+   },
+   {
+    "kind": "micro_gap_9.9m",
+    "lon": 139.73535089337489,
+    "lat": 35.69165408723112,
+    "class": "o14_source_micro_gap",
+    "service": {
+     "status": "unknown",
+     "region_state": "region_boundary"
+    },
+    "reference": {
+     "status": "no_match",
+     "region_state": "inside"
+    },
+    "relations": [
+     [
+      "local-a40-2023-13",
+      "boundary"
+     ]
+    ],
+    "reference_relations": [
+     [
+      "local-a40-2023-13",
+      "inside"
+     ]
+    ],
+    "missing": []
+   },
+   {
+    "kind": "micro_gap_10.1m",
+    "lon": 139.7353531055049,
+    "lat": 35.69165408723112,
+    "class": "o14_source_micro_gap",
+    "service": {
+     "status": "unknown",
+     "region_state": "region_boundary"
+    },
+    "reference": {
+     "status": "no_match",
+     "region_state": "inside"
+    },
+    "relations": [
+     [
+      "local-a40-2023-13",
+      "boundary"
+     ]
+    ],
+    "reference_relations": [
+     [
+      "local-a40-2023-13",
+      "inside"
+     ]
+    ],
+    "missing": []
+   }
+  ]
+ },
+ "flood verify (independent check against the source), seed 20261102": {
+  "service (scope all, 2 GiB container)": [
+   "verdicts: PASS=179  FAIL=0  INDETERMINATE=434  OUT_OF_SCOPE=118  ERROR=0",
+   "index vs source [PASS] local-a31a-2025-13: products 15, features 261312, components 261706, invalid 1943, involved 0, required near region 261296, in index 261312, rows checked 261706/261706",
+   "index vs source [PASS] local-a31a-2025-83: products 48, features 2438935, components 2484456, invalid 40853, involved 0, required near region 124879, in index 126442, rows checked 126442/126442",
+   "indeterminate causes: local-a31a-2025-83: Ring Self-intersection (self-touch at a vertex) x2107; local-a31a-2025-13: Interior is disconnected x283; local-a31a-2025-13: Ring Self-intersection (self-touch at a vertex) x104"
+  ],
+  "reference v0.1 (host; 2 GiB container killed)": [
+   "verdicts: PASS=178  FAIL=0  INDETERMINATE=434  OUT_OF_SCOPE=119  ERROR=0",
+   "index vs source [PASS] local-a31a-2025-13: products 15, features 261312, components 261706, invalid 1943, involved 0, required near region 261296, in index 261312, rows checked 261706/261706",
+   "index vs source [PASS] local-a31a-2025-83: products 48, features 2438935, components 2484456, invalid 40853, involved 0, required near region 124879, in index 126442, rows checked 126442/126442",
+   "indeterminate causes: local-a31a-2025-83: Ring Self-intersection (self-touch at a vertex) x2096; local-a31a-2025-13: Interior is disconnected x275; local-a31a-2025-13: Ring Self-intersection (self-touch at a vertex) x110"
+  ]
+ },
+ "flood provider alone (1 GiB container)": {
+  "reference_v01": {
+   "kind": "reference_v01",
+   "start": {
+    "rss": 49102848,
+    "hwm": 49299456,
+    "cg_current": 30437376,
+    "cg_peak": 30482432,
+    "cg_stat": {
+     "anon": 27119616,
+     "file": 278528,
+     "kernel": 1671168,
+     "sock": 0,
+     "shmem": 0,
+     "file_mapped": 0
+    }
+   },
+   "start_s": 4.39,
+   "after_start": {
+    "rss": 463872000,
+    "hwm": 463872000,
+    "cg_current": 1073594368,
+    "cg_peak": 1073741824,
+    "cg_stat": {
+     "anon": 439439360,
+     "file": 628563968,
+     "kernel": 4710400,
+     "sock": 0,
+     "shmem": 0,
+     "file_mapped": 0
+    }
+   },
+   "after_3000_lookups": {
+    "rss": 549683200,
+    "hwm": 549683200,
+    "cg_current": 1073627136,
+    "cg_peak": 1073741824,
+    "cg_stat": {
+     "anon": 524988416,
+     "file": 542744576,
+     "kernel": 5005312,
+     "sock": 0,
+     "shmem": 0,
+     "file_mapped": 0
+    }
+   },
+   "lookups": {
+    "ok": 601,
+    "error": 0
+   }
+  },
+  "service": {
+   "kind": "service",
+   "start": {
+    "rss": 48750592,
+    "hwm": 49152000,
+    "cg_current": 30101504,
+    "cg_peak": 30633984,
+    "cg_stat": {
+     "anon": 26771456,
+     "file": 278528,
+     "kernel": 1658880,
+     "sock": 0,
+     "shmem": 0,
+     "file_mapped": 0
+    }
+   },
+   "start_s": 1.05,
+   "after_start": {
+    "rss": 49451008,
+    "hwm": 51458048,
+    "cg_current": 623140864,
+    "cg_peak": 625106944,
+    "cg_stat": {
+     "anon": 26968064,
+     "file": 591728640,
+     "kernel": 3026944,
+     "sock": 0,
+     "shmem": 0,
+     "file_mapped": 0
+    }
+   },
+   "after_3000_lookups": {
+    "rss": 102326272,
+    "hwm": 114319360,
+    "cg_current": 804118528,
+    "cg_peak": 815419392,
+    "cg_stat": {
+     "anon": 76996608,
+     "file": 721805312,
+     "kernel": 4075520,
+     "sock": 0,
+     "shmem": 0,
+     "file_mapped": 0
+    }
+   },
+   "lookups": {
+    "ok": 551,
+    "error": 50
+   }
+  }
+ },
+ "Location API address + flood + tsunami, 1 GiB, sample settings": {
+  "glibc default arenas": "killed (exit 137): RSS 400 MiB, cgroup 1023 MiB after the sequential pass",
+  "MALLOC_ARENA_MAX=2": {
+   "start_s": 10.18,
+   "rss_mib": {
+    "start": 52.2,
+    "after_start": 176.1,
+    "after_points": 176.1,
+    "after_sequential": 248.0,
+    "after_parallel": 288.6,
+    "end": 288.6
+   },
+   "rss_peak_mib": 289.7,
+   "sequential": {
+    "n": 2000,
+    "statuses": {
+     "200:not_available/not_available": 187,
+     "200:no_match/no_match": 209,
+     "200:unknown/unknown": 368,
+     "200:available/unknown": 318,
+     "200:unknown/no_match": 274,
+     "200:available/no_match": 407,
+     "200:no_match/unknown": 136,
+     "200:no_match/available": 101
+    },
+    "ms_median": 3.99,
+    "ms_p95": 9.62,
+    "ms_max": 289.48
+   },
+   "parallel_8": {
+    "n": 8000,
+    "statuses": {
+     "200:not_available/not_available": 752,
+     "200:no_match/no_match": 842,
+     "200:unknown/unknown": 1430,
+     "200:available/unknown": 1354,
+     "200:unknown/no_match": 1102,
+     "200:available/no_match": 1582,
+     "200:no_match/unknown": 538,
+     "200:no_match/available": 396,
+     "200:unknown/available": 4
+    },
+    "ms_median": 43.21,
+    "ms_p95": 172.71,
+    "ms_max": 797.55,
+    "seconds": 59.56
+   },
+   "residual": {
+    "transient_used": 0,
+    "handle_refs": [
+     0,
+     0,
+     0
+    ],
+    "resolver_reserved": 0,
+    "pinned": 0,
+    "search_slots_peak": 8
+   },
+   "after_close": {
+    "handles": 3,
+    "connections_open": 18
+   }
+  }
+ },
+ "Phase 4-N.5 Location API (address + v0.1 flood, no tsunami) for comparison": {
+  "after_start_mib": 504,
+  "parallel_8_peak_mib": 638
+ },
+ "host_load": "two leftover measurement containers of Phase 4-N.4.1 were running"
+}

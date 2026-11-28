@@ -22,7 +22,7 @@ from hererisk.flood import adoption, settings                        # noqa: E40
 from hererisk.flood.errors import DiagIndexError                     # noqa: E402
 from hererisk.location import flood_shadow, server as location_server   # noqa: E402
 from hererisk.location.api import DIAGNOSTICS_PATH, PATH             # noqa: E402
-from hererisk.location.flood_provider import FloodProvider            # noqa: E402
+from hererisk.flood.reference_v01 import ReferenceFloodProviderV01 as FloodProvider   # noqa: E402
 from hererisk.location.flood_shadow import ShadowFloodProvider        # noqa: E402
 from test_flood_diag import INVERTED, ll, prepared                   # noqa: E402,F401  (fixture + helpers)
 
@@ -182,7 +182,21 @@ def _server(prepared, tmp_path, *, shadow: bool | None, diag=True):
         f.write_text(json.dumps({"local_analysis": settings.DEFAULT_LOCAL_ANALYSIS,
                                  "diagnosis": {"shadow_enabled": shadow}}))
         kw = {"flood_settings": f, "flood_diag_index": diag_path if diag else None}
-    return location_server.build_server("127.0.0.1", 0, address_regions=regions, flood_index=index, **kw)
+    if kw.get("flood_diag_index") is not None:
+        kw["flood_index"] = index                     # the diagnosis index's v0.1 source (meta only)
+    return location_server.build_server("127.0.0.1", 0, address_regions=regions, **_service_args(regions, tmp_path), **kw)
+
+
+def _service_args(regions, tmp_path):
+    """Phase 4-N.6: the server's flood section comes from the common base (v0.2 + N03 admin index)."""
+    from hererisk.flood.index_v2 import build as build_v2, write_refs
+    from hererisk.location.admin_index import build_index as build_admin
+    d = tmp_path / "svc"
+    if not (d / "refs.json").exists():
+        d.mkdir(parents=True, exist_ok=True)
+        write_refs(d / "refs.json", build_v2(regions, d / "v2"))
+        build_admin(regions, d / "admin.sqlite")
+    return {"flood_index_refs": d / "refs.json", "admin_index": d / "admin.sqlite"}
 
 
 def _flood(srv, lat, lon):
@@ -246,7 +260,9 @@ def test_start_is_refused_for_a_bad_diagnosis_index(prepared, tmp_path) -> None:
         _server(prepared, tmp_path, shadow=False)                          # a diag index with Shadow off
     f = tmp_path / "on.json"
     f.write_text(json.dumps({"local_analysis": settings.DEFAULT_LOCAL_ANALYSIS, "diagnosis": {"shadow_enabled": True}}))
-    base = ["--port", "0", "--address-regions", str(regions), "--flood-index", str(index)]
+    svc = _service_args(regions, tmp_path)
+    base = ["--port", "0", "--address-regions", str(regions), "--flood-index-refs", str(svc["flood_index_refs"]),
+            "--admin-index", str(svc["admin_index"]), "--flood-index", str(index)]
     assert location_server.main(base + ["--flood-settings", str(f)]) == 2              # Shadow without its index
     assert location_server.main(base + ["--flood-diag-index", str(diag_path)]) == 2    # index without Shadow
     diag_path.unlink()

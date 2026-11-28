@@ -14,7 +14,7 @@ is written to ``failures.jsonl`` in the report directory (no cap); the unexpecte
 the summary as well.
 
 References (unchanged code, memory-resident): ``N03Municipalities.locate`` (address) and the providers'
-``_Region.relation`` (flood: ``location.flood_provider._Region``, tsunami: ``tsunami.reference_v01._Region``)
+``_Region.relation`` (flood: ``flood.reference_v01._Region``, tsunami: ``tsunami.reference_v01._Region``)
 for every single prefecture and for every pair of registered prefectures. Points: the Phase 4-C flood
 points, tsunami zone vertices and box centres (if a tsunami index is given), N03 vertices and points 5 m,
 9.9 m, 10.1 m and 15 m beside N03 edges on both sides (border edges between prefectures first), and
@@ -168,7 +168,7 @@ def points(regions: Path, baseline: Path | None, tsunami_index: Path | None, per
 def run(regions: Path, admin_index: Path, baseline: Path | None, tsunami_index: Path | None, per_kind: int,
         threads: list[int], log=lambda m: None, reserved_mib: int | None = None,
         allow_resource_refusals: bool = False) -> dict[str, Any]:
-    from hererisk.location.flood_provider import _Region as FloodRegion
+    from hererisk.flood.reference_v01 import _Region as FloodRegion
     from hererisk.tsunami.reference_v01 import _Region as TsunamiRegion
     out: dict[str, Any] = {"started_at": datetime.now(timezone.utc).isoformat(), "rss": {},
                            "acceptance": {"failures_allowed": sorted(RESOURCE_REFUSALS) if allow_resource_refusals

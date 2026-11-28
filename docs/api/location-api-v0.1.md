@@ -440,6 +440,8 @@ Phase 2-Cで残ったBlocking（利用条件、認可、派生形状、精度プ
 - 関東地方整備局の荒川などに、外接矩形が数十kmの無効形状がある。そのため、東京都東部の多くの地点が `unknown` になる。東京都の無作為な3,000地点の内訳は、`available` 468、`unknown` 1,016、`no_match` 1,516だった。派生形状による解消は、契約上BLOCKED（Normalize契約 ON-15・ON-16）である。
 - A31aの利用条件は取得元台帳で `review_required`（承認記録なし）である。ローカルでの検証に限り、一般公開の承認として扱わない。
 
+**Phase 4-N.6（共通基盤への移行）**: 起動は `--flood-index-refs <refs.json> --admin-index <admin.sqlite>`（`python -m hererisk.flood build-v2 --refs-out`）。応答の形と意味は変わらない。v0.1 索引（`--flood-index`）は診断（Shadow・診断 API）の派生元の照合にだけ使う。洪水の常駐メモリは約442MB → 47MB（Provider 単体の起動後）。資源の暫定値と検証は [Flood API MVP 契約 14章](flood-api-mvp-contract-v0.1.md)。
+
 ### 8.6 洪水診断のShadow統合（Phase 4-E、診断専用）
 
 `--flood-settings`（`diagnosis.shadow_enabled: true`）と `--flood-diag-index` を指定すると、`hererisk.location.flood_shadow.ShadowFloodProvider` がFloodProviderを包む。診断索引は `python -m hererisk.flood diag build` で作る。

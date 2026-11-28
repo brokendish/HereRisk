@@ -446,6 +446,14 @@ def test_equal_to_the_v01_reference(built, provider, reference) -> None:
 
 
 # 4. Location API ----------------------------------------------------------------------------------------
+def flood_refs(regions, d):
+    """Phase 4-N.6: the flood section through the common base (its v0.2 reference file)."""
+    from hererisk.flood.index_v2 import build as build_flood_v2, write_refs as write_flood_refs
+    d.mkdir(parents=True, exist_ok=True)
+    write_flood_refs(d / "refs.json", build_flood_v2(regions, d / "v2"))
+    return d / "refs.json"
+
+
 def get(srv, lat, lon):
     return srv.location_api.handle("GET", "/api/v1/location", f"lat={lat}&lon={lon}").json()
 
@@ -453,10 +461,10 @@ def get(srv, lat, lon):
 def test_location_api_tsunami_is_off_by_default_and_on_only_when_asked(tdata, tmp_path) -> None:
     flood = [flood_source("src-a", "東京都（合成）", "13", "13", ["a31a/A31a-25_13_10_GEOJSON.zip"])]
     regions = regions_file(tdata, [t_source()], flood)
-    build_flood_index(regions, tmp_path / "f.sqlite")
     refs, admin = service_files(regions, tmp_path / "svc")
-    off = location_server.build_server("127.0.0.1", 0, address_regions=regions, flood_index=tmp_path / "f.sqlite")
-    on = location_server.build_server("127.0.0.1", 0, address_regions=regions, flood_index=tmp_path / "f.sqlite",
+    frefs = flood_refs(regions, tmp_path / "fsvc")
+    off = location_server.build_server("127.0.0.1", 0, address_regions=regions, flood_index_refs=frefs, admin_index=admin)
+    on = location_server.build_server("127.0.0.1", 0, address_regions=regions, flood_index_refs=frefs,
                                       tsunami_index_refs=refs, admin_index=admin)
     try:
         a, b = get(off, 35.0012, 139.0012), get(on, 35.0012, 139.0012)
@@ -486,9 +494,9 @@ def test_location_api_tsunami_is_off_by_default_and_on_only_when_asked(tdata, tm
 def test_a_tsunami_failure_stays_in_its_section(tdata, tmp_path, monkeypatch) -> None:
     flood = [flood_source("src-a", "東京都（合成）", "13", "13", ["a31a/A31a-25_13_10_GEOJSON.zip"])]
     regions = regions_file(tdata, [t_source()], flood)
-    build_flood_index(regions, tmp_path / "f.sqlite")
     refs, admin = service_files(regions, tmp_path / "svc")
-    srv = location_server.build_server("127.0.0.1", 0, address_regions=regions, flood_index=tmp_path / "f.sqlite",
+    srv = location_server.build_server("127.0.0.1", 0, address_regions=regions,
+                                       flood_index_refs=flood_refs(regions, tmp_path / "fsvc"),
                                        tsunami_index_refs=refs, admin_index=admin)
     try:
         before = get(srv, 35.0012, 139.0012)
@@ -543,7 +551,8 @@ def test_tsunami_depends_on_the_shared_engine_not_on_flood() -> None:
                          env={"PYTHONPATH": str(REPO / "src")})
     assert out.stdout.strip() == "[]"
     provider_text = (REPO / "src/hererisk/location/tsunami_provider.py").read_text(encoding="utf-8")
-    assert "from hererisk.common.polygon import relation" in provider_text and "relation.ComponentIndex(" in provider_text
+    base_text = (REPO / "src/hererisk/location/common_base.py").read_text(encoding="utf-8")      # Phase 4-N.6
+    assert "from hererisk.location.common_base import" in provider_text and "relation.ComponentIndex(" in base_text
     index_text = (REPO / "src/hererisk/tsunami/index.py").read_text(encoding="utf-8")
     assert "validity.classify_components" in index_text and "is_valid" not in index_text
     verify_text = (REPO / "src/hererisk/tsunami/verify.py").read_text(encoding="utf-8")
@@ -676,10 +685,12 @@ def test_sessions_give_everything_back_and_concurrent_answers_are_the_sequential
 def test_the_service_path_has_no_v01_fallback() -> None:
     """Phase 4-N.5: the Location API serves the tsunami section only through the common base; the v0.1
     whole-file provider is a reference for comparisons, never imported by the service path."""
-    for name in ("location/server.py", "location/tsunami_provider.py"):
+    for name in ("location/server.py", "location/tsunami_provider.py", "location/common_base.py"):
         text = (REPO / "src/hererisk" / name).read_text(encoding="utf-8")
         assert "reference_v01" not in text and "ReferenceTsunamiProviderV01" not in text, name
         assert "tsunami.index import build" not in text and "FROM components" not in text, name
-    text = (REPO / "src/hererisk/location/tsunami_provider.py").read_text(encoding="utf-8").split('"""', 2)[2]
+    text = (REPO / "src/hererisk/location/common_base.py").read_text(encoding="utf-8").split('"""', 2)[2]
     assert "RegionalIndexLoader(" in text and "SourceResolver(" in text and "LocationResolver(" in text
     assert "relation.ComponentIndex(session.candidates(" in text
+    assert "hererisk.tsunami" not in text and "hererisk.flood" not in text      # the base knows no hazard
+    assert "CommonBase(" in (REPO / "src/hererisk/location/tsunami_provider.py").read_text(encoding="utf-8")

@@ -119,6 +119,26 @@ CREATE TABLE components (zone_ref TEXT PRIMARY KEY, source_id TEXT NOT NULL, pro
 """
 
 
+def keeps_feature(comps: list[tuple[Any, bool, str | None, str | None]], tree: Any) -> bool:
+    """Build step 4: a feature is kept when a usable component lies within SELECT_TOLERANCE_DEG of a
+    service-region N03 polygon, or a pending component's widened bounding box overlaps one (``tree``: STRtree
+    of the region's N03 polygons). Also the v0.2 ``service_region`` scope (Phase 4-N.6)."""
+    for comp, usable, _, _ in comps:
+        if usable:
+            hit = tree.query(comp, predicate="intersects")
+            if not len(hit):
+                hit = tree.query(comp, predicate="dwithin", distance=SELECT_TOLERANCE_DEG)
+        else:
+            hit = tree.query(box(*comp.bounds).buffer(SELECT_TOLERANCE_DEG, join_style="mitre"))
+        if len(hit):
+            return True
+    return False
+
+
+def region_polygons(regions_file: Path, prefs: set[str]) -> tuple[list[Any], dict[str, dict[str, str]]]:
+    return _region_polygons(regions_file, prefs)
+
+
 def _region_polygons(regions_file: Path, prefs: set[str]) -> tuple[list[Any], dict[str, dict[str, str]]]:
     polys, files = [], {}
     by_pref = {r["prefecture_code"]: r for r in load_regions(regions_file)}
@@ -202,18 +222,7 @@ def _build_member(db, z, member, src, f, sha, edition, tree, s_sum) -> None:
             if not usable:
                 c["pending_total"] += 1
                 c["invalid_geometry_total" if reason == "invalid_geometry" else "feature_invalid_component_total"] += 1
-        keep = False
-        for comp, usable, _, _ in comps:
-            if usable:
-                hit = tree.query(comp, predicate="intersects")
-                if not len(hit):
-                    hit = tree.query(comp, predicate="dwithin", distance=SELECT_TOLERANCE_DEG)
-            else:
-                hit = tree.query(box(*comp.bounds).buffer(SELECT_TOLERANCE_DEG, join_style="mitre"))
-            if len(hit):
-                keep = True
-                break
-        if not keep:
+        if not keeps_feature(comps, tree):
             continue
         c["features_kept"] += 1
         for pi, (comp, usable, reason, detail) in enumerate(comps):
@@ -294,6 +303,13 @@ def main(argv: list[str] | None = None) -> int:
     b = sub.add_parser("build", help="build the local flood search index from the registered ZIPs")
     b.add_argument("--regions", type=Path, required=True)
     b.add_argument("--output", type=Path, required=True)
+    b2 = sub.add_parser("build-v2", help="build the per-source v0.2 indexes with an R-tree (Location API, local verification)")
+    b2.add_argument("--regions", type=Path, required=True)
+    b2.add_argument("--output-dir", type=Path, required=True)
+    b2.add_argument("--refs-out", type=Path, help="write the built generations to this local verification reference file")
+    b2.add_argument("--scope", choices=("all", "service-region"), default="all",
+                    help="all: every feature of each source (default); service-region: the v0.1 selection near the "
+                         "registered service region (recorded; see hererisk.flood.index_v2)")
     t = sub.add_parser("trace", help="internal trace of a zone_ref to the official file")
     t.add_argument("--index", type=Path, required=True)
     t.add_argument("--zone-ref", required=True)
@@ -302,6 +318,19 @@ def main(argv: list[str] | None = None) -> int:
         out = trace(args.index, args.zone_ref)
         print(json.dumps(out, ensure_ascii=False, indent=1) if out else "not found")
         return 0 if out else 1
+    if args.cmd == "build-v2":
+        from hererisk.common.loader.layout import IndexLayoutError
+        from hererisk.flood.index_v2 import build as build_v2, write_refs
+        try:
+            refs = build_v2(args.regions, args.output_dir, scope=args.scope,
+                            log=lambda m: sys.stderr.write(f"flood index v0.2: {m}\n"))
+            if args.refs_out:
+                write_refs(args.refs_out, refs)
+        except (FloodIndexError, a31a.A31aFormatError, IndexLayoutError, ValueError, OSError) as exc:
+            sys.stderr.write(f"flood index v0.2: not built ({exc})\n")
+            return 3
+        print(json.dumps({"status": "SUCCESS", "indexes": refs}, ensure_ascii=False))
+        return 0
     try:
         summary = build_index(args.regions, args.output, log=lambda m: sys.stderr.write(f"flood index: {m}\n"))
     except (FloodIndexError, a31a.A31aFormatError, ValueError, OSError) as exc:

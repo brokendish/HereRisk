@@ -48,7 +48,7 @@ def _cases(cases_dir: Path | None) -> dict[str, set[tuple[float, float, str]]]:
 
 def run(regions: Path, flood_index: Path, diag_index: Path, baseline: Path, *, cases_dir: Path | None = None,
         settings: Path | None = None, threads: int = 8, log=lambda m: None) -> dict[str, Any]:
-    from hererisk.location.flood_provider import FloodProvider
+    from hererisk.flood.reference_v01 import ReferenceFloodProviderV01 as FloodProvider
     from hererisk.location.flood_shadow import ShadowFloodProvider
     radii = setting_radii(load_settings(settings)["local_analysis"])
     summary, points = _baseline(baseline)

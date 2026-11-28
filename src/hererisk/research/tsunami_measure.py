@@ -51,7 +51,7 @@ def run(mode: str, regions: Path, tsunami_index: Path, flood_index: Path | None,
             from hererisk.tsunami.reference_v01 import ReferenceTsunamiProviderV01 as TsunamiProvider
             providers["tsunami"] = TsunamiProvider(regions, tsunami_index)
         if mode in ("flood", "both"):
-            from hererisk.location.flood_provider import FloodProvider
+            from hererisk.flood.reference_v01 import ReferenceFloodProviderV01 as FloodProvider
             providers["flood"] = FloodProvider(regions, flood_index)
         lookup = lambda lat, lon: {k: p.lookup(lat, lon) for k, p in providers.items()}   # noqa: E731
     start_s = time.perf_counter() - t0

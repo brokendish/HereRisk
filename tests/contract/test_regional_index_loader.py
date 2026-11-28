@@ -557,10 +557,12 @@ def test_loader_imports_only_common_and_is_not_used_by_the_product() -> None:
         assert all(not m.startswith("hererisk.") or m.startswith("hererisk.common.") for m in _imports(p)), p.name
     for p in (src / "common" / "polygon").glob("*.py"):
         assert not any(m.startswith("hererisk.common.loader") for m in _imports(p))
-    users = {"tsunami_provider.py", "server.py"}     # Phase 4-N.5: the tsunami provider (server: its settings)
+    users = {"tsunami_provider.py", "server.py", "common_base.py", "flood_provider.py"}   # 4-N.5 tsunami, 4-N.6 flood
     for p in list((src / "location").glob("*.py")) + list((src / "flood").glob("*.py")):
         if p.parent.name == "location" and p.name in users:
             continue
+        if p.parent.name == "flood" and p.name in ("index.py", "index_v2.py", "verify.py"):
+            continue                                 # Phase 4-N.6: the flood v0.2 builder and its CLI / check
         assert not any(m.startswith("hererisk.common.loader") or m == "hererisk.tsunami.index_v2" for m in _imports(p)), p.name
 
 

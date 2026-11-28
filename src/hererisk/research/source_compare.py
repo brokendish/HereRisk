@@ -55,7 +55,7 @@ def gap_points(regions: Path) -> list[tuple]:
 
 def run(regions: Path, admin_index: Path, flood_index: Path, tsunami_index: Path, baseline: Path | None,
         per_kind: int, log=lambda m: None) -> dict[str, Any]:
-    from hererisk.location.flood_provider import FloodProvider
+    from hererisk.flood.reference_v01 import ReferenceFloodProviderV01 as FloodProvider
     from hererisk.tsunami.reference_v01 import ReferenceTsunamiProviderV01 as TsunamiProvider
     regs = {"flood": load_flood_sources(regions), "tsunami": load_tsunami_sources(regions)}
     registry = SourceRegistry([e for h, srcs in regs.items() for e in entries_from_registrations(h, srcs)])

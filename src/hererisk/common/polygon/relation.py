@@ -1,6 +1,6 @@
 """Official geometric relation of a point to component polygons (Phase 4-L).
 
-Same rules as the flood provider's search (``location.flood_provider._Source.search``), without any
+Same rules as the flood provider's search (``flood.reference_v01._Source.search``, the v0.1 flood provider), without any
 hazard attribute:
 
 * a ``valid`` component (``validity``) is evaluated with GEOS: ``contains`` -> ``inside``, else

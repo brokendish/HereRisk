@@ -24,7 +24,6 @@ every file (SHA-256, format, generation, ``status: complete``, registration) bef
 
 from __future__ import annotations
 
-import json
 import os
 from collections import Counter
 from datetime import datetime, timezone
@@ -119,53 +118,21 @@ def build(regions_file: Path, out_dir: Path, *, ledger_file: Path = DEFAULT_LEDG
 
 
 REFS_SCHEMA = "hererisk-tsunami-index-refs-v0.1"
-REF_FIELDS = ("source_id", "generation", "path", "sha256", "index_format")
-REFS_NOTE = ("local verification only: generations built here, not a Dataset Registry entry or a published "
-             "generation")
+REF_FIELDS = layout.REF_FIELDS
 
 
 def write_refs(out: Path, built: list[dict[str, Any]]) -> dict[str, Any]:
-    """The explicit local verification reference file of ``built`` (``build`` output). A path under the
-    file's directory is written relative to it (the directory can be mounted elsewhere)."""
-    out = Path(out)
-    base = out.resolve().parent
-    refs = []
-    for b in built:
-        p = Path(b["path"]).resolve()
-        refs.append({"source_id": b["source_id"], "generation": b["generation"],
-                     "path": str(p.relative_to(base)) if p.is_relative_to(base) else str(p),
-                     "sha256": b["sha256"], "index_format": b["index_format"]})
-    doc = {"schema_version": REFS_SCHEMA, "publish_state": layout.PUBLISH_STATE, "note": REFS_NOTE, "indexes": refs}
-    tmp = out.with_name(f".{out.name}.tmp-{os.getpid()}")
-    tmp.write_text(json.dumps(doc, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
-    os.replace(tmp, out)
-    return doc
+    """The explicit local verification reference file of ``built`` (``build`` output)."""
+    return layout.write_refs(out, built, REFS_SCHEMA)
 
 
 def read_refs(path: Path) -> list[dict[str, Any]]:
-    """The references of a ``write_refs`` file: exactly the fields of the Loader's ``IndexRef`` per source,
-    this format, one per source, a relative ``path`` resolved against the file's directory. Anything else
-    -> TsunamiIndexError (the server does not start)."""
-    path = Path(path).expanduser()
+    """The references of a ``write_refs`` file (``layout.read_refs`` with this schema and format). Anything
+    else -> TsunamiIndexError (the server does not start)."""
     try:
-        doc = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError) as exc:
-        raise TsunamiIndexError("tsunami index references unreadable") from exc
-    if not isinstance(doc, dict) or doc.get("schema_version") != REFS_SCHEMA \
-            or doc.get("publish_state") != layout.PUBLISH_STATE or not isinstance(doc.get("indexes"), list):
-        raise TsunamiIndexError("tsunami index references: unexpected schema or publish state")
-    out, seen = [], set()
-    for r in doc["indexes"]:
-        if not isinstance(r, dict) or set(r) != set(REF_FIELDS) or not all(isinstance(r[k], str) and r[k] for k in REF_FIELDS):
-            raise TsunamiIndexError("tsunami index references: each entry needs exactly " + ", ".join(REF_FIELDS))
-        if r["index_format"] != INDEX_FORMAT:
-            raise TsunamiIndexError("tsunami index references: index format not supported")
-        if r["source_id"] in seen:
-            raise TsunamiIndexError("tsunami index references: a source is given twice")
-        seen.add(r["source_id"])
-        p = Path(r["path"])
-        out.append({**r, "path": p if p.is_absolute() else path.resolve().parent / p})
-    return out
+        return layout.read_refs(path, REFS_SCHEMA, INDEX_FORMAT)
+    except layout.RefsError as exc:
+        raise TsunamiIndexError(f"tsunami {exc}") from None
 
 
 def read_meta(path: Path) -> dict[str, Any]:

@@ -344,7 +344,7 @@ def run(regions_file: Path, *, index: Path | None = None, settings: Path | None 
     pts += _defect_points(sources, analyzer, rnd, defect_points)
     provider = None
     if index is not None:
-        from hererisk.location.flood_provider import FloodProvider     # read only: the Provider's answer
+        from hererisk.flood.reference_v01 import ReferenceFloodProviderV01 as FloodProvider   # read only: the v0.1 answer
         provider = FloodProvider(regions_file, index)
     log(f"local analysis: {len(pts)} points")
     points = []

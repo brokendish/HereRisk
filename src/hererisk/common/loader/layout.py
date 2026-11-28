@@ -160,3 +160,57 @@ def publish_file(tmp: Path, final: Path) -> None:
     read_meta(tmp)
     os.link(tmp, final)          # fails if ``final`` appeared meanwhile: no silent replacement
     os.unlink(tmp)
+
+
+# --- explicit local verification reference files (Phase 4-N.5 tsunami, generalised in 4-N.6) ----------------
+REF_FIELDS = ("source_id", "generation", "path", "sha256", "index_format")      # = IndexRef's fields
+REFS_NOTE = ("local verification only: generations built here, not a Dataset Registry entry or a published "
+             "generation")
+
+
+class RefsError(ValueError):
+    """A reference file that is malformed or does not hold what the caller expects. Fixed messages."""
+
+
+def write_refs(out: Path, built: list[dict[str, Any]], schema: str) -> dict[str, Any]:
+    """The generations of ``built`` (a builder's output: the REF_FIELDS of each index) written to an explicit
+    local verification reference file. A path under the file's directory is written relative to it."""
+    out = Path(out)
+    base = out.resolve().parent
+    refs = []
+    for b in built:
+        p = Path(b["path"]).resolve()
+        refs.append({"source_id": b["source_id"], "generation": b["generation"],
+                     "path": str(p.relative_to(base)) if p.is_relative_to(base) else str(p),
+                     "sha256": b["sha256"], "index_format": b["index_format"]})
+    doc = {"schema_version": schema, "publish_state": PUBLISH_STATE, "note": REFS_NOTE, "indexes": refs}
+    tmp = out.with_name(f".{out.name}.tmp-{os.getpid()}")
+    tmp.write_text(json.dumps(doc, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+    os.replace(tmp, out)
+    return doc
+
+
+def read_refs(path: Path, schema: str, index_format: str) -> list[dict[str, Any]]:
+    """The references of a ``write_refs`` file: exactly REF_FIELDS per source, ``index_format``, one per
+    source, a relative ``path`` resolved against the file's directory (as a Path). Else RefsError."""
+    path = Path(path).expanduser()
+    try:
+        doc = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise RefsError("index references unreadable") from exc
+    if not isinstance(doc, dict) or doc.get("schema_version") != schema \
+            or doc.get("publish_state") != PUBLISH_STATE or not isinstance(doc.get("indexes"), list):
+        raise RefsError("index references: unexpected schema or publish state")
+    out, seen = [], set()
+    for r in doc["indexes"]:
+        if not isinstance(r, dict) or set(r) != set(REF_FIELDS) or not all(isinstance(r[k], str) and r[k] for k in REF_FIELDS):
+            raise RefsError("index references: each entry needs exactly " + ", ".join(REF_FIELDS))
+        if r["index_format"] != index_format:
+            raise RefsError("index references: index format not supported")
+        if r["source_id"] in seen:
+            raise RefsError("index references: a source is given twice")
+        seen.add(r["source_id"])
+        p = Path(r["path"])
+        out.append({**r, "path": p if p.is_absolute() else path.resolve().parent / p})
+    return out
+

@@ -24,11 +24,15 @@
   Needs shapely (``pip install -e '.[address]'``)
 * ``--address-regions <JSON>`` (Phase 3-E): several prefectures at once, one entry per prefecture
   (``hererisk.location.address_regions``). Replaces ``--address-isj`` / ``--address-n03``
-* ``--flood-index <index.sqlite>`` (Phase 4-A, with ``--address-regions``): the ``hazards.flood`` section
-  comes from the ``flood_sources`` of the regions file, searched in the local index built by
-  ``python -m hererisk.flood build`` (``hererisk.location.flood_provider``). A registration / file that
-  does not match the index stops the start (exit 3)
-* ``--flood-settings <JSON>`` / ``--flood-diag-index <diag.sqlite>`` (Phase 4-E, with ``--flood-index``):
+* ``--flood-index-refs <refs.json> --admin-index <admin.sqlite>`` (Phase 4-A; through the common base since
+  Phase 4-N.6, with ``--address-regions``): the ``hazards.flood`` section comes from the ``flood_sources`` of the
+  regions file, searched in the per-source v0.2 indexes named by the explicit local verification reference file
+  (``python -m hererisk.flood build-v2 --refs-out``; ``hererisk.location.flood_provider``). A registration /
+  file / index that does not match stops the start (exit 3). The flood and tsunami providers share one common
+  base (one Location Resolver, one Regional Index Loader: ``hererisk.location.common_base``)
+* ``--flood-settings <JSON>`` / ``--flood-diag-index <diag.sqlite>`` / ``--flood-index <v0.1 index.sqlite>``
+  (Phase 4-E; ``--flood-index`` is, since Phase 4-N.6, only the v0.1 index the diagnosis index was derived
+  from: its meta is read and must hold the same registration and ZIP SHA-256 as the v0.2 indexes):
   with ``diagnosis.shadow_enabled`` the flood diagnosis runs in Shadow beside the Flood Provider
   (``hererisk.location.flood_shadow``); the official answer is unchanged and the counters are at
   ``GET /api/v1/diagnostics/flood-shadow``. A missing, incomplete or foreign diagnosis index stops the
@@ -108,7 +112,8 @@ def make_handler(api: LocationApi):
 def build_server(host: str, port: int, *, sample_data: bool = False, elevation_api: str | None = None,
                  elevation_token_file: Path | None = None, elevation_fixture: bool = False,
                  address_isj: Path | None = None, address_n03: Path | None = None,
-                 address_regions: Path | None = None, flood_index: Path | None = None,
+                 address_regions: Path | None = None, flood_index_refs: Path | None = None,
+                 flood_index: Path | None = None,
                  flood_settings: Path | None = None, flood_diag_index: Path | None = None,
                  tsunami_index_refs: Path | None = None, admin_index: Path | None = None,
                  resources_env: Path | None = None, container: bool = False) -> ThreadingHTTPServer:
@@ -118,20 +123,23 @@ def build_server(host: str, port: int, *, sample_data: bool = False, elevation_a
         raise ValueError("--address-n03 needs --address-isj")
     if address_regions and (address_isj or address_n03):
         raise ValueError("--address-regions replaces --address-isj / --address-n03")
-    if flood_index and not address_regions:
-        raise ValueError("--flood-index needs --address-regions")
-    if tsunami_index_refs and not (address_regions and admin_index):
-        raise ValueError("--tsunami-index-refs needs --address-regions and --admin-index")
-    if (admin_index or resources_env) and not tsunami_index_refs:
-        raise ValueError("--admin-index / --resources-env are used only with --tsunami-index-refs")
+    hazards = flood_index_refs or tsunami_index_refs
+    if hazards and not (address_regions and admin_index):
+        raise ValueError("--flood-index-refs / --tsunami-index-refs need --address-regions and --admin-index")
+    if (admin_index or resources_env) and not hazards:
+        raise ValueError("--admin-index / --resources-env are used only with --flood-index-refs / --tsunami-index-refs")
     shadow = diag_api = False
     if flood_settings or flood_diag_index:
         from hererisk.flood.settings import load_settings
         cfg = load_settings(flood_settings)
         shadow, diag_api = cfg["diagnosis"]["shadow_enabled"], cfg["diagnosis"]["api_enabled"]
-        if not flood_index or bool(flood_diag_index) != (shadow or diag_api):
-            raise ValueError("Shadow / the diagnostic API need --flood-index, --flood-diag-index and "
-                             "diagnosis.shadow_enabled / api_enabled together")
+        if not flood_index_refs or bool(flood_diag_index) != (shadow or diag_api) \
+                or bool(flood_index) != bool(flood_diag_index):
+            raise ValueError("Shadow / the diagnostic API need --flood-index-refs, --flood-index, --flood-diag-index "
+                             "and diagnosis.shadow_enabled / api_enabled together")
+    if flood_index and not (shadow or diag_api):
+        raise ValueError("--flood-index (the v0.1 index the diagnosis index was derived from) is used only with "
+                         "Shadow / the diagnostic API")
     diagnostics = flood_diagnosis = None
     address = bool(address_isj or address_regions)
     if sample_data and (elevation_api or address):
@@ -149,9 +157,19 @@ def build_server(host: str, port: int, *, sample_data: bool = False, elevation_a
             municipalities = N03Municipalities([(r["prefecture_code"], r["address_n03"]) for r in regions])
             providers["address"] = MlitAddressProvider([(r["prefecture_code"], r["address_isj"]) for r in regions],
                                                        municipalities)
-            if flood_index:
+            base = None
+            if hazards:
+                from hererisk.common.loader import resources                       # needs shapely (below)
+                from hererisk.location.common_base import BaseError, CommonBase
+                try:
+                    base = CommonBase(address_regions, admin_index, resources.load(REPO_ROOT, resources_env))
+                except BaseError as exc:
+                    raise ValueError(f"common base not usable ({exc})") from None
+            if flood_index_refs:
                 from hererisk.location.flood_provider import FloodProvider   # needs shapely
-                providers["flood"] = FloodProvider(address_regions, flood_index)
+                providers["flood"] = FloodProvider(address_regions, flood_index_refs, base=base)
+                if flood_index:                              # the diagnosis index's source: same registration / ZIPs
+                    providers["flood"].check_derived_index(flood_index)
                 if diag_api:
                     from hererisk.flood.settings import radii
                     from hererisk.location.flood_diagnostics import FloodDiagnosisApi
@@ -164,11 +182,8 @@ def build_server(host: str, port: int, *, sample_data: bool = False, elevation_a
                                                              radii(cfg["local_analysis"]))
                     diagnostics = providers["flood"].stats
             if tsunami_index_refs:
-                from hererisk.common.loader import resources                       # needs shapely (below)
                 from hererisk.location.tsunami_provider import TsunamiProvider
-                settings = resources.load(REPO_ROOT, resources_env)
-                providers["tsunami"] = TsunamiProvider(address_regions, tsunami_index_refs, admin_index,
-                                                       settings=settings)
+                providers["tsunami"] = TsunamiProvider(address_regions, tsunami_index_refs, base=base)
         elif address_isj:
             municipalities = None
             if address_n03:
@@ -203,8 +218,12 @@ def main(argv: Sequence[str] | None = None) -> int:
                         help="国土数値情報 N03 行政区域 ZIP: municipality by polygon (needs --address-isj)")
     parser.add_argument("--address-regions", type=Path, metavar="JSON",
                         help="regions file: 位置参照情報 and N03 per prefecture (outside Git)")
+    parser.add_argument("--flood-index-refs", type=Path, metavar="JSON",
+                        help="local verification reference file of the per-source flood v0.2 indexes "
+                             "(python -m hererisk.flood build-v2 --refs-out)")
     parser.add_argument("--flood-index", type=Path, metavar="SQLITE",
-                        help="local flood index (python -m hererisk.flood build) for the regions file's flood_sources")
+                        help="Shadow / diagnostic API only: the v0.1 flood index (python -m hererisk.flood build) the "
+                             "diagnosis index was derived from (its meta is read; the section comes from --flood-index-refs)")
     parser.add_argument("--flood-settings", type=Path, metavar="JSON",
                         help='flood settings ({"local_analysis": ..., "diagnosis": {"shadow_enabled": ...}})')
     parser.add_argument("--flood-diag-index", type=Path, metavar="SQLITE",
@@ -230,9 +249,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         except FloodSettingsError as exc:
             sys.stderr.write(f"hererisk-location-api: {exc}\n")
             return 2
-        if not args.flood_index or bool(args.flood_diag_index) != (diag["shadow_enabled"] or diag["api_enabled"]):
-            sys.stderr.write("hererisk-location-api: Shadow / the diagnostic API need --flood-index, --flood-diag-index "
-                             "and diagnosis.shadow_enabled / api_enabled together\n")
+        if not args.flood_index_refs or bool(args.flood_diag_index) != (diag["shadow_enabled"] or diag["api_enabled"]) \
+                or bool(args.flood_index) != bool(args.flood_diag_index):
+            sys.stderr.write("hererisk-location-api: Shadow / the diagnostic API need --flood-index-refs, --flood-index, "
+                             "--flood-diag-index and diagnosis.shadow_enabled / api_enabled together\n")
             return 2
     if (args.elevation_token_file or args.elevation_fixture) and not args.elevation_api:
         sys.stderr.write("hererisk-location-api: --elevation-token-file / --elevation-fixture need --elevation-api\n")
@@ -242,6 +262,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                               elevation_token_file=args.elevation_token_file,
                               elevation_fixture=args.elevation_fixture, address_isj=args.address_isj,
                               address_n03=args.address_n03, address_regions=args.address_regions,
+                              flood_index_refs=args.flood_index_refs,
                               flood_index=args.flood_index, flood_settings=args.flood_settings,
                               flood_diag_index=args.flood_diag_index, tsunami_index_refs=args.tsunami_index_refs,
                               admin_index=args.admin_index, resources_env=args.resources_env,
@@ -273,7 +294,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                      f"{' (address: connected)' if args.address_isj or args.address_regions else ''}"
                      f"{' (address regions: file)' if args.address_regions else ''}"
                      f"{' (municipality: N03 polygons)' if args.address_n03 else ''}"
-                     f"{' (flood: connected, local verification)' if args.flood_index else ''}"
+                     f"{' (flood: connected via the common base, local verification)' if args.flood_index_refs else ''}"
                      f"{' (flood diagnosis index: Shadow / diagnostic API, diagnosis only)' if args.flood_diag_index else ''}"
                      f"{' (tsunami: connected via the common base, local verification)' if args.tsunami_index_refs else ''}\n")
     try:

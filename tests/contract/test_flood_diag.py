@@ -21,7 +21,7 @@ import shapely                                                      # noqa: E402
 
 from hererisk.flood import diag, local_analysis                     # noqa: E402
 from hererisk.flood.index import build_index, main as flood_cli       # noqa: E402
-from hererisk.location.flood_provider import FloodProvider            # noqa: E402
+from hererisk.flood.reference_v01 import ReferenceFloodProviderV01 as FloodProvider   # noqa: E402
 from test_flood_provider import feat, poly, source, write_a31a, write_isj, write_n03, write_regions, sq   # noqa: E402
 
 LAT0, LON0 = 35.0, 139.0

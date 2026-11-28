@@ -4,7 +4,9 @@
 #   docker compose --profile admin up -d      # + data-inventory (management page)
 #   docker compose --profile init run --rm token          # once: Bearer token file
 #   docker compose --profile init run --rm elevation-init # once: fixture elevation data
-#   docker compose --profile init run --rm flood-index    # once (and after a flood registration change)
+#   docker compose --profile init run --rm flood-index    # v0.1 index: flood-verify / diagnosis pipeline source
+#   docker compose --profile init run --rm flood-index-v2 # Phase 4-N.6: per-source v0.2 indexes + reference file
+#   docker compose --profile init run --rm admin-index    # Phase 4-N.5: N03 admin index (Location Resolver)
 #   docker compose --profile verify run --rm flood-verify  # check the flood index against the source
 #   docker compose --profile verify run --rm flood-local-analysis  # Phase 4-C PoC (diagnosis only)
 #   docker compose --profile init run --rm flood-diag-build   # Phase 4-D: prepare invalid polygons (offline)
@@ -78,12 +80,17 @@ services:
     command: ["python", "-m", "hererisk.location.server", "--host", "0.0.0.0", "--port", "8001", "--container",
               "--address-regions", "/data/regions.json",
               "--elevation-api", "http://elevation-api:8000", "--elevation-token-file", "/run/secrets/api_token",
-              "--elevation-fixture", "--flood-index", "/var/lib/hererisk-flood/flood-index.sqlite"]
+              "--elevation-fixture", "--flood-index-refs", "/var/lib/hererisk-flood-v2/refs.json",
+              "--admin-index", "/var/lib/hererisk-admin/admin.sqlite",
+              # Phase 4-N.6: local verification sample (C_admin 40 MiB, R_transient 56 MiB, M_base 256 MiB: OWNER's
+              # provisional values for local verification, not approved operational settings; conf defaults unchanged)
+              "--resources-env", "/app/env/samples/location-resources.local-verification.json"]
     ports:
       - "127.0.0.1:8001:8001"
     volumes:
       - ${HERERISK_DATA_DIR:-${HOME}/hererisk-data}:/data:ro
-      - flood-index:/var/lib/hererisk-flood:ro
+      - flood-index-v2:/var/lib/hererisk-flood-v2:ro
+      - admin-index:/var/lib/hererisk-admin:ro
     secrets:
       - api_token
     networks:
@@ -106,7 +113,10 @@ services:
     command: ["python", "-m", "hererisk.location.server", "--host", "0.0.0.0", "--port", "8001", "--container",
               "--address-regions", "/data/regions.json",
               "--elevation-api", "http://elevation-api:8000", "--elevation-token-file", "/run/secrets/api_token",
-              "--elevation-fixture", "--flood-index", "/var/lib/hererisk-flood/flood-index.sqlite",
+              "--elevation-fixture", "--flood-index-refs", "/var/lib/hererisk-flood-v2/refs.json",
+              "--admin-index", "/var/lib/hererisk-admin/admin.sqlite",
+              "--resources-env", "/app/env/samples/location-resources.local-verification.json",
+              "--flood-index", "/var/lib/hererisk-flood/flood-index.sqlite",
               "--flood-settings", "/etc/hererisk/flood-settings.json",
               "--flood-diag-index", "/var/lib/hererisk-flood-diag/flood-diag.sqlite"]
     ports:
@@ -114,6 +124,8 @@ services:
     volumes:
       - ${HERERISK_DATA_DIR:-${HOME}/hererisk-data}:/data:ro
       - flood-index:/var/lib/hererisk-flood:ro
+      - flood-index-v2:/var/lib/hererisk-flood-v2:ro
+      - admin-index:/var/lib/hererisk-admin:ro
       - flood-diag:/var/lib/hererisk-flood-diag:ro
       - ./deploy/flood/flood-settings.shadow.json:/etc/hererisk/flood-settings.json:ro
     secrets:
@@ -138,7 +150,10 @@ services:
     command: ["python", "-m", "hererisk.location.server", "--host", "0.0.0.0", "--port", "8001", "--container",
               "--address-regions", "/data/regions.json",
               "--elevation-api", "http://elevation-api:8000", "--elevation-token-file", "/run/secrets/api_token",
-              "--elevation-fixture", "--flood-index", "/var/lib/hererisk-flood/flood-index.sqlite",
+              "--elevation-fixture", "--flood-index-refs", "/var/lib/hererisk-flood-v2/refs.json",
+              "--admin-index", "/var/lib/hererisk-admin/admin.sqlite",
+              "--resources-env", "/app/env/samples/location-resources.local-verification.json",
+              "--flood-index", "/var/lib/hererisk-flood/flood-index.sqlite",
               "--flood-settings", "/etc/hererisk/flood-settings.json",
               "--flood-diag-index", "/var/lib/hererisk-flood-diag/flood-diag.sqlite"]
     ports:
@@ -146,6 +161,8 @@ services:
     volumes:
       - ${HERERISK_DATA_DIR:-${HOME}/hererisk-data}:/data:ro
       - flood-index:/var/lib/hererisk-flood:ro
+      - flood-index-v2:/var/lib/hererisk-flood-v2:ro
+      - admin-index:/var/lib/hererisk-admin:ro
       - flood-diag:/var/lib/hererisk-flood-diag:ro
       - ./deploy/flood/flood-settings.diagnostic-api.json:/etc/hererisk/flood-settings.json:ro
     secrets:
@@ -206,6 +223,21 @@ services:
     volumes:
       - ${HERERISK_DATA_DIR:-${HOME}/hererisk-data}:/data:ro
       - flood-index:/var/lib/hererisk-flood
+
+  flood-index-v2:   # Phase 4-N.6: per-source v0.2 flood indexes + the local verification reference file
+    <<: *hardening
+    profiles: ["init"]
+    network_mode: none
+    restart: "no"
+    mem_limit: 1g
+    # --scope all: every feature of each source (no prefecture selection). Its largest component needs 32.3 MB of
+    # search.transient_budget_bytes at start, a point up to 50.1 MB: the local verification sample (56 MiB) is needed
+    # (OWNER's provisional value, Phase 4-N.6). --scope service-region keeps the v0.1 selection (18.2 MB at start).
+    command: ["python", "-m", "hererisk.flood", "build-v2", "--regions", "/data/regions.json", "--scope", "all",
+              "--output-dir", "/var/lib/hererisk-flood-v2/v2", "--refs-out", "/var/lib/hererisk-flood-v2/refs.json"]
+    volumes:
+      - ${HERERISK_DATA_DIR:-${HOME}/hererisk-data}:/data:ro
+      - flood-index-v2:/var/lib/hererisk-flood-v2
 
   flood-verify:   # one-shot check of the flood index / provider against the official ZIPs (read only)
     <<: *hardening
@@ -358,7 +390,7 @@ services:
     command: ["python", "-m", "hererisk.location.server", "--host", "0.0.0.0", "--port", "8001", "--container",
               "--address-regions", "/data/${HERERISK_TSUNAMI_REGIONS:-regions-tsunami.json}",
               "--elevation-api", "http://elevation-api:8000", "--elevation-token-file", "/run/secrets/api_token",
-              "--elevation-fixture", "--flood-index", "/var/lib/hererisk-flood/flood-index.sqlite",
+              "--elevation-fixture", "--flood-index-refs", "/var/lib/hererisk-flood-v2/refs.json",
               "--tsunami-index-refs", "/var/lib/hererisk-tsunami-v2/refs.json",
               "--admin-index", "/var/lib/hererisk-admin/admin.sqlite",
               "--resources-env", "/app/env/samples/location-resources.local-verification.json"]
@@ -366,7 +398,7 @@ services:
       - "127.0.0.1:8013:8001"
     volumes:
       - ${HERERISK_DATA_DIR:-${HOME}/hererisk-data}:/data:ro
-      - flood-index:/var/lib/hererisk-flood:ro
+      - flood-index-v2:/var/lib/hererisk-flood-v2:ro
       - tsunami-index-v2:/var/lib/hererisk-tsunami-v2:ro
       - admin-index:/var/lib/hererisk-admin:ro
     secrets:
@@ -397,6 +429,8 @@ volumes:
     name: hererisk-flood-index
   flood-diag:
     name: hererisk-flood-diag
+  flood-index-v2:
+    name: hererisk-flood-index-v2
   tsunami-index:
     name: hererisk-tsunami-index
   tsunami-index-v2:

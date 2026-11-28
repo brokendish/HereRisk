@@ -1,211 +1,198 @@
-"""FloodProvider (Phase 4-A): the Location API ``hazards.flood`` section from registered official
-flood inundation data (国土数値情報 A31a), searched per source and independently.
+"""FloodProvider (Phase 4-A, on the nationwide common base since Phase 4-N.6): the Location API
+``hazards.flood`` section from registered official flood inundation data (国土数値情報 A31a), searched per
+source and independently.
 
-Start-up (any failure -> the server does not start; nothing is served from unverified data):
+Contracts: docs/api/flood-api-mvp-contract-v0.1.md (the section), docs/api/location-resolver-contract-v0.1.md
+3.4 (S-1..S-5, INV-1..INV-5) and chapter 4 (the Loader). Nothing in the section's meaning changed in 4-N.6;
+the data is read point by point instead of being loaded whole (the same path as the tsunami provider):
 
-* the registration (``flood_sources`` in the regions file) must equal the one the index was built
-  from (``python -m hererisk.flood build``); each registered ZIP and N03 file must have the SHA-256
-  recorded in the index
-* the service region of each source is the union of its prefectures' N03 polygons
+    point -> CommonBase.search("flood")      Location Resolver -> Source Resolver -> one Loader session:
+                                              candidates -> relation.ComponentIndex (official relation) ->
+                                              attributes of the listed components -> plain values
+          -> the section (same fields, order and status rules as Phase 4-A)
 
-Per point (Flood Official Data Presentation contract chapters 6-8; Flood API MVP contract 5-6):
+The engine's rules are the v0.1 provider's (``relation`` was written from ``_Source.search``): a usable
+(``valid``) component that contains the point is a zone, one whose edge holds it a boundary contact; a pending
+component (``invalid_geometry`` / ``feature_invalid_component``) whose bounding box holds it (edge included) is
+an unknown (L1, never "no zone"). Each list is in ``zone_ref`` order per source.
 
-* the point's relation to each source's service region: ``inside`` / ``boundary`` (within 10 m of
-  the region's outer edge, either side) / outside. Sources whose region is far are not listed
-* every listed source is searched on its own; nothing is compared, merged, ranked or reduced
-* ``zones``: usable components that contain the point (each one separately, its source class kept)
-* ``boundary_contacts``: usable components whose edge the point lies on (not a confirmed match)
-* ``unknowns``: pending components (invalid / involved in a feature-level invalidity) whose bounding
-  box contains the point, boundary included (L1). They are never dropped and never read as "no zone"
+Start-up (any failure -> FloodIndexError, the server does not start): the registration (``flood_sources``) is
+not empty; the explicit local verification reference file (``hererisk.flood.index_v2.read_refs``, written by
+``build-v2 --refs-out``) names exactly one v0.2 index per registered source; each is opened once by the Loader
+(SHA-256, layout, ``hererisk-flood-index-v0.2``, generation, ``status: complete``) and its meta must hold this
+source's registration, the SHA-256 of each registered ZIP, ``publish_state: local_verification_only``, a scope
+that covers the registered service region (``all``, or ``service_region`` with the same prefectures and N03
+SHA-256: ``hererisk.flood.index_v2``) and the attribute columns read here; the N03 admin index matches the
+regions file. No flood geometry is loaded at start.
 
-Location API status:
+Per point:
 
-    no listed source                     -> not_available (outside_service_region)
-    a source has zones                   -> available (results = every zone of every source)
-    no zones; unknowns / boundary_contacts / region boundary -> unknown (reasons listed)
-    every listed source searched, inside, nothing found      -> no_match (NOT a statement of safety;
-                                                                A31a has no assessed extent)
-    the answer would exceed MAX_ITEMS    -> error (flood_response_limit_exceeded), never a partial list
+    selection not complete / a selected source's search fails   -> raises (provider_failed)        S-1
+    the engine would list more than MAX_ITEMS                    -> error (flood_response_limit_exceeded)
+    no selected source                                           -> not_available (outside_service_region) S-2
+    a source has zones                                           -> available (every zone of every source) S-3
+    no zones; unknowns / boundary_contacts / region boundary
+      (a candidate prefecture without a source included)         -> unknown (reasons listed)        S-4
+    otherwise                                                    -> no_match (NOT a statement of safety) S-5
 
-A search failure of one source raises, so the whole section becomes ``error`` (no partial success).
+Shadow / diagnostic API (``flood_shadow``, ``flood_diagnostics``) wrap this provider through ``lookup`` only.
 """
 
 from __future__ import annotations
 
 import json
-import math
-import sqlite3
-import threading
 from pathlib import Path
 from typing import Any
 
-import shapely
-
+from hererisk.common.loader.resources import ResourceSettings
+from hererisk.common.polygon import relation
 from hererisk.data_inventory.inventory import DEFAULT_LEDGER, load_ledger
-from hererisk.flood import a31a
+from hererisk.flood import a31a, index_v2
 from hererisk.flood.errors import FloodIndexError
-from hererisk.flood.index import LIMITATIONS, read_meta
+from hererisk.flood.index import LIMITATIONS
 from hererisk.flood.registry import CATEGORIES, SCENARIO_LABELS, load_flood_sources, registration_view
 from hererisk.location.address_regions import load_regions
+from hererisk.location.common_base import BaseError, CommonBase, SearchIncomplete
 from hererisk.location.model import AVAILABLE, NO_MATCH, NOT_AVAILABLE, UNKNOWN, error_section
-from hererisk.location.n03_municipality import BOUNDARY_TOLERANCE_M, _read_file as read_n03
+from hererisk.location.resolver import INSIDE
 
+HAZARD = "flood"
 MAX_ITEMS = 500
 NO_MATCH_SCOPE_NOTICE = ("登録されている浸水想定区域に該当しませんでした。原典は評価済みの範囲を示していないため、"
                          "浸水しないことを意味しません。登録されていない公式情報（内水・高潮・他の想定等）もありえます。")
 DATA_USE_NOTICE = "公式データの利用条件は確認中です。ローカルでの検証に限ります（一般公開の承認はありません）。"
+ATTRIBUTES = ("product_ref", "river_code", "river_name", "manager", "depth_class")
 
 
-def _tol_deg(lat: float) -> float:
-    return BOUNDARY_TOLERANCE_M / (111320.0 * max(0.01, math.cos(math.radians(lat))))
+class FloodLookupError(FloodIndexError):
+    """A search that did not complete (selection or a source). Fixed message; the orchestrator answers
+    ``provider_failed`` and never shows it."""
 
 
-class _Region:
-    def __init__(self, polygons: list[Any]) -> None:
-        self.geom = shapely.union_all(polygons)
-        self.edge = self.geom.boundary
-        shapely.prepare(self.geom)
-        shapely.prepare(self.edge)
-        # GEOS builds a prepared geometry's indexes lazily, per operation, on first use; two threads doing
-        # that at once corrupt the heap (Phase 4-N.4.1). The prepared geometries are used one thread at a time
-        self._lock = threading.Lock()
-
-    def relation(self, pt: Any, lat: float) -> str | None:
-        tol = _tol_deg(lat)
-        with self._lock:
-            if not shapely.dwithin(self.geom, pt, tol):
-                return None
-            if self.geom.contains(pt) and not shapely.dwithin(self.edge, pt, tol):
-                return "inside"
-            return "boundary"
-
-
-_COLUMNS = "zone_ref, reason, product_ref, river_code, river_name, manager, depth_class"
-
-
-class _Source:
-    """One registered source. In memory: usable geometries (STRtree), pending bounding boxes and the
-    index row ids. The attributes of a hit are read from the read-only index (a few rows per point)."""
-
-    def __init__(self, reg: dict[str, Any], db: "_Index", ledger: dict[str, dict[str, Any]], region: _Region) -> None:
-        self.reg, self.region, self._db = reg, region, db
-        self.public = {"source_id": reg["source_id"], "organization": reg["organization"], "title": reg["title"],
-                       "category": reg["category"], "category_label": CATEGORIES[reg["category"]],
-                       "scenario": reg["scenario"], "scenario_label": SCENARIO_LABELS[reg["scenario"]],
-                       "data_version": reg["data_year"], "attribution": {"text": a31a.ATTRIBUTION}}
-        usage = [((ledger.get(f["ledger_entry"]) or {}).get("usage_terms") or {}) for f in reg["files"]]
-        statuses = sorted({u.get("status", "unknown") for u in usage})
-        approved = all(u.get("status") == "approved" and u.get("approval_ref") for u in usage)
-        self.data_use = {"scope": "local_verification_only", "usage_terms": statuses[0] if len(statuses) == 1 else statuses,
-                         "public_approval": "approved" if approved else "unconfirmed"}
-        self._ids: list[int] = []
-        self._geoms: list[Any] = []
-        self._pending: list[tuple[int, float, float, float, float]] = []
-        cursor = db.conn.execute("SELECT rowid, usable, minx, miny, maxx, maxy, wkb FROM components "
-                                 "WHERE source_id = ? ORDER BY rowid", (reg["source_id"],))
-        while batch := cursor.fetchmany(5000):
-            wkb = []
-            for rowid, usable, minx, miny, maxx, maxy, blob in batch:
-                if usable:
-                    self._ids.append(rowid)
-                    wkb.append(blob)
-                else:
-                    self._pending.append((rowid, minx, miny, maxx, maxy))
-            if wkb:
-                self._geoms.extend(shapely.from_wkb(wkb))
-        self._tree = shapely.STRtree(self._geoms)
-        self._ptree = shapely.STRtree([shapely.box(*r[1:]) for r in self._pending])
-
-    def search(self, pt: Any, x: float, y: float, relation: str) -> dict[str, Any]:
-        zones, contacts, unknowns = [], [], []
-        for i in self._tree.query(pt):
-            g = self._geoms[int(i)]
-            if g.contains(pt):
-                zones.append(self._ids[int(i)])
-            elif g.intersects(pt):
-                contacts.append(self._ids[int(i)])
-        for i in self._ptree.query(pt):
-            rowid, minx, miny, maxx, maxy = self._pending[int(i)]
-            if minx <= x <= maxx and miny <= y <= maxy:     # boundary included
-                unknowns.append(rowid)
-        rows = self._db.rows(zones + contacts + unknowns)
-        key = lambda z: z["zone_ref"]   # noqa: E731
-        return {**self.public, "service_region_relation": relation, "assessed_extent_relation": "unknown",
-                "data_use": self.data_use,
-                "zones": sorted((_item(rows[r]) for r in zones), key=key),
-                "unknowns": sorted(({**_item(rows[r], depth=False), "reason": rows[r][1], "unknown_level": "L1"}
-                                    for r in unknowns), key=key),
-                "boundary_contacts": sorted((_item(rows[r]) for r in contacts), key=key)}
-
-
-def _item(r: tuple, depth: bool = True) -> dict[str, Any]:
-    item = {"zone_ref": r[0], "product_ref": r[2], "river_code": r[3], "river_name_in_source": r[4],
-            "river_manager_in_source": r[5]}
+def _item(a: dict[str, Any], ref: str, depth: bool = True) -> dict[str, Any]:
+    item = {"zone_ref": ref, "product_ref": a["product_ref"], "river_code": a["river_code"],
+            "river_name_in_source": a["river_name"], "river_manager_in_source": a["manager"]}
     if depth:
-        item["depth_class"] = json.loads(r[6])
+        item["depth_class"] = json.loads(a["depth_class"])
     return item
-
-
-class _Index:
-    """The read-only index connection, shared by the request threads under a lock."""
-
-    def __init__(self, path: Path) -> None:
-        self.conn = sqlite3.connect(f"file:{Path(path)}?mode=ro", uri=True, check_same_thread=False)
-        self._lock = threading.Lock()
-
-    def rows(self, rowids: list[int]) -> dict[int, tuple]:
-        if not rowids:
-            return {}
-        with self._lock:
-            got = {r[0]: r[1:] for r in self.conn.execute(
-                f"SELECT rowid, {_COLUMNS} FROM components WHERE rowid IN ({','.join('?' * len(rowids))})", rowids)}
-        if len(got) != len(set(rowids)):
-            raise FloodIndexError("flood index rows missing")   # the whole section becomes an error
-        return got
 
 
 class FloodProvider:
     id = "flood-a31a-local"
 
-    def __init__(self, regions_file: Path, index: Path, *, ledger_file: Path = DEFAULT_LEDGER) -> None:
+    def __init__(self, regions_file: Path, index_refs: Path, admin_index: Path | None = None, *,
+                 settings: ResourceSettings | None = None, base: CommonBase | None = None,
+                 ledger_file: Path = DEFAULT_LEDGER) -> None:
+        """``base``: the process's common base (shared with the tsunami provider by the server). Without it
+        the provider builds its own from ``admin_index`` and ``settings`` (closed with the provider)."""
         regions_file = Path(regions_file).expanduser()
         sources = load_flood_sources(regions_file)
         if not sources:
             raise FloodIndexError("the regions file has no flood_sources")
-        meta = read_meta(index)
-        if meta["registration"] != [registration_view(s) for s in sources]:
-            raise FloodIndexError("the flood index was built from another registration; rebuild it")
-        for s in sources:
-            for f in s["files"]:
-                if a31a.sha256_file(f["path"]) != meta["zip_sha256"].get(f["file_name"]):
-                    raise FloodIndexError("a registered flood file differs from the indexed one; rebuild the index")
-        n03 = {r["prefecture_code"]: r["address_n03"] for r in load_regions(regions_file)}
-        region_polys: dict[str, list[Any]] = {}
-        for pref in sorted({p for s in sources for p in s["service_prefectures"]}):
-            if a31a.sha256_file(n03[pref]) != (meta["n03"].get(pref) or {}).get("sha256"):
-                raise FloodIndexError("a service-region N03 file differs from the indexed one; rebuild the index")
-            region_polys[pref] = [g for _, g, _ in read_n03(n03[pref], pref)[1]]
-        ledger = {e.get("entry_id"): e for e in load_ledger(ledger_file)}
-        self._index = _Index(index)
-        self._sources = [_Source(s, self._index, ledger,
-                                 _Region([g for p in s["service_prefectures"] for g in region_polys[p]]))
-                         for s in sources]
-        self.meta = {"built_at": meta["built_at"], "validator": meta["validator"], "limitations": meta["limitations"]}
+        refs = index_v2.read_refs(index_refs)
+        self._own = base is None
+        try:
+            self._base = base or CommonBase(regions_file, admin_index, settings)
+        except BaseError as exc:
+            raise FloodIndexError(f"flood {exc}") from None
+        try:
+            metas = self._base.register(HAZARD, sources, refs, ATTRIBUTES)
+            n03 = {r["prefecture_code"]: r["address_n03"] for r in load_regions(regions_file)}
+            ledger = {e.get("entry_id"): e for e in load_ledger(ledger_file)}
+            self._public: dict[str, dict[str, Any]] = {}
+            self._data_use: dict[str, dict[str, Any]] = {}
+            self.meta: dict[str, dict[str, Any]] = {}
+            self._registration = [registration_view(s) for s in sources]
+            for s in sources:
+                sid, meta = s["source_id"], metas[s["source_id"]]
+                if meta.get("registration") != registration_view(s):
+                    raise FloodIndexError("a flood index was built from another registration; rebuild it")
+                for f in s["files"]:
+                    if a31a.sha256_file(f["path"]) != (meta["files"].get(f["file_name"]) or {}).get("sha256"):
+                        raise FloodIndexError("a registered flood file differs from the indexed one; rebuild the index")
+                self._check_scope(meta.get("scope"), s, n03)
+                self._public[sid] = {"source_id": sid, "organization": s["organization"], "title": s["title"],
+                                     "category": s["category"], "category_label": CATEGORIES[s["category"]],
+                                     "scenario": s["scenario"], "scenario_label": SCENARIO_LABELS[s["scenario"]],
+                                     "data_version": s["data_year"], "attribution": {"text": a31a.ATTRIBUTION}}
+                usage = [((ledger.get(f["ledger_entry"]) or {}).get("usage_terms") or {}) for f in s["files"]]
+                statuses = sorted({u.get("status", "unknown") for u in usage})
+                approved = all(u.get("status") == "approved" and u.get("approval_ref") for u in usage)
+                self._data_use[sid] = {"scope": "local_verification_only",
+                                       "usage_terms": statuses[0] if len(statuses) == 1 else statuses,
+                                       "public_approval": "approved" if approved else "unconfirmed"}
+                self.meta[sid] = {"generation": meta["generation"], "built_at": meta["built_at"],
+                                  "validator": meta["validator"], "limitations": meta["limitations"],
+                                  "files": {k: v["sha256"] for k, v in meta["files"].items()}}
+        except BaseError as exc:
+            self.close()
+            raise FloodIndexError(f"flood {exc}") from None
+        except BaseException:
+            self.close()
+            raise
+
+    @staticmethod
+    def _check_scope(scope: Any, source: dict[str, Any], n03: dict[str, Path]) -> None:
+        """``all``: every feature of the source. ``service_region``: the v0.1 selection, valid only for the
+        registered service prefectures and the same N03 files (else a point near the region could miss one)."""
+        if scope == {"kind": "all"}:
+            return
+        if not isinstance(scope, dict) or scope.get("kind") != "service_region" \
+                or scope.get("prefectures") != list(source["service_prefectures"]) \
+                or any(a31a.sha256_file(n03[p]) != (scope.get("n03_sha256") or {}).get(p) for p in source["service_prefectures"]):
+            raise FloodIndexError("a flood index's scope does not cover the registered service region; rebuild it")
+
+    def check_derived_index(self, flood_index_v01: Path) -> None:
+        """Shadow / diagnostic API: the diagnosis index was derived from a v0.1 flood index; that index must
+        hold the same registration and the same ZIP SHA-256 as the v0.2 indexes served here (its meta only)."""
+        from hererisk.flood.index import read_meta
+        meta = read_meta(flood_index_v01)
+        want = {name: sha for m in self.meta.values() for name, sha in m["files"].items()}
+        if meta["registration"] != self._registration or meta["zip_sha256"] != want:
+            raise FloodIndexError("the diagnosis index's flood index differs from the served one; rebuild it")
+
+    _loader = property(lambda self: self._base.loader)
+    _resolver = property(lambda self: self._base.resolver)
+    _select = property(lambda self: self._base._select)
+
+    def close(self) -> None:
+        if self._own and getattr(self, "_base", None) is not None:
+            self._base.close()
+
+    def stats(self) -> dict[str, Any]:
+        return {"loader": self._base.loader.stats()}
 
     def lookup(self, lat: float, lon: float) -> dict[str, Any]:
-        pt = shapely.Point(lon, lat)                       # GeoJSON axis order: x = lon, y = lat
-        listed = [(s, rel) for s in self._sources if (rel := s.region.relation(pt, lat)) is not None]
         base = {"provider": self.id, "synthetic": False, "candidate_scope": "registered_sources_in_service_region",
                 "candidate_completeness": "not_guaranteed", "limitations": LIMITATIONS,
                 "identifiers": "provisional_local", "data_use_notice": DATA_USE_NOTICE}
-        if not listed:
-            return {**base, "status": NOT_AVAILABLE, "results": None, "reason": "outside_service_region"}
-        sources = [s.search(pt, lon, lat, rel) for s, rel in listed]
-        if sum(len(s[k]) for s in sources for k in ("zones", "unknowns", "boundary_contacts")) > MAX_ITEMS:
+        try:
+            found = self._base.search(HAZARD, lat, lon, max_features=MAX_ITEMS)
+        except SearchIncomplete:
+            raise FloodLookupError("the flood search did not complete") from None           # S-1
+        selection = found.selection
+        if not selection.sources:
+            return {**base, "status": NOT_AVAILABLE, "results": None, "reason": "outside_service_region"}   # S-2
+        if found.limit:
             return error_section(self.id, "flood_response_limit_exceeded")
+        sources = []
+        for s in selection.sources:
+            zones, contacts, unknowns = [], [], []
+            for f, a in found.features[s["source_id"]]:
+                if f["evaluation"] == relation.PENDING:
+                    unknowns.append({**_item(a, f["feature_ref"], depth=False),
+                                     "reason": f["geometry_state"]["validity"], "unknown_level": "L1"})
+                elif f["relation"] == relation.INSIDE:
+                    zones.append(_item(a, f["feature_ref"]))
+                else:
+                    contacts.append(_item(a, f["feature_ref"]))
+            sid = s["source_id"]
+            sources.append({**self._public[sid], "service_region_relation": s["service_region_relation"],
+                            "assessed_extent_relation": "unknown", "data_use": self._data_use[sid],
+                            "zones": zones, "unknowns": unknowns, "boundary_contacts": contacts})
         summary = {"sources_total": len(sources), "sources_with_zones": sum(1 for s in sources if s["zones"]),
                    "sources_with_unknown_or_boundary": sum(1 for s in sources if s["unknowns"] or s["boundary_contacts"])}
-        region_state = "inside" if all(s["service_region_relation"] == "inside" for s in sources) else "region_boundary"
+        region_state = "inside" if selection.region_state == INSIDE else "region_boundary"   # SR-8 included
         out = {**base, "region_state": region_state, "summary": summary,
                "searched_sources": [s["source_id"] for s in sources], "sources": sources}
         results = [{"source": {k: s[k] for k in ("source_id", "organization", "title", "data_version", "scenario")},
@@ -215,10 +202,10 @@ class FloodProvider:
                     "river_name_in_source": z["river_name_in_source"]}
                    for s in sources for z in s["zones"]]
         if results:
-            return {**out, "status": AVAILABLE, "results": results}
+            return {**out, "status": AVAILABLE, "results": results}                          # S-3
         reasons = [r for r, hit in (("pending_geometry_zone", any(s["unknowns"] for s in sources)),
                                     ("zone_boundary_contact", any(s["boundary_contacts"] for s in sources)),
                                     ("service_region_boundary", region_state == "region_boundary")) if hit]
         if reasons:
-            return {**out, "status": UNKNOWN, "results": None, "reasons": reasons}
-        return {**out, "status": NO_MATCH, "results": [], "scope_notice": NO_MATCH_SCOPE_NOTICE}
+            return {**out, "status": UNKNOWN, "results": None, "reasons": reasons}           # S-4
+        return {**out, "status": NO_MATCH, "results": [], "scope_notice": NO_MATCH_SCOPE_NOTICE}   # S-5

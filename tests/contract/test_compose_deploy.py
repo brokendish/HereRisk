@@ -125,9 +125,13 @@ def test_flood_index_is_built_offline_and_mounted_read_only() -> None:
     assert 'profiles: ["init"]' in build and "network_mode: none" in build
     assert "${HERERISK_DATA_DIR:-${HOME}/hererisk-data}:/data:ro" in build   # official data stays read only
     assert "flood-index:/var/lib/hererisk-flood\n" in build                  # only the index volume is writable
-    loc = _service("location-api")
-    assert "flood-index:/var/lib/hererisk-flood:ro" in loc and "--flood-index" in loc
-    assert "name: hererisk-flood-index" in COMPOSE
+    loc = _service("location-api")                                    # Phase 4-N.6: v0.2 through the common base
+    assert "flood-index-v2:/var/lib/hererisk-flood-v2:ro" in loc and "--flood-index-refs" in loc
+    assert "admin-index:/var/lib/hererisk-admin:ro" in loc and "MALLOC_ARENA_MAX" not in loc   # not an operational setting
+    assert "/app/env/samples/location-resources.local-verification.json" in loc   # OWNER's local verification sample
+    v2 = _service("flood-index-v2")
+    assert 'profiles: ["init"]' in v2 and "network_mode: none" in v2 and "flood-index-v2:/var/lib/hererisk-flood-v2\n" in v2
+    assert "name: hererisk-flood-index" in COMPOSE and "name: hererisk-flood-index-v2" in COMPOSE
 
 
 def test_flood_verify_is_one_shot_and_read_only() -> None:
@@ -192,7 +196,9 @@ def test_data_inventory_is_admin_only_and_isolated() -> None:
     assert "secrets:" not in inv                                      # no token for the page
     for name in ("location-api", "elevation-api"):
         svc = _service(name)
-        assert "profiles:" not in svc and re.search(r"networks:\n\s+- public\n", svc) and "admin" not in svc
+        assert "profiles:" not in svc and re.search(r"networks:\n\s+- public\n", svc)
+        # not on the admin network (Phase 4-N.6: "--admin-index" is the N03 administrative-area index, not the page)
+        assert not re.search(r"networks:\n(\s+- \S+\n)*\s+- admin\n", svc) and "data-inventory" not in svc
     assert "--serve" in inv and "--container" in inv
 
 

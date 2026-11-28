@@ -661,6 +661,19 @@ docker compose --profile tsunami up -d location-api-tsunami # 住所＋洪水＋
 - 東京都の33,124 Featureで、GMLとの独立検証（属性・8桁の座標・分類・9,297地点）が全件一致しました。1GBのコンテナで、住所＋洪水＋津波のピークRSSは818MBです。
 - **Phase 4-N.5**: 津波Providerは全国対応の共通基盤（Location Resolver・Source Resolver・Regional Index Loader）を使い、地点ごとにソース別のv0.2索引を読みます。起動時に津波の形状を読みません。応答の形と意味は変えていません（v0.1の参照実装と60,905地点で比較、差は既知の分類の71地点だけ。[契約8章](docs/api/tsunami-api-mvp-contract-v0.1.md)）。1GBのコンテナで住所＋洪水＋津波の起動後RSSは501MB、8並列のピークは674MB（`MALLOC_ARENA_MAX=2`、ローカル検証の設定）。
 
+### 洪水Providerの共通基盤への移行（Phase 4-N.6、ローカル検証のみ）
+
+洪水Providerも津波と同じ共通基盤（Location Resolver・Source Resolver・Regional Index Loader、1プロセスに1組）を使い、地点ごとにソース別のv0.2索引を読みます。応答の形と意味は変えていません（v0.1の参照実装と74,045地点で比較、差は既知の分類の78地点だけ。[契約14章](docs/api/flood-api-mvp-contract-v0.1.md)）。旧方式の洪水の常駐（約440MB）がなくなり、住所＋洪水＋津波のLocation APIの起動後RSSは約500MB → 176MBになりました。
+
+```sh
+docker compose --profile init run --rm flood-index-v2   # ソース別のv0.2索引と参照ファイル
+docker compose --profile init run --rm admin-index      # N03の管理索引（Location Resolver）
+docker compose up -d --build                            # location-api（住所＋洪水）
+```
+
+- 実データの国管理河川（関東地方整備局）の巨大な区域のため、地点ごとに最大50MBの一時領域が要ります。compose の location-api 系は、ローカル検証用の暫定値（`env/samples/location-resources.local-verification.json`: 一時領域56MiB・M_base 256MiB・C_admin 40MiB、運用の承認ではない）で起動します。
+- 並列の負荷では、glibc 標準の設定だと1GBのコンテナが停止します（`MALLOC_ARENA_MAX=2` の検証では8並列のピーク290MB）。運用の設定は未決定です。
+
 ### 全国対応のための現在地判定・地域別データ参照基盤（Phase 4-N.1、設計のみ）
 
 全国のデータを登録しても、全都道府県のPolygonを起動時にメモリへ展開しない構成の設計案です（[設計](docs/architecture/nationwide-location-index-design-v0.1.md)、[内部契約案](docs/api/location-resolver-contract-v0.1.md)）。**コード・索引・APIの応答は変えていません。実装はOWNERの承認後です。**

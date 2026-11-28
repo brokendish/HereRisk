@@ -23,7 +23,7 @@ from hererisk.flood.index import build_index                               # noq
 from hererisk.location import flood_diagnostics, server as location_server   # noqa: E402
 from hererisk.location.api import FLOOD_DIAGNOSIS_PATH, PATH               # noqa: E402
 from hererisk.location.flood_diagnostics import FloodDiagnosisApi           # noqa: E402
-from hererisk.location.flood_provider import FloodProvider                 # noqa: E402
+from hererisk.flood.reference_v01 import ReferenceFloodProviderV01 as FloodProvider   # noqa: E402
 from test_flood_diag import FEATURES, INVERTED, ll, prepared, ring          # noqa: E402,F401  (fixture + helpers)
 from test_flood_provider import feat, poly, source, write_a31a, write_isj, write_n03, write_regions, sq   # noqa: E402
 
@@ -61,7 +61,21 @@ def _server(prepared, tmp_path, *, api: bool | None, shadow=False):
     if api is not None:
         kw = {"flood_settings": _settings(tmp_path, shadow=shadow, api=api),
               "flood_diag_index": diag_path if (api or shadow) else None}
-    return location_server.build_server("127.0.0.1", 0, address_regions=regions, flood_index=index, **kw)
+    if kw.get("flood_diag_index") is not None:
+        kw["flood_index"] = index                     # the diagnosis index's v0.1 source (meta only)
+    return location_server.build_server("127.0.0.1", 0, address_regions=regions, **_service_args(regions, tmp_path), **kw)
+
+
+def _service_args(regions, tmp_path):
+    """Phase 4-N.6: the server's flood section comes from the common base (v0.2 + N03 admin index)."""
+    from hererisk.flood.index_v2 import build as build_v2, write_refs
+    from hererisk.location.admin_index import build_index as build_admin
+    d = tmp_path / "svc"
+    if not (d / "refs.json").exists():
+        d.mkdir(parents=True, exist_ok=True)
+        write_refs(d / "refs.json", build_v2(regions, d / "v2"))
+        build_admin(regions, d / "admin.sqlite")
+    return {"flood_index_refs": d / "refs.json", "admin_index": d / "admin.sqlite"}
 
 
 def _get(srv, path, lat, lon):
@@ -247,7 +261,9 @@ def test_start_checks_the_diagnosis_index(prepared, tmp_path) -> None:
     with pytest.raises(DiagIndexError, match="incomplete"):
         _server(prepared, tmp_path, api=True)
     diag_path.write_bytes(good)
-    base = ["--port", "0", "--address-regions", str(regions), "--flood-index", str(index)]
+    svc = _service_args(regions, tmp_path)
+    base = ["--port", "0", "--address-regions", str(regions), "--flood-index-refs", str(svc["flood_index_refs"]),
+            "--admin-index", str(svc["admin_index"]), "--flood-index", str(index)]
     on = _settings(tmp_path, api=True)
     assert location_server.main(base + ["--flood-settings", str(on)]) == 2               # API without its index
     off = _settings(tmp_path, api=False)

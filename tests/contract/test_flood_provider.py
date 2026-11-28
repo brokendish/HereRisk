@@ -1,4 +1,6 @@
-"""Phase 4-A: Flood Provider (A31a, local index) on synthetic fixtures.
+"""Phase 4-A: Flood Provider (A31a) on synthetic fixtures. Since Phase 4-N.6 the provider under test is the
+service one (common base: Location Resolver + Source Resolver + Regional Index Loader on the per-source v0.2
+indexes); the v0.1 reference provider (``hererisk.flood.reference_v01``) is the comparison.
 
 Synthetic prefectures 13 (lon 139.000-139.010) and 14 (lon 139.010-139.030), lat 35.000-35.010,
 and synthetic A31a ZIPs in the official layout (scenario folders, metadata XML, one feature per
@@ -23,6 +25,12 @@ from hererisk.flood.index import build_index, main as flood_cli, trace   # noqa:
 from hererisk.flood.registry import FloodRegistrationError, load_flood_sources   # noqa: E402
 from hererisk.location import server as location_server               # noqa: E402
 from hererisk.location.address_provider import HEADER                 # noqa: E402
+from pathlib import Path                                               # noqa: E402
+
+from hererisk.common.loader import resources                          # noqa: E402
+from hererisk.flood.index_v2 import build as build_v2, write_refs     # noqa: E402
+from hererisk.flood.reference_v01 import ReferenceFloodProviderV01    # noqa: E402
+from hererisk.location.admin_index import build_index as build_admin   # noqa: E402
 from hererisk.location.flood_provider import MAX_ITEMS, FloodProvider   # noqa: E402
 from hererisk.location.model import check_section                     # noqa: E402
 
@@ -129,11 +137,35 @@ def two_sources(d, b_prefs=("13",)):
                              source("src-b", "関東地方整備局（合成）", "83", "83", ["a31a/A31a-25_83_10_GEOJSON.zip"], b_prefs)])
 
 
+REPO = Path(__file__).resolve().parents[2]
+
+
+def service_files(regions, d):
+    """The service provider's files for ``regions``: v0.2 indexes + reference file, N03 admin index."""
+    d.mkdir(parents=True, exist_ok=True)
+    write_refs(d / "refs.json", build_v2(regions, d / "v2"))
+    if not (d / "admin.sqlite").exists():
+        build_admin(regions, d / "admin.sqlite")
+    return d / "refs.json", d / "admin.sqlite"
+
+
+def service(regions, d, **kw):
+    refs, admin = service_files(regions, d)
+    return FloodProvider(regions, refs, admin, settings=kw.pop("settings", None) or resources.load(REPO), **kw)
+
+
 @pytest.fixture
 def provider(data, tmp_path):
+    p = service(two_sources(data), tmp_path / "svc")
+    yield p
+    p.close()
+
+
+@pytest.fixture
+def reference(data, tmp_path):
     regions = two_sources(data)
     build_index(regions, tmp_path / "index.sqlite")
-    return FloodProvider(regions, tmp_path / "index.sqlite")
+    return ReferenceFloodProviderV01(regions, tmp_path / "index.sqlite")
 
 
 def by_id(section):
@@ -226,8 +258,7 @@ def test_outside_and_region_boundary(provider) -> None:
 
 def test_service_region_is_per_source(data, tmp_path) -> None:
     regions = two_sources(data, b_prefs=("13", "14"))         # B serves 13 and 14: adding a region is a registration
-    build_index(regions, tmp_path / "i.sqlite")
-    p = FloodProvider(regions, tmp_path / "i.sqlite")
+    p = service(regions, tmp_path / "svc")
     s = p.lookup(35.003, 139.013)
     assert s["status"] == "available" and s["searched_sources"] == ["src-b"]
     assert s["results"][0]["original_class"] == {"code": "5", "label": "10.0～20.0m未満"}
@@ -239,9 +270,11 @@ def test_response_limit_is_an_error(data, tmp_path) -> None:
     many = [feat(poly(sq(139.001, 35.001, 139.009, 35.009)), 1) for _ in range(MAX_ITEMS + 1)]
     write_a31a(data / "a31a" / "A31a-25_13_10_GEOJSON.zip", "13", {"1300000001": many})
     regions = write_regions(data, [source("src-a", "東京都（合成）", "13", "13", ["a31a/A31a-25_13_10_GEOJSON.zip"])])
-    build_index(regions, tmp_path / "i.sqlite")
-    s = checked(FloodProvider(regions, tmp_path / "i.sqlite").lookup(35.005, 139.005))
+    p = service(regions, tmp_path / "svc")
+    s = checked(p.lookup(35.005, 139.005))
     assert s["status"] == "error" and s["error"]["code"] == "flood_response_limit_exceeded"
+    assert p._loader.budget.used == 0
+    p.close()
 
 
 # 8. the index records every feature; far features are counted, not silently lost ----------------------
@@ -296,14 +329,29 @@ def test_registration_rules(data) -> None:
 # 10. the provider starts only on the index of this registration and these files ------------------------
 def test_index_must_match_registration_and_files(data, tmp_path) -> None:
     regions = two_sources(data)
-    build_index(regions, tmp_path / "i.sqlite")
+    refs, admin = service_files(regions, tmp_path / "svc")
+    st = resources.load(REPO)
+    FloodProvider(regions, refs, admin, settings=st).close()
     write_regions(data, [source("src-a", "東京都（合成）", "13", "13", ["a31a/A31a-25_13_10_GEOJSON.zip"])])
-    with pytest.raises(FloodIndexError):
-        FloodProvider(regions, tmp_path / "i.sqlite")
+    with pytest.raises(FloodIndexError, match="exactly the registered"):
+        FloodProvider(regions, refs, admin, settings=st)                  # a source less than the references
     regions = two_sources(data)
     write_a31a(data / "a31a" / "A31a-25_83_10_GEOJSON.zip", "83", {"8303000001": B_FEATURES[:1]})
-    with pytest.raises(FloodIndexError):
-        FloodProvider(regions, tmp_path / "i.sqlite")
+    with pytest.raises(FloodIndexError, match="differs"):
+        FloodProvider(regions, refs, admin, settings=st)                  # a ZIP changed
+    write_a31a(data / "a31a" / "A31a-25_83_10_GEOJSON.zip", "83", {"8303000001": B_FEATURES})
+    other = write_regions(data, [{**source("src-a", "別", "13", "13", ["a31a/A31a-25_13_10_GEOJSON.zip"])},
+                                 source("src-b", "関東地方整備局（合成）", "83", "83", ["a31a/A31a-25_83_10_GEOJSON.zip"])])
+    with pytest.raises(FloodIndexError, match="another registration"):
+        FloodProvider(other, refs, admin, settings=st)
+    regions = two_sources(data)
+    doc = json.loads(refs.read_text("utf-8"))
+    bad = refs.parent / "bad.json"
+    for entry, match in [({**doc["indexes"][0], "sha256": "0" * 64}, "index_sha256_mismatch"),
+                         ({**doc["indexes"][0], "index_format": "hererisk-tsunami-index-v0.2"}, "format not supported")]:
+        bad.write_text(json.dumps({**doc, "indexes": [entry, doc["indexes"][1]]}), "utf-8")
+        with pytest.raises(FloodIndexError, match=match):
+            FloodProvider(regions, bad, admin, settings=st)
 
 
 # 11. Location API and Data Inventory -------------------------------------------------------------------
@@ -312,8 +360,8 @@ def test_location_api_serves_flood_with_address(data, tmp_path, monkeypatch) -> 
     monkeypatch.setattr(socket.socket, "connect", lambda self, a: _REAL_CONNECT(self, a) if a[0] == "127.0.0.1"
                         else (_ for _ in ()).throw(AssertionError("only loopback")))
     regions = two_sources(data)
-    build_index(regions, tmp_path / "i.sqlite")
-    httpd = location_server.build_server("127.0.0.1", 0, address_regions=regions, flood_index=tmp_path / "i.sqlite")
+    refs, admin = service_files(regions, tmp_path / "svc")
+    httpd = location_server.build_server("127.0.0.1", 0, address_regions=regions, flood_index_refs=refs, admin_index=admin)
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
     try:
         with socket.socket() as sock:
@@ -333,8 +381,14 @@ def test_location_api_serves_flood_with_address(data, tmp_path, monkeypatch) -> 
     assert flood["status"] == "available" and flood["synthetic"] is False and len(flood["results"]) == 2
     assert body["hazards"]["tsunami"]["status"] == "not_available"
     with pytest.raises(ValueError):
-        location_server.build_server("127.0.0.1", 0, flood_index=tmp_path / "i.sqlite")   # needs the regions file
-    assert location_server.main(["--address-regions", str(regions), "--flood-index", str(tmp_path / "nope")]) == 3
+        location_server.build_server("127.0.0.1", 0, flood_index_refs=refs, admin_index=admin)   # needs the regions file
+    with pytest.raises(ValueError):
+        location_server.build_server("127.0.0.1", 0, address_regions=regions, flood_index_refs=refs)   # needs N03
+    with pytest.raises(ValueError):                                        # v0.1 index alone: diagnosis only
+        location_server.build_server("127.0.0.1", 0, address_regions=regions, flood_index_refs=refs, admin_index=admin,
+                                     flood_index=tmp_path / "i.sqlite")
+    assert location_server.main(["--address-regions", str(regions), "--admin-index", str(admin),
+                                 "--flood-index-refs", str(tmp_path / "nope")]) == 3
 
 
 def test_inventory_lists_registered_flood_files(data) -> None:
@@ -346,3 +400,100 @@ def test_inventory_lists_registered_flood_files(data) -> None:
     assert b["api_connection"]["configured"] is True and b["public_approval"] == "unconfirmed"
     assert b["version"]["distribution_code"] == "83" and b["prefecture_code_matches_file"] is None
     assert len([i for i in inv["items"] if i["category"] != "flood_inundation"]) == 4   # address + N03 kept
+
+
+# 12. Phase 4-N.6: the common base -----------------------------------------------------------------------
+def test_equal_to_the_v01_reference(provider, reference) -> None:
+    for i in range(0, 76):
+        for j in range(0, 56):
+            lon, lat = round(138.999 + i * 0.0003, 7), round(34.999 + j * 0.0002, 7)
+            assert provider.lookup(lat, lon) == reference.lookup(lat, lon), (lat, lon)
+    L = provider._loader
+    assert L.budget.used == 0 and all(h["refs"] == 0 for h in L.handles()) and provider._resolver._budget.used == 0
+
+
+def test_scopes_answer_the_same_and_service_region_is_checked(data, tmp_path) -> None:
+    from hererisk.flood import index_v2
+    regions = two_sources(data)
+    full = service(regions, tmp_path / "all")
+    d = tmp_path / "sr"
+    d.mkdir()
+    built = index_v2.build(regions, d / "v2", scope="service-region")
+    assert all(b["summary"]["features_not_in_scope"] >= 0 for b in built)
+    index_v2.write_refs(d / "refs.json", built)
+    build_admin(regions, d / "admin.sqlite")
+    st = resources.load(REPO)
+    part = FloodProvider(regions, d / "refs.json", d / "admin.sqlite", settings=st)
+    for i in range(0, 61):
+        for j in range(0, 41):
+            lon, lat = round(138.999 + i * 0.0004, 7), round(34.999 + j * 0.0003, 7)
+            assert full.lookup(lat, lon) == part.lookup(lat, lon), (lat, lon)
+    full.close(), part.close()
+    wider = two_sources(data, b_prefs=("13", "14"))             # src-b now also serves 14: the scope is too small
+    with pytest.raises(FloodIndexError):
+        FloodProvider(wider, d / "refs.json", d / "admin.sqlite", settings=st)
+    regions = two_sources(data)
+    write_n03(data / "N03-20260101_13_GML.zip", "13", sq(139.000, 35.000, 139.0105, 35.010), "テスト都")
+    with pytest.raises(FloodIndexError):                         # N03 changed (the admin index refuses it too)
+        FloodProvider(regions, d / "refs.json", d / "admin.sqlite", settings=st)
+
+
+def test_start_loads_no_flood_geometry(data, tmp_path) -> None:
+    p = service(two_sources(data), tmp_path / "svc")
+    st = p.stats()["loader"]
+    assert st["cache"]["entries"] == 0 and st["searches"] == 0 and st["handles"] == 2
+    p.close()
+
+
+def test_failures_are_errors_never_partial(provider, monkeypatch) -> None:
+    from hererisk.common.loader import loader as L
+    from hererisk.common.loader.control import LoaderError
+    from hererisk.location import resolver as rv
+    assert provider.lookup(35.0018, 139.0018)["status"] == "available"        # both sources have zones here
+    real = L.Session.attributes
+    monkeypatch.setattr(L.Session, "attributes", lambda self, sid, refs: (_ for _ in ()).throw(LoaderError("read_failed"))
+                        if sid == "src-b" else real(self, sid, refs))
+    with pytest.raises(FloodIndexError) as e:
+        provider.lookup(35.0018, 139.0018)                                     # never src-a's zones alone
+    assert "read_failed" not in str(e.value)
+    monkeypatch.setattr(L.Session, "attributes", real)
+    for reason in ("busy", "memory_limit"):
+        monkeypatch.setattr(rv.LocationResolver, "resolve",
+                            lambda self, lat, lon, r=reason: self._failed(lat, lon, rv.tolerance_deg(lat), r))
+        with pytest.raises(FloodIndexError):
+            provider.lookup(35.0018, 139.0018)
+    assert provider._loader.budget.used == 0 and all(h["refs"] == 0 for h in provider._loader.handles())
+
+
+def test_border_point_with_a_source_on_one_side_is_never_no_match(provider) -> None:
+    near = checked(provider.lookup(35.0095, 139.00995))       # ~5 m west of the 13|14 border, outside every zone
+    assert near["status"] in ("unknown", "available") and near["region_state"] == "region_boundary"
+
+
+def test_the_server_shares_one_common_base(data, tmp_path) -> None:
+    from test_tsunami_provider import service_files as t_files, write_a40, t_source, regions_file as t_regions
+    (data / "a40").mkdir()
+    write_a40(data / "a40" / "A40-23_13_GML.zip")
+    flood_src = [source("src-a", "東京都（合成）", "13", "13", ["a31a/A31a-25_13_10_GEOJSON.zip"])]
+    regions = t_regions(data, [t_source()], flood_src)
+    frefs, admin = service_files(regions, tmp_path / "f")
+    trefs, _ = t_files(regions, tmp_path / "t")
+    srv = location_server.build_server("127.0.0.1", 0, address_regions=regions, flood_index_refs=frefs,
+                                       tsunami_index_refs=trefs, admin_index=admin)
+    try:
+        prov = srv.location_api._orchestrator._providers
+        assert prov["flood"]._base is prov["tsunami"]._base                  # one Resolver, one Loader
+        doc = srv.location_api.handle("GET", "/api/v1/location", "lat=35.0018&lon=139.0018").json()
+        assert doc["hazards"]["flood"]["status"] == "available" and doc["hazards"]["tsunami"]["status"] in (
+            "available", "unknown", "no_match")
+        assert prov["flood"]._base.loader.budget.used == 0
+    finally:
+        srv.server_close()
+
+
+def test_the_service_path_has_no_v01_fallback() -> None:
+    for name in ("location/server.py", "location/flood_provider.py", "location/common_base.py"):
+        text = (REPO / "src/hererisk" / name).read_text(encoding="utf-8")
+        assert "reference_v01" not in text and "ReferenceFloodProviderV01" not in text, name
+        assert "STRtree(" not in text and "FROM components" not in text, name
+    assert "CommonBase(" in (REPO / "src/hererisk/location/flood_provider.py").read_text(encoding="utf-8")
