@@ -22,7 +22,8 @@ Rules (per hazard, registration order kept):
   ``hazard_registered: false`` when the hazard has no source at all (a different thing from a gap at a
   border, and from an unknown assessed extent, which the source data does not state)
 * ``coverage: partial`` when ``missing`` is not empty; ``region_state`` is then ``region_boundary`` (SR-8)
-* a failed or busy location -> ``complete: false``, ``sources: null`` (never a selection from a guess)
+* a failed or busy location, or a ``region_relation`` that fails (busy, read failure, the resolver's
+  limits) -> ``complete: false``, ``sources: null`` (never a selection from a guess)
 * outside the registered N03 area / outside every area -> ``complete: true``, ``sources: []``; the
   location's ``coverage`` says whether "outside" can be told from "unregistered prefecture" (SR-5, SR-9)
 """
@@ -33,7 +34,7 @@ import re
 from dataclasses import dataclass
 from typing import Any, Iterable, Mapping
 
-from hererisk.location.resolver import FAILED, INSIDE, OUTSIDE_ADMIN, OUTSIDE_REGISTERED, ResolvedLocation, ResolverBusy
+from hererisk.location.resolver import FAILED, INSIDE, OUTSIDE_ADMIN, OUTSIDE_REGISTERED, ResolvedLocation, ResolverFailed
 
 _HAZARD = re.compile(r"[a-z][a-z0-9_]{1,31}\Z")
 _SOURCE = re.compile(r"[a-z0-9][a-z0-9-]{2,63}\Z")
@@ -151,9 +152,9 @@ class SourceResolver:
                 selected.append({"source_id": e.source_id, "service_region_relation": rel,
                                  "service_prefectures": list(e.service_prefectures),
                                  "index": dict(e.index) if e.index else None})
-        except ResolverBusy:
+        except ResolverFailed as exc:                  # busy, read_failed, limits, memory: never a guess
             return SourceSelection(complete=False, sources=None, missing=(), coverage=None, region_state=None,
-                                   reason="location_busy", **base)
+                                   reason=f"location_{exc.reason}", **base)
         served = {p for e in entries for p in e.service_prefectures}
         missing = tuple({"prefecture_code": p, "reason": "no_source_registered"} for p in candidates if p not in served)
         region_state = None

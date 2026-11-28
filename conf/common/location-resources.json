@@ -1,7 +1,7 @@
 {
  "schema_version": "location-resources-v0.1",
  "status": "proposed_pending_owner_approval",
- "basis": "Phase 4-N.4 measurements in a 1 GB container (docs/api/regional-index-loader-impl-v0.1.md chapter 6/8, docs/research/nationwide-v0.1/loader-4n4-summary.json). Configuration: address + flood (full in memory, until 4-N.6) + tsunami through the Loader (4-N.5)",
+ "basis": "Phase 4-N.4 measurements in a 1 GB container (docs/api/regional-index-loader-impl-v0.1.md chapter 6/8, docs/research/nationwide-v0.1/loader-4n4-summary.json); component memory and resolver limits re-measured in Phase 4-N.4.2 (chapter 12, docs/research/nationwide-v0.1/memory-4n42-summary.json). Configuration: address + flood (full in memory, until 4-N.6) + tsunami through the Loader (4-N.5)",
  "items": {
   "memory.container_limit_bytes": {
    "type": "integer",
@@ -64,7 +64,7 @@
    "env": true,
    "term": "C_admin",
    "unit": "bytes",
-   "description": "Location Resolver の上限（キャッシュなし。接続数 × 1地点の候補の展開）"
+   "description": "Location Resolver の一時メモリの予約の枠（候補の形状・読込み・結合のピーク。予約できなければ待ち、待てなければ busy）"
   },
   "loader.max_connections": {
    "type": "integer",
@@ -73,7 +73,7 @@
    "default": 24,
    "env": true,
    "term": "S_sqlite",
-   "description": "プロセス全体の SQLite 接続数の上限"
+   "description": "Loader の SQLite 接続数の上限（検索・属性・索引のオープンの検査を含む）"
   },
   "loader.sqlite_cache_kib": {
    "type": "integer",
@@ -102,13 +102,23 @@
    "unit": "bytes",
    "description": "検索の一時メモリの予約の枠"
   },
-  "search.expansion_factor": {
-   "type": "number",
-   "minimum": 1.0,
-   "default": 2.0,
+  "search.coordinate_bytes": {
+   "type": "integer",
+   "minimum": 16,
+   "default": 24,
    "env": false,
-   "term": "k",
-   "description": "WKB 1バイトあたりの展開後のバイト数（実測 MB-2 の最大。計測値より小さくしない）"
+   "term": "R_transient / C_hazard",
+   "unit": "bytes",
+   "description": "展開後の形状の1座標あたりのバイト数（実測 4-N.4.2: GEOS 3.14 で 24.0。計測値より小さくしない）"
+  },
+  "search.part_bytes": {
+   "type": "integer",
+   "minimum": 0,
+   "default": 224,
+   "env": false,
+   "term": "R_transient / C_hazard",
+   "unit": "bytes",
+   "description": "環・部分1つあたりの上限のバイト数。環・部分の数は WKB の長さと頂点数から上から見積もる（実測 4-N.4.2: 最大 216）"
   },
   "search.expansion_fixed_bytes": {
    "type": "integer",
@@ -117,7 +127,24 @@
    "env": false,
    "term": "k",
    "unit": "bytes",
-   "description": "候補1件あたりの固定のバイト数（形状オブジェクト・Engine の項目・結果。実測 MB-2）"
+   "description": "候補1件あたりの固定のバイト数（形状オブジェクト・Engine の項目・結果・候補の行。実測 MB-2・4-N.4.2）"
+  },
+  "search.read_transient_factor": {
+   "type": "number",
+   "minimum": 0.0,
+   "default": 2.0,
+   "env": false,
+   "term": "R_transient",
+   "description": "1構成の読込み中に、生の WKB と展開後の形状の上に加わる一時のメモリ（WKB 1バイトあたり。実測 4-N.4.2: 最大 1.9）"
+  },
+  "search.read_transient_max_bytes": {
+   "type": "integer",
+   "minimum": 0,
+   "default": 1572864,
+   "env": false,
+   "term": "R_transient",
+   "unit": "bytes",
+   "description": "上の一時のメモリの上限（実測 4-N.4.2: 最大 1.22MiB）"
   },
   "search.max_concurrent": {
    "type": "integer",
@@ -187,6 +214,49 @@
    "term": "-",
    "unit": "s",
    "description": "参照のないハンドルを閉じるまでの時間"
+  },
+  "resolver.connections": {
+   "type": "integer",
+   "minimum": 1,
+   "maximum": 64,
+   "default": 4,
+   "env": true,
+   "term": "S_sqlite",
+   "description": "Location Resolver の SQLite 接続数（同時の判定の数）"
+  },
+  "resolver.max_candidates": {
+   "type": "integer",
+   "minimum": 1,
+   "default": 64,
+   "env": true,
+   "term": "C_admin",
+   "description": "1地点の N03 区域の候補の上限（R-tree。実測 4-N.2 東京＋神奈川で最大16）。超えたら failed"
+  },
+  "resolver.max_candidate_wkb_bytes": {
+   "type": "integer",
+   "minimum": 1024,
+   "default": 4194304,
+   "env": true,
+   "term": "C_admin",
+   "unit": "bytes",
+   "description": "1地点の N03 候補の WKB の合計の上限（実測 4-N.2 最大752KiB）。超えたら failed"
+  },
+  "resolver.union_factor": {
+   "type": "number",
+   "minimum": 1.0,
+   "default": 9.0,
+   "env": false,
+   "term": "C_admin",
+   "description": "候補の結合（GEOS union）のピーク。結合する形状の展開後のバイト数あたり（実測 4-N.4.2: 最大 8.5）"
+  },
+  "resolver.union_fixed_bytes": {
+   "type": "integer",
+   "minimum": 0,
+   "default": 1048576,
+   "env": false,
+   "term": "C_admin",
+   "unit": "bytes",
+   "description": "上の結合のピークの固定の部分（実測 4-N.4.2）"
   }
  }
 }

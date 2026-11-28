@@ -215,14 +215,18 @@ def test_bad_input_failure_and_busy(both, n03, monkeypatch) -> None:
     for lat, lon in ((float("nan"), 139.0), (35.0, float("inf")), (91.0, 139.0), (35.0, 181.0), ("35", 139.0), (True, 139.0)):
         with pytest.raises(rv.ResolverInputError):
             both.resolve(lat, lon)
-    real = both._read
-    monkeypatch.setattr(both, "_read", lambda *a: (_ for _ in ()).throw(sqlite3.DatabaseError("disk image is malformed")))
+    real = both._rows
+    monkeypatch.setattr(both, "_rows", lambda *a: (_ for _ in ()).throw(sqlite3.DatabaseError("disk image is malformed")))
     f = both.resolve(35.002, 139.006)
     assert f.status == "failed" and not f.complete and f.prefectures == () and f.municipalities == ()
     assert f.reason == "read_failed" and "malformed" not in json.dumps(f.view())
     with pytest.raises(ValueError):
         both.region_relation(f, {"13"})                                                      # never guessed
-    monkeypatch.setattr(both, "_read", real)
+    monkeypatch.setattr(both, "_rows", real)
+    real_geometry = both._geometry                                                         # the WKB read itself
+    monkeypatch.setattr(both, "_geometry", lambda *a: (_ for _ in ()).throw(sqlite3.DatabaseError("disk")))
+    assert both.resolve(35.002, 139.006).reason == "read_failed"
+    monkeypatch.setattr(both, "_geometry", real_geometry)
     one = rv.LocationResolver(n03 / "admin.sqlite", connections=1, acquire_wait_s=0.01)
     held = one._pool.get()
     busy = one.resolve(35.002, 139.006)
@@ -277,11 +281,12 @@ def test_parallel_resolves_are_identical(both) -> None:
 def test_only_the_candidates_are_read(both, monkeypatch) -> None:
     assert not any(isinstance(v, shapely.Geometry) for v in vars(both).values())          # nothing loaded at start
     read = []
-    real = both._read
-    monkeypatch.setattr(both, "_read", lambda *a: read.append(len(r := real(*a))) or r)
+    real = both._geometry
+    monkeypatch.setattr(both, "_geometry", lambda *a: read.append(a[1]) or real(*a))
     both.resolve(35.002, 139.006)
+    first = len(read)
     both.resolve(35.0205, 139.0205)
-    assert read == [1, 1]                                                                    # one area each, not all six
+    assert (first, len(read) - first) == (1, 1)                                              # one area each, not all six
 
 
 def test_resolver_depends_on_no_hazard_and_is_not_wired_in() -> None:
@@ -333,3 +338,107 @@ def test_concurrent_decisions_are_bounded_by_the_slots(n03, monkeypatch) -> None
         res._pool.put(c)
     assert res.region_relation(loc, {"13", "14"}) == "inside"
     res.close()
+
+
+# Phase 4-N.4.2 (V-N2-04): candidate limits, the reservation and the lifetime of the geometries -----------
+def test_limits_defaults_equal_the_definitions() -> None:
+    from hererisk.common.loader import resources
+    s = resources.load(REPO)
+    assert rv.ResolverLimits.from_settings(s) == rv.ResolverLimits()
+
+
+def test_a_resolved_location_holds_no_geometry(both, n03) -> None:
+    """The audit's case (V-N2-04): one connection, 20 results kept; nothing parsed outlives a decision."""
+    one = rv.LocationResolver(n03 / "admin.sqlite", connections=1)
+    held = [one.resolve(35.002 + i * 1e-5, 139.008) for i in range(20)]       # the 13 / 14 border
+    assert all(h.status == "near_boundary" for h in held)
+    assert not any(isinstance(v, shapely.Geometry) for h in held for n in h._near for v in vars(n).values())
+    assert one._budget.used == 0 and one._pool.qsize() == 1
+    assert [one.region_relation(h, {"13"}) for h in held] == ["boundary"] * 20
+    assert [one.region_relation(h, {"13", "14"}) for h in held] == ["inside"] * 20
+    assert one._budget.used == 0
+    one.close()
+
+
+def test_the_decision_reserves_before_reading_and_gives_back(both, monkeypatch) -> None:
+    seen = []
+    real = both._geometry
+
+    def watch(conn, rid, w, n):
+        seen.append(both._budget.used)
+        return real(conn, rid, w, n)
+    monkeypatch.setattr(both, "_geometry", watch)
+    loc = both.resolve(35.002, 139.006)
+    rel = both.region_relation(loc, {"13", "14"})
+    n = loc._near
+    assert rel == "inside" and seen and seen[0] == both.limits.need([(a.wkb_bytes, a.vertices) for a in n])
+    assert all(v > 0 for v in seen) and both._budget.used == 0
+
+
+def _border_rows(index):
+    db = sqlite3.connect(index)
+    rows = db.execute("SELECT length(wkb), vertices FROM areas WHERE municipality_code IN ('13102', '14101') "
+                      "ORDER BY municipality_code").fetchall()
+    db.close()
+    return rows
+
+
+@pytest.mark.parametrize("reason", ["too_many_candidates", "candidate_bytes_exceeded"])
+def test_candidate_limits_are_failures_never_outside(both, n03, reason) -> None:
+    import dataclasses
+    rows = _border_rows(n03 / "admin.sqlite")                # the two areas at the 13 / 14 border
+    lim = dict(max_candidates=1) if reason == "too_many_candidates" else \
+        dict(max_candidate_wkb_bytes=rows[0][0] + rows[1][0] - 1)
+    both.limits = dataclasses.replace(both.limits, **lim)    # (at start the largest area must fit the limit)
+    f = both.resolve(35.002, 139.008)
+    assert f.status == "failed" and f.reason == reason and not f.complete and f.municipalities == ()
+    assert both.resolve(35.002, 139.006).status == "inside"  # one area: within the limits
+    assert both._budget.used == 0
+
+
+def test_a_point_larger_than_the_pool_is_a_failure_and_busy_reservations_wait(both, n03) -> None:
+    import dataclasses
+    from hererisk.common.memory import ByteBudget
+    base = rv.ResolverLimits()
+    rows = _border_rows(n03 / "admin.sqlite")
+    one = max(base.need([r]) for r in rows)
+    both._budget = ByteBudget(one)                           # room for one border area, not for both
+    both._acquire_wait_s = 0.05
+    assert both.resolve(35.002, 139.006).status == "inside"
+    f = both.resolve(35.002, 139.008)
+    assert f.status == "failed" and f.reason == "memory_limit"
+    both._budget.reserve(one, 0.1)                           # the pool is in use: a bounded wait, then busy
+    assert both.resolve(35.002, 139.006).reason == "busy"
+    both._budget.release(one)
+    worst = max(base.need([(w, n)]) for w, n in sqlite3.connect(n03 / "admin.sqlite").execute(
+        "SELECT length(wkb), vertices FROM areas"))
+    with pytest.raises(AdminIndexError):                     # an area that could never fit: no start
+        rv.LocationResolver(n03 / "admin.sqlite", limits=dataclasses.replace(base, reserved_bytes=worst - 1))
+    rv.LocationResolver(n03 / "admin.sqlite", limits=dataclasses.replace(base, reserved_bytes=worst)).close()
+
+
+def test_region_relation_failures_are_explicit(both, monkeypatch) -> None:
+    from hererisk.location.source_resolver import SourceEntry, SourceRegistry, SourceResolver
+    loc = both.resolve(35.002, 139.006)
+    sr = SourceResolver(SourceRegistry([SourceEntry("flood", "f-13", ("13",))]), both)
+    monkeypatch.setattr(both, "_geometry", lambda *a: (_ for _ in ()).throw(sqlite3.DatabaseError("disk")))
+    with pytest.raises(rv.ResolverFailed) as e:
+        both.region_relation(loc, {"13"})
+    assert e.value.reason == "read_failed"
+    sel = sr.select("flood", loc)
+    assert not sel.complete and sel.sources is None and sel.reason == "location_read_failed"
+
+    def oom(*a):
+        raise MemoryError
+    monkeypatch.setattr(both, "_geometry", oom)
+    assert both.resolve(35.002, 139.006).reason == "memory"
+    assert sr.select("flood", loc).reason == "location_memory"
+    assert both._budget.used == 0 and both._pool.qsize() == len(both._all)
+
+
+def test_a_location_of_another_resolver_is_refused(both, n03) -> None:
+    other = rv.LocationResolver(n03 / "admin.sqlite")
+    loc = other.resolve(35.002, 139.006)
+    with pytest.raises(ValueError):
+        both.region_relation(loc, {"13"})                    # its ids belong to another index / instance
+    other.close()

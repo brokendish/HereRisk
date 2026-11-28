@@ -72,6 +72,14 @@ Phase 4-N.2 の実装で確定したこと:
 - 既存の `_Region` との差異は、原典のN03の微小な隙間（1m²未満）の近くだけで、Resolverは `boundary`、既存は全体の結合で隙間が消えると `inside`（結合する集合によって変わる）。扱いは OWNERが決定した（O-14、[ADR-003](../decisions/2026-11-03-n03-micro-gap-boundary.md)）: 修復・隙間の自動補完をせず、10m以内は `boundary`。既存との差異は原因（`source_micro_gap` / `reference_union_depends_on_set`）を明示した仕様上の差異として受け入れ、説明できない差異は許容しない。
 - `municipalities` の各要素は `code`・`prefecture_code`・`unassigned`・`name`・`prefecture`・`contains_point`。`failed` は `reason`（`read_failed` / `busy`）を持つ。`region_relation` は、空きがなければ `ResolverBusy`、`failed` の地点には ValueError（推測しない）。
 
+Phase 4-N.4.2 の改訂（V-N2-04。理由: 返した `ResolvedLocation` が形状を持ち、接続を返した後も予算の外でメモリを保持できた。候補の量の上限もなかった）:
+
+- 1地点の候補（R-tree）は WKB を読まずに数え、`resolver.max_candidates`・`resolver.max_candidate_wkb_bytes` を超えたら `failed`（`reason: too_many_candidates` / `candidate_bytes_exceeded`）。区域外・該当なしにしない。
+- 形状を読む前に、候補の常駐・読込みのピーク・結合（GEOS union）のピークを `resolver.reserved_bytes`（`C_admin`）の枠から予約する。待てなければ `busy`、枠全体を超える地点は `failed`（`memory_limit`）。`MemoryError` は `failed`（`memory`）。1つの区域だけで枠・WKB の上限を超える索引では起動しない。
+- `ResolvedLocation` は形状を持たない（候補の区域の id 等だけ）。`region_relation` は同じ Resolver の索引から候補を読み直し、同じ予約の規則に従う。別の Resolver が作った地点には ValueError。
+- `region_relation` の失敗は `ResolverFailed`（`reason` 付き。`ResolverBusy` はその一種）。Source Resolver はどの失敗も `complete: false`・`sources: null`（`reason: location_<reason>`）にする。
+- 移行: `ResolverBusy` だけを捕まえていた呼出し側は `ResolverFailed` を捕まえる（製品で `region_relation` を呼ぶのは Source Resolver だけで、本改訂で変更済み）。`ResolvedLocation` の公開の項目・`view()` は変わらない。
+
 ## 3. Source Resolver
 
 ### 3.1 責務
@@ -197,14 +205,14 @@ with loader.session([index_ref, ...], deadline=t) as s:   # IndexRef: source_id�
 | IL-12 | ハンドル・キャッシュの要素は参照数を持つ。検索の間は参照を保持し、参照数0のものだけを閉じる・追い出す |
 | IL-13 | リクエストは開始時に、各ソースの世代を1つ固定する。キャッシュの鍵は（ソース、世代、`feature_ref`）。1つの応答に同じソースの2つの世代を混ぜない |
 | IL-14 | 同時検索数はプロセス全体のセマフォ（`search.max_concurrent`、CPUのため）で抑える。枠の待ちが上限・残り時間を超えたら `LoaderBusy`。Providerはそのセクションを `error` にし、部分的な結果を返さない |
-| IL-15 | 一時メモリの予約: 検索は候補のWKBを読む前に、R-treeの検索と同時に各候補の `length(wkb)` を読み、キャッシュにない候補について `k × WKBの合計 ＋ 固定の部分` を `search.transient_budget_bytes` の枠から予約する。待てなければ `LoaderBusy`。必要量が枠全体を超える地点は `LoaderLimit`（`error`）。`MemoryError` は `error` とし、予約を返し、参照数0のキャッシュを捨てる |
+| IL-15 | 一時メモリの予約: 検索は候補のWKBを読む前に、R-treeの検索と同時に各候補の `length(wkb)`・`vertices` を読み、キャッシュにない候補の常駐（座標数・環と部分の数から）の合計と、1件ずつ読む読込みのピーク（生の WKB＋一時）の最大を `search.transient_budget_bytes` の枠から予約する（4-N.4.2 で `k × WKBの合計 ＋ 固定の部分` から変更。読込みのピークは読込みの後に返す）。待てなければ `LoaderBusy`。必要量が枠全体を超える地点は `LoaderLimit`（`error`）。`MemoryError` は `error` とし、予約を返し、参照数0のキャッシュを捨てる |
 | IL-17 | 展開した形状は、キャッシュ（上限に計上）か、そのリクエストの一時（予約に計上）のどちらか一方にだけ属する。キャッシュに入れるときは予約から計上を移す。参照中の要素ばかりで空きが作れなければ、キャッシュに入れずに一時のまま使い、リクエストの終わりに捨てる |
 | IL-16 | 地点ごとの候補の列・`ComponentIndex`・結果はリクエストごとに作り、スレッド間で共有しない |
 
 ### 4.5 資源の設定（設計 第15章）
 
 - 定義・型・範囲・既定値は `conf/common/`、環境ごとの値は `env/`。共通 Configuration Manager で起動時に解決し、実行中は変えない。リクエストで上書きしない。
-- 起動時の整合性検査（設計 9.3〜9.5節）: `M_base + C_hazard + C_admin + S_sqlite + R_transient + F ≤ B_process ≤ L_container × r` を満たさない、`search.expansion_factor × 最大の構成のWKB > search.transient_budget_bytes`、待ちの上限 ≥ リクエストの期限、のどれかなら起動しない。`S_sqlite` はプロセス全体の接続数の上限 × 1接続のキャッシュで数える（索引の数 × 接続数ではない）。
+- 起動時の整合性検査（設計 9.3〜9.5節）: `M_base + C_hazard + C_admin + S_sqlite + R_transient + F ≤ B_process ≤ L_container × r` を満たさない、索引の構成の読込みのピークの最大 `> search.transient_budget_bytes`（4-N.4.2 まで `search.expansion_factor × 最大の構成のWKB`）、待ちの上限 ≥ リクエストの期限、のどれかなら起動しない。`S_sqlite` は（Loader の接続数の上限＋Location Resolver の接続数）×（1接続のキャッシュ＋固定分）で数える（索引の数 × 接続数ではない）。Loader の接続数の上限は、検索・属性・索引のオープンの検査のすべての接続を含む。既存 Provider（洪水の `_Index`、住所の N03）の接続は `M_base` に含まれ、この上限の外。
 - 数値の既定値は、設計 9.5節の手順と計測 MB-1〜MB-9 で決める（推測で確定しない）。
 - 応答の上限（`MAX_ITEMS`）・Orchestratorの期限（Location API 第7章の2秒）は契約の値で、環境の設定で変えない（変えるなら契約の改訂）。
 

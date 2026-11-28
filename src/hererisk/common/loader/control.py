@@ -4,8 +4,9 @@
 * ``ByteBudget``      the transient-memory reservation pool (``R_transient``): a search reserves the expanded
                       size of what it will parse *before* reading it; a request larger than the pool is a
                       limit, never a partial read
-* ``ConnectionPool``  read-only SQLite connections, a process-wide maximum (``S_sqlite`` = maximum x per
-                      connection cache), lent per index handle; an idle connection of another handle is
+* ``ConnectionPool``  every read-only SQLite connection of the Loader (searches, attributes, the open check
+                      of an index) under one maximum (``loader.max_connections``; in ``S_sqlite`` with the
+                      Location Resolver's), lent per index handle; an idle connection of another handle is
                       closed to make room
 * ``GeometryCache``   parsed geometries, bounded by estimated bytes (``C_hazard``), LRU over unpinned
                       entries only, single-flight loading (one parse per key at a time, the others wait)
@@ -20,6 +21,8 @@ import threading
 import time
 from collections import OrderedDict, deque
 from typing import Any, Callable, Hashable
+
+from hererisk.common.memory import ByteBudget as _ByteBudget
 
 
 class LoaderError(Exception):
@@ -95,60 +98,11 @@ class Slots:
                 self.in_use -= 1
 
 
-class ByteBudget:
-    """The transient reservation pool, granted in arrival order: a large request is not overtaken forever
-    by small ones; a request larger than the pool is refused at once."""
+class ByteBudget(_ByteBudget):
+    """The transient reservation pool (``R_transient``), raising the Loader's errors."""
 
-    def __init__(self, total: int) -> None:
-        if total < 1:
-            raise ValueError("the transient budget must be positive")
-        self.total = total
-        self.used = 0
-        self.peak = 0
-        self.timeouts = 0
-        self.refused = 0
-        self._lock = threading.Lock()
-        self._waiters: deque[_Waiter] = deque()
-
-    def _grant_locked(self) -> None:
-        while self._waiters and self.used + self._waiters[0].need <= self.total:
-            w = self._waiters.popleft()
-            self.used += w.need
-            self.peak = max(self.peak, self.used)
-            w.granted = True
-            w.event.set()
-
-    def reserve(self, n: int, timeout: float) -> None:
-        if n <= 0:
-            return
-        with self._lock:
-            if n > self.total:
-                self.refused += 1
-                raise LoaderLimit("transient_budget_exceeded")
-            if not self._waiters and self.used + n <= self.total:
-                self.used += n
-                self.peak = max(self.peak, self.used)
-                return
-            w = _Waiter(n)
-            self._waiters.append(w)
-        w.event.wait(timeout)
-        with self._lock:
-            if w.granted:
-                return
-            self._waiters.remove(w)
-            self.timeouts += 1
-            self._grant_locked()               # a removed head may unblock the next ones
-        raise LoaderBusy("transient_budget_busy")
-
-    def release(self, n: int) -> None:
-        if n <= 0:
-            return
-        with self._lock:
-            self.used -= n
-            if self.used < 0:                      # a bookkeeping error must not hide: fail loudly in tests
-                self.used = 0
-                raise RuntimeError("transient budget released more than reserved")
-            self._grant_locked()
+    busy_error = LoaderBusy
+    limit_error = LoaderLimit
 
 
 class ConnectionPool:
@@ -165,6 +119,49 @@ class ConnectionPool:
         self.peak = 0
         self.timeouts = 0
         self.opened = 0
+
+    def _take_slot(self, timeout: float) -> None:
+        """One more connection in ``total`` (closing another handle's idle one if needed), bounded wait."""
+        end = time.monotonic() + timeout
+        with self._cond:
+            while True:
+                if self.total < self.max:
+                    self.total += 1
+                    self.peak = max(self.peak, self.total)
+                    return
+                victim = next((h for h, cs in self._idle.items() if cs), None)
+                if victim is not None:
+                    self._idle[victim].pop().close()
+                    self.total -= 1
+                    continue
+                left = end - time.monotonic()
+                if left <= 0:
+                    self.timeouts += 1
+                    raise LoaderBusy("connection_busy")
+                self._cond.wait(left)
+
+    def acquire_unbound(self, open_fn: Callable[[], sqlite3.Connection], timeout: float) -> sqlite3.Connection:
+        """A connection for one short task not bound to a handle (the open check of an index), counted in
+        the same maximum; ``release_unbound`` closes it (V-N2-05)."""
+        self._take_slot(timeout)
+        try:
+            conn = open_fn()
+        except BaseException:
+            with self._cond:
+                self.total -= 1
+                self._cond.notify_all()
+            raise
+        with self._cond:
+            self.opened += 1
+        return conn
+
+    def release_unbound(self, conn: sqlite3.Connection) -> None:
+        with self._cond:
+            try:
+                conn.close()
+            finally:
+                self.total -= 1
+                self._cond.notify_all()
 
     def acquire(self, handle: Any, timeout: float) -> sqlite3.Connection:
         end = time.monotonic() + timeout

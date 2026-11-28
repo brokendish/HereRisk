@@ -77,7 +77,7 @@ res.close()
 
 - SQLiteの読取専用の接続を `connections` 本（既定4）持つプール。**1つの地点の判定（読込み・WKBの解析・GEOSの処理）の間は接続を保持する**ので、同時に動く判定は `connections` 件まで。呼び出すスレッドが増えても、一時メモリは増えない（テストで、32スレッドから呼んで同時の判定が3件以下を確認）。空きを `acquire_wait_s` 待って得られなければ `failed`（`busy`）。
 - `region_relation` も同じ枠を使う（空きがなければ `ResolverBusy`。推測した関係を返さない）。
-- `ResolvedLocation` は、その地点の候補の形状を `region_relation` のために保持する（呼び出し側が手放すまで）。**1リクエストの一時メモリ**として、将来の予算の式（設計 9.3節の `R_transient`）に数える。リクエストの間で共有しない。
+- （Phase 4-N.4.2 で変更、V-N2-04）`ResolvedLocation` は候補の区域の id・WKB の長さ・頂点数だけを持ち、形状を持たない。形状は判定（`resolve`・`region_relation`）の中だけで生き、判定の前に `resolver.reserved_bytes`（`C_admin`）の枠から予約し、終わりに返す。`region_relation` は同じ索引の同じ行を読み直す。候補の数・WKB の合計の上限を超えた地点は `failed`（区域外にしない）。詳細: [Regional Index Loader 実装仕様](regional-index-loader-impl-v0.1.md) 12.2節。
 - キャッシュは持たない（計測で不要と判断。第6章）。
 
 Regional Index Loader との予算の共有（設計 9.3節への入力）:
@@ -85,9 +85,9 @@ Regional Index Loader との予算の共有（設計 9.3節への入力）:
 | 項 | Resolverの値 |
 |---|---|
 | `M_base` への寄与 | 起動後の増加はほぼなし（meta と接続だけ。合成47県で起動後46MiB＝Python＋shapely の基本と同じ） |
-| `S_sqlite` | 接続数4 × SQLiteの既定のページキャッシュ（未設定。実測は 4-N.4 の MB-4） |
-| `R_transient` | 最大 `connections` × 1地点の候補の展開（東京＋神奈川で候補のWKBの合計は中央値159KiB、p95 735KiB、最大752KiB）＋保持中の `ResolvedLocation` |
-| `C_admin` | 0（キャッシュなし） |
+| `S_sqlite` | 接続数4 ×（`loader.sqlite_cache_kib`＋固定分）。4-N.4.2 から `PRAGMA cache_size` を設定し `S_sqlite` に計上 |
+| `R_transient` | 0（4-N.4.2 から Resolver の一時メモリは `C_admin` の枠で予約。東京＋神奈川で候補のWKBの合計は中央値159KiB、p95 735KiB、最大752KiB） |
+| `C_admin` | `resolver.reserved_bytes`（キャッシュなし。判定の一時メモリの予約の枠） |
 
 ## 6. 検証（実データ: 東京・神奈川のN03、読取専用。1GBのコンテナ）
 

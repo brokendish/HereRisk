@@ -9,10 +9,23 @@ The start-up check (``ResourceSettings.check``, MB-7) refuses a set of values th
 
     M_base + C_hazard + C_admin + S_sqlite + R_transient + F  <=  B_process  <=  L_container x r
 
-with ``S_sqlite = max_connections x (sqlite_cache_kib x 1024 + per-connection fixed bytes)`` (the process
-total, not indexes x connections), or a wait not shorter than the request deadline. The per-index check
-``k x largest component WKB + fixed <= R_transient`` is done when an index is opened (the Loader refuses
-an index it could never search).
+with ``S_sqlite = (loader.max_connections + resolver.connections) x (sqlite_cache_kib x 1024 + per-connection
+fixed bytes)``: every SQLite connection of the Loader (searches, attributes and the open check of an index)
+and of the Location Resolver; the connections of the existing providers (flood ``_Index``, address N03) are
+part of the measured ``M_base``. A wait not shorter than the request deadline is refused too. The
+per-index check (the largest component's read peak ``<= R_transient``) is done when an index is opened
+(the Loader refuses an index it could never search).
+
+Memory of one component (Phase 4-N.4.2, V-N2-03; measured with the research tool ``research/load_peak.py``,
+docs/api/regional-index-loader-impl-v0.1.md 12.2), ``GeometryCost``:
+
+* resident (the parsed geometry, as long as it is used or cached):
+  ``coordinate_bytes x N + part_bytes x P + fixed``; ``N`` = the row's ``vertices`` (checked against the
+  parsed geometry), ``P = max(1, ceil((W - 9 - 16 N) / 4))`` an upper bound of its rings and parts from the
+  WKB length ``W`` (each ring adds 4 bytes to the WKB, each part 9), so many tiny rings are counted
+* read peak, on top of the resident part, while one component is read: the raw WKB (``W``, alive until the
+  parse returns; SQLite's assembled copy exists only before the geometry) and the allocator / parser
+  transients ``min(read_transient_factor x W, read_transient_max_bytes)``
 """
 
 from __future__ import annotations
@@ -21,6 +34,7 @@ from dataclasses import dataclass, fields
 from pathlib import Path
 from typing import Any, Mapping
 
+from hererisk.common.memory import RAW_FIXED_BYTES, GeometryCost  # noqa: F401 (re-exported)
 from hererisk.common.config import (ConfigurationError, ConfigurationManager, load_validated_json, parse_strict_json,
                                     read_limited, thaw)
 
@@ -38,8 +52,11 @@ ITEM_FIELDS = {   # definition item -> ResourceSettings field
     "loader.sqlite_cache_kib": "sqlite_cache_kib",
     "loader.connection_fixed_bytes": "connection_fixed_bytes",
     "search.transient_budget_bytes": "transient_budget_bytes",
-    "search.expansion_factor": "expansion_factor",
+    "search.coordinate_bytes": "coordinate_bytes",
+    "search.part_bytes": "part_bytes",
     "search.expansion_fixed_bytes": "expansion_fixed_bytes",
+    "search.read_transient_factor": "read_transient_factor",
+    "search.read_transient_max_bytes": "read_transient_max_bytes",
     "search.max_concurrent": "max_concurrent",
     "search.acquire_wait_s": "acquire_wait_s",
     "search.max_candidates": "max_candidates",
@@ -48,8 +65,12 @@ ITEM_FIELDS = {   # definition item -> ResourceSettings field
     "loader.max_concurrent_opens": "max_concurrent_opens",
     "loader.open_wait_s": "open_wait_s",
     "loader.idle_close_s": "idle_close_s",
+    "resolver.connections": "resolver_connections",
+    "resolver.max_candidates": "resolver_max_candidates",
+    "resolver.max_candidate_wkb_bytes": "resolver_max_candidate_wkb_bytes",
+    "resolver.union_factor": "resolver_union_factor",
+    "resolver.union_fixed_bytes": "resolver_union_fixed_bytes",
 }
-
 
 class ResourceSettingsError(ConfigurationError):
     """The resource settings are invalid or do not fit the memory budget (the process does not start)."""
@@ -64,12 +85,15 @@ class ResourceSettings:
     fragmentation_bytes: int          # F (measured, MB-5)
     geometry_cache_bytes: int         # C_hazard (estimated expanded bytes)
     resolver_reserved_bytes: int      # C_admin: the Location Resolver's bound (no cache; its connections)
-    max_connections: int              # process-wide SQLite connections of the Loader
+    max_connections: int              # SQLite connections of the Loader (searches, attributes, open checks)
     sqlite_cache_kib: int             # page cache per connection (PRAGMA cache_size = -KiB)
     connection_fixed_bytes: int       # measured fixed memory per open connection (MB-4)
     transient_budget_bytes: int       # R_transient (the reservation pool)
-    expansion_factor: float           # k: expanded bytes per WKB byte (MB-2 maximum)
+    coordinate_bytes: int             # resident bytes per coordinate (GEOS, measured)
+    part_bytes: int                   # resident bytes per ring / part bound (measured)
     expansion_fixed_bytes: int        # fixed bytes per candidate (geometry object, engine entry, result)
+    read_transient_factor: float      # read peak above raw WKB + resident, per WKB byte (measured)
+    read_transient_max_bytes: int     # ... and its measured ceiling
     max_concurrent: int               # concurrent searches (CPU)
     acquire_wait_s: float             # wait for a search slot / reservation / connection
     max_candidates: int               # candidate components per point and search (all sources)
@@ -78,15 +102,22 @@ class ResourceSettings:
     max_concurrent_opens: int
     open_wait_s: float
     idle_close_s: float
+    resolver_connections: int         # the Location Resolver's connections = concurrent decisions
+    resolver_max_candidates: int      # N03 areas per point (R-tree candidates)
+    resolver_max_candidate_wkb_bytes: int
+    resolver_union_factor: float      # GEOS union peak per resident byte of the merged areas (measured)
+    resolver_union_fixed_bytes: int
     request_timeout_s: float = REQUEST_TIMEOUT_S
 
     @property
     def sqlite_bytes(self) -> int:
-        return self.max_connections * (self.sqlite_cache_kib * 1024 + self.connection_fixed_bytes)
+        return (self.max_connections + self.resolver_connections) * (self.sqlite_cache_kib * 1024
+                                                                     + self.connection_fixed_bytes)
 
-    def expanded_bytes(self, wkb_bytes: int) -> int:
-        """Reservation / cache cost of one parsed component (an upper estimate, never the WKB size)."""
-        return int(self.expansion_factor * wkb_bytes) + self.expansion_fixed_bytes
+    @property
+    def cost(self) -> GeometryCost:
+        return GeometryCost(self.coordinate_bytes, self.part_bytes, self.expansion_fixed_bytes,
+                            self.read_transient_factor, self.read_transient_max_bytes)
 
     def budget(self) -> dict[str, int]:
         terms = {"M_base": self.base_bytes, "C_hazard": self.geometry_cache_bytes,
@@ -104,8 +135,8 @@ class ResourceSettings:
             problems.append("process_budget_exceeds_container_limit_x_headroom")
         if self.acquire_wait_s >= self.request_timeout_s or self.open_wait_s >= self.request_timeout_s:
             problems.append("wait_not_shorter_than_request_timeout")
-        if self.expansion_factor < 1.0:
-            problems.append("expansion_factor_below_one")
+        if self.coordinate_bytes < 16:
+            problems.append("coordinate_bytes_below_the_wkb_size")
         if problems:
             raise ResourceSettingsError("resource settings refused: " + ", ".join(problems))
 

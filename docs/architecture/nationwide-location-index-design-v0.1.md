@@ -325,10 +325,10 @@ M_base + C_hazard + C_admin + S_sqlite + R_transient + F  ≤  B_process  ≤  L
 | `memory.process_budget_bytes` | プロセスの予算（`L × r` 以下）。起動時の整合性検査に使う | `B_process` |
 | `loader.geometry_cache_bytes` | ハザードの形状キャッシュの上限（展開後の推定バイト数） | `C_hazard` |
 | `resolver.geometry_cache_bytes` | N03の形状キャッシュの上限 | `C_admin` |
-| `loader.max_connections` | プロセス全体のSQLiteの接続数の上限（索引ごとの接続はこの中から借りる） | `S_sqlite` |
+| `loader.max_connections` | Loader の SQLite 接続数の上限（検索・属性・索引のオープンの検査。索引ごとの接続はこの中から借りる）。`S_sqlite` は Location Resolver の接続（`resolver.connections`）と合わせて数える。既存 Provider の接続は `M_base` | `S_sqlite` |
 | `loader.sqlite_cache_kib` | 1接続のページキャッシュ | `S_sqlite` |
 | `search.transient_budget_bytes` | 検索の一時メモリの予約の枠 | `R_transient` |
-| `search.expansion_factor` | 予約に使う展開の倍率 `k`（MB-2 の最大値。計測した値より小さくしない） | — |
+| `search.coordinate_bytes`・`search.part_bytes`・`search.read_transient_*` | 予約に使う構成のメモリ（常駐＝座標数・環と部分の数から、読込みのピーク＝生の WKB＋一時。4-N.4.2 で `k` を置換、[実装仕様](../api/regional-index-loader-impl-v0.1.md) 12.2節） | — |
 | `search.max_concurrent` | 同時検索数の上限（CPUのため。メモリは予約で抑える） | — |
 | `search.acquire_wait_s` | 同時検索の枠・予約の待ちの上限（リクエストの残り時間を超えない） | — |
 | `loader.max_open_indexes` | 開いておく索引のハンドルの数（ハンドルの固定部分は `M_base` に計上） | `M_base` |

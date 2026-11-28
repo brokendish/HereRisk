@@ -118,10 +118,10 @@ loader.close()
 ### 6.1 配置と読込み
 
 - 定義・型・範囲・既定値: `conf/common/location-resources.json`（Schema: `location-resources.schema.json`）。共通 Configuration Manager の `common` スコープで読む（今回追加。`conf/common/<kind>.json` だけを解決し、許可集合にない識別子は拒否）。
-- 環境ごとの値: `env/` のファイル（Schema: `conf/common/location-resources-env.schema.json`）。定義で `env: true` の項目だけを変えられる（`search.expansion_factor` 等の計測値は環境で変えられない）。実環境のファイルは `env/<環境>/location-resources.local.json` に置き、Gitで追跡しない（既存の `.gitignore`）。サンプルは `env/samples/location-resources.local-verification.json`。
+- 環境ごとの値: `env/` のファイル（Schema: `conf/common/location-resources-env.schema.json`）。定義で `env: true` の項目だけを変えられる（`search.coordinate_bytes` 等の計測値は環境で変えられない）。実環境のファイルは `env/<環境>/location-resources.local.json` に置き、Gitで追跡しない（既存の `.gitignore`）。サンプルは `env/samples/location-resources.local-verification.json`。
 - 起動時に1回だけ解決して固定する（`ResourceSettings` は不変）。リクエストで上書きしない。
-- 起動時の検査（`ResourceSettings.check`、MB-7）: `M_base + C_hazard + C_admin + S_sqlite + R_transient + F > B_process`、`B_process > L_container × r`、待ちの上限 ≥ リクエストの期限（2秒、Location API 第7章の契約値で設定にしない）、`k < 1` のどれかなら `ResourceSettingsError`（起動しない）。撤回した当初案（同時16×64MiB、32×4×8MiB）は検査で拒否される（テスト）。
-- 索引ごとの検査（オープン時）: `k × その索引の最大のWKB + 固定分 > R_transient` なら開かない。
+- 起動時の検査（`ResourceSettings.check`、MB-7）: `M_base + C_hazard + C_admin + S_sqlite + R_transient + F > B_process`、`B_process > L_container × r`、待ちの上限 ≥ リクエストの期限（2秒、Location API 第7章の契約値で設定にしない）、`search.coordinate_bytes < 16`（4-N.4.2 まで `k < 1`）のどれかなら `ResourceSettingsError`（起動しない）。撤回した当初案（同時16×64MiB、32×4×8MiB）は検査で拒否される（テスト）。
+- 索引ごとの検査（オープン時）: その索引の構成の読込みのピーク（常駐＋生の WKB＋一時、12.2節）の最大 `> R_transient` なら開かない（4-N.4.2 まで `k × 最大のWKB + 固定分`）。
 
 ### 6.2 既定値（**案。OWNER承認待ち**、`status: proposed_pending_owner_approval`）
 
@@ -135,17 +135,17 @@ loader.close()
 | `memory.base_bytes`（`M_base`） | 512MiB | MB-1: 4-N.5 の構成（住所＋洪水＋Location Resolver＋Loader で津波のハンドル）が 502.2MiB。16MiB 単位に切り上げ |
 | `memory.fragmentation_bytes`（`F`） | 80MiB | MB-5（8.6節）: 32スレッドで約71MiB（スタックとスレッドごとのメモリ領域）、時間とともに増えない。切り上げ |
 | `loader.geometry_cache_bytes`（`C_hazard`） | 16MiB | MB-9: 東京の津波の検査点の作業集合が 9.7MiB（16MiB で命中率が上限の85%に達する） |
-| `resolver.reserved_bytes`（`C_admin`） | 16MiB | Location Resolver（キャッシュなし）: 接続4 ×（既定のページキャッシュ約2MiB ＋ 1地点の候補の展開 2×770KB、4-N.2 の MB-3）≒ 14.2MiB |
-| `loader.max_connections` × `loader.sqlite_cache_kib` | 24 × 512KiB | MB-4: 1接続のメモリ ≒ `cache_size` の全量＋最大233KiB。`S_sqlite` = 24 ×（512＋256）KiB = 18MiB。小さいページキャッシュ（OS のページキャッシュが下支え）で接続を多くし、ソースが増えたときの接続の作り直しを減らす（8接続×2MiB との比較で、47ソース・32スレッドの中央値 33 → 22ms、L-12） |
+| `resolver.reserved_bytes`（`C_admin`） | 16MiB | Location Resolver の予約の枠（4-N.4.2 から実際に適用。候補の形状・読込み・結合のピーク、12.2節）。東京＋神奈川の最大の地点の予約 14.7MB が入る |
+| `loader.max_connections` × `loader.sqlite_cache_kib` | 24 × 512KiB | MB-4: 1接続のメモリ ≒ `cache_size` の全量＋最大233KiB。`S_sqlite` =（24＋Resolver 4）×（512＋256）KiB = 21MiB（4-N.4.2 から索引のオープンの検査・Resolver の接続を含む。12.2節）。小さいページキャッシュ（OS のページキャッシュが下支え）で接続を多くし、ソースが増えたときの接続の作り直しを減らす（8接続×2MiB との比較で、47ソース・32スレッドの中央値 33 → 22ms、L-12） |
 | `loader.connection_fixed_bytes` | 256KiB | MB-4 の固定分の最大（233KiB）を切り上げ |
 | `search.transient_budget_bytes`（`R_transient`） | 16MiB | MB-3: 津波の1地点の候補のWKBは最大52.5KB（展開 105KB）。同時8件でも 1MiB 未満。洪水の最大の構成（5.8MB）1件 ≒ 11.7MB も入る大きさ。**洪水（4-N.6）には不足**（8.3節） |
-| `search.expansion_factor`（`k`）・`search.expansion_fixed_bytes` | 2.0・1,024バイト | MB-2: 展開後 ≤ 1.903 × WKB ＋ 302バイト（865構成、最大 5.8MB）。Engine の項目 約80バイト/候補、Python のオブジェクトの頭部（mallinfo に出ない）を固定分に含めた |
+| `search.coordinate_bytes`・`search.part_bytes`・`search.expansion_fixed_bytes`・`search.read_transient_factor`・`search.read_transient_max_bytes` | 24・224・1,024バイト・2.0・1.5MiB | 4-N.4.2 で `k`=2.0 を置換（12.2節）。`k` は細かい環・部分の多い形状で実測 3.6〜4.3 倍を下回っていた |
 | `search.max_concurrent` | 8 | スレッドを増やしても処理量は増えない（8.4節: 47倍の索引で逐次 5,570件/秒、8並列 2,099件/秒、32並列 1,831件/秒。全件メモリの方式も同じ傾向で GIL による）。CPU の並列はプロセス・インスタンスの数で増やす（設計 第16章）。メモリは予約で抑える |
 | `search.acquire_wait_s`・`loader.open_wait_s` | 0.5秒・1.0秒 | リクエストの期限2秒の内側 |
 | `search.max_candidates`・`search.max_candidate_wkb_bytes` | 2,000・32MiB | MB-3: 津波 最大7件・52.5KB、洪水 最大20件・23.2MB。正当な地点を上限で落とさない値 |
 | `loader.max_open_indexes`・`loader.max_concurrent_opens`・`loader.idle_close_s` | 64・2・600秒 | MB-1: 開いたハンドル47個で常駐の増加なし |
 
-合計: 512 + 16 + 16 + 18 + 16 + 80 = **658MiB ≤ B 716MiB**（残り58MiB）。決めた値で MB-6（30分）を行い、最大 RSS 669.5MiB で `B` 以内（8.7節）。
+合計: 512 + 16 + 16 + 21 + 16 + 80 = **661MiB ≤ B 716MiB**（残り55MiB。4-N.4.2 で `S_sqlite` を 18 → 21MiB。当初は 658MiB）。決めた値で MB-6（30分）を行い、最大 RSS 669.5MiB で `B` 以内（8.7節）。
 
 ローカル検証用の暫定値と運用向けの既定値の区別: `conf/common` の値は上の**運用向けの案**（1GBのコンテナ、計測から導出、未承認）。ローカル検証用は `env/samples/` のサンプル（同じ項目を環境として上書きする形）。運用で使うのは OWNER の承認（`status: approved`）の後。
 
@@ -463,3 +463,43 @@ MB-6 の準備中に、Location API（住所＋洪水）と Loader を同じプ�
 - 修正（`control.GeometryCache`）: flight の所有者は解析から登録・pin・flight の削除までを1つの try で持つ。失敗時は、部分的に登録した要素を外し、`used`・`pinned` を要素から数え直し、flight を失敗にして外し、待つ側全員を起こす（待つ側はそれぞれ新しい `LoaderError`。理由は MemoryError なら `memory`、LoaderError ならその理由、他は `read_failed`）。pin と呼出し側の pin の一覧への記録を同じ鍵の中で行い、記録に失敗したら pin を戻す（`pin(key, pins)`・`load(..., pins)`）。
 - テスト（修正前に失敗）: MemoryError を `_admit`・`_Entry` の作成・pin・登録後の pin の後に注入、待つ側4件が有限時間（1秒未満）で `memory` を受け取る、Session の pin の記録の失敗（読込み時・キャッシュ命中時）。各テストで flight 0、`used`・`pinned` が要素の合計と一致、予約0、注入を外すと同じ形状を再び読めて結果が同じ。
 - 監査の再現スクリプト `independent.py`（読取りのみで実行）: `idle_eviction` は `success`（登録は B のみ、閉じたハンドルなし）、`admission_memory_error` は1回目 `memory`・再試行 `success`・flight 0・pin 0。
+
+### 12.2 第2段階: V-N2-03・04・05（メモリ制御）
+
+計測: `python -m hererisk.research.load_peak`（`phases` / `loader` / `resolver`）。1GBのコンテナ（Python 3.14.3、GEOS 3.14.1、glibc）。各段階の前に `gc.collect()`・`malloc_trim(0)`、`/proc/self/clear_refs` で VmHWM を戻し、**ピーク＝段階中の VmHWM − 直前の VmRSS**（その段階の中だけで生きたものも含む）、**生存＝glibc の使用中バイトの差**。大きいブロックを再利用で隠さないよう `MALLOC_MMAP_THRESHOLD_=65536`。実測値: `docs/research/nationwide-v0.1/memory-4n42-summary.json`。
+
+**V-N2-03 メモリの所有者・寿命・ピーク（1構成の読込み、`Session._load`）**
+
+| 段階 | 所有者 | 寿命 | 実測（WKB の長さ W に対して） |
+|---|---|---|---|
+| 取得 `fetchone()` | SQLite が組み立てた BLOB（オーバーフローページ。ページキャッシュは `S_sqlite`）＋ Python の `bytes`（生の WKB） | SQLite の分は取得の間だけ、`bytes` は解析が戻るまで | ピーク ≈ 1.9〜2.2 W（両者が一瞬共存）、生存 1.0 W |
+| 解析 `from_wkb` | GEOS の形状（＋解析の一時）、生の WKB はまだ生存 | 形状はキャッシュかその Session の終わりまで | 生の WKB の上に 1.3〜2.65 W |
+| 解放 | 生の WKB とカーソル | 読込み関数から戻ったとき | −1.0 W |
+| 読込み全体 | — | — | ピーク 2.3〜2.8 W（大きい形状）、中くらいの形状は割当ての一時で最大 4.6 W（≤ 1.22MiB の超過） |
+
+常駐（展開後の形状）は WKB の長さより座標数・環の数で決まる（生存の実測）: 1座標 24.0 バイト（GEOS 3.14）＋環・部分1つ最大 216 バイト。単純な多角形 1.5 W、穴 900 個 1.69 W、24角形 4,900 個の MultiPolygon 2.0 W、**小さな三角形の穴 5,000 個 3.55 W、三角形 5,000 個の MultiPolygon 4.26 W**（4-N.4 の `k`=2.0 を超える）。
+
+予約方式（`hererisk.common.memory.GeometryCost`。既定値は `conf/common` と同じ、テストで一致を検査）:
+
+- 常駐 `resident(W, N) = 24 × N + 224 × P + 1,024`。`N` は行の `vertices`、`P = max(1, ⌈(W − 9 − 16N) / 4⌉)` は環・部分の数の上限（WKB は環ごとに4バイト、部分ごとに9バイト増える）。解析後に座標数が `vertices` と違えば `read_failed`（予約の前提を守る）。キャッシュの費用も同じ値。
+- 読込みのピーク `read(W) = W + 64 + min(2.0 × W, 1.5MiB)`（生の WKB と一時）。Session の読込みは1件ずつなので、候補の中の最大の1つ分。
+- 1回の `candidates`: キャッシュにある候補は固定分、ない候補は常駐の合計、＋読込みのピークの最大を、**WKB を読む前に**予約する。読込みが終わったら読込みのピークを返す。キャッシュに入った形状は常駐の分を予約からキャッシュへ移す（従来どおり）。失敗したら、その呼出しで予約した分をすぐ返す（返す候補がないため）。
+- 属性: 返す行数 × 行の固定分（dict の大きさ＋値ごと 80 バイト）＋文字数 × 4 バイトを、値を読む前に予約し、Session の終わりまで保持する。
+- 索引のオープン時: 構成の読込みのピーク（常駐＋読込み）の最大が `R_transient` を超える索引は開かない（SQL で全構成を走査）。
+
+修正後の Loader（1GBのコンテナ、ピーク／計上（予約のピーク＋キャッシュの増加））: 巨大な多角形（30万頂点）0.86・0.56（キャッシュなし・あり）、重複した候補40件 0.97・0.53、3ソース 0.87・0.70、MultiPolygon 4,900部分 0.65・0.40、4スレッド×3ソース 0.33・0.29。**すべて 1 以下**。キャッシュなしの場合は、同じ検索を1回先に行い SQLite のページキャッシュ（`S_sqlite`）を満たしてから計測した（満たさないと 1.06 になり、超過分はページキャッシュの充填だった）。予約が枠を超える地点（20,000頂点×40件）は `transient_budget_exceeded`（部分的な結果なし）。修正前の監査の再現（30万頂点）: 予約 9,601,082 に対し生存 12,008,128 → 修正後の予約 13,574,229（読込みの間）、実際のピーク 11.6〜12.0MB。
+
+**V-N2-04 Location Resolver のメモリの所有権と寿命**
+
+- 候補の行を WKB なしで流し読みし、`resolver.max_candidates`（64）・`resolver.max_candidate_wkb_bytes`（4MiB）を超えたら `failed`（`too_many_candidates` / `candidate_bytes_exceeded`）。`fetchall()` で WKB を読まない。
+- 形状を読む前に、`need = Σ常駐 + 最大の読込みのピーク + union_factor × Σ常駐 + union_fixed` を `resolver.reserved_bytes`（`C_admin`、16MiB）の枠（FIFO の `ByteBudget`）から予約する。待ちの上限は `acquire_wait_s`、超えたら `busy`。枠全体を超える地点は `failed`（`memory_limit`）。`MemoryError` は `failed`（`memory`）。1区域だけで枠・WKB の上限を超える索引では起動しない。
+- 結合のピークの実測（東京＋神奈川の N03、区域の境界上の点、101点）: Σ常駐あたり最大 8.5 倍（WKB 合計 753KB の地点で 9.67MB）、小さい地点は固定分が主（最大 0.65MB）→ `union_factor` 9.0・`union_fixed_bytes` 1MiB。
+- `ResolvedLocation` は候補の区域の id・WKB の長さ・頂点数・県コードだけを持ち、形状を持たない。形状は判定の関数の中だけで生き、関数から戻った後に予約を返す。`region_relation` は同じ索引から読み直す（同じ規則で予約）。Source Resolver への受渡しは id だけ。
+- 修正後（実 N03、境界上と内側の 480点、各点で `resolve` と候補の県の集合ごとの `region_relation`）: 予約を超えた点 0、ピーク／予約の最大 0.951（候補3件、13.9MB／14.66MB）。全点が完了（`near_boundary` 434、`inside` 46）。最大の予約は 14.7MB で、16MiB の枠ではこのような地点は同時に1件（他は待つ・`busy`）。
+- 監査の再現（接続1で結果20件を保持）: 修正前は別々の形状20個が生存 → 修正後は保持中の形状 0、予約 0（`independent.py` の該当行を形状の属性の数え方に合わせた写しで実行。監査証拠は変更していない）。
+
+**V-N2-05 SQLite 接続の予算**
+
+- 索引のオープンの検査の接続を Loader の接続プールから借りる（`ConnectionPool.acquire_unbound`。上限 `loader.max_connections` の中で数え、空きがなければ他のハンドルの空いた接続を閉じる、待ちは `open_wait_s`）。`PRAGMA cache_size` は他の接続と同じ設定値。検査の後・失敗時に閉じて数を戻す。
+- 「接続の上限」の定義: **`loader.max_connections` = Loader のすべての SQLite 接続（検索・属性・索引のオープンの検査）**。Location Resolver の接続は `resolver.connections`（既定4、`PRAGMA cache_size` を設定）。`S_sqlite = (loader.max_connections + resolver.connections) × (sqlite_cache_kib + connection_fixed_bytes)` = 21MiB。既存 Provider（洪水の `_Index`、住所の `N03Municipalities`）の接続は `M_base`（計測値）に含まれ、この上限の外。SHA-256 の計算の読込みの区切り（1MiB × 同時のオープン数 2）は `M_base`・`F` の余裕の中（固定）。
+- 同時に開く索引の検査は最大 `loader.max_concurrent_opens`（2）、その接続も上限の中。テスト: 上限1で検索の接続を使用中にすると検査は `connection_busy` で待つ（2本目を開かない）、空くと他のハンドルの空き接続を閉じて開く、ピーク1、キャッシュ −512、検査の失敗で接続が残らない。

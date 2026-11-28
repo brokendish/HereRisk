@@ -24,10 +24,19 @@ outside may be another prefecture, never called "sea"), ``failed`` (read failure
 no partial candidates).
 
 Concurrency: read-only SQLite connections in a bounded pool; a connection is held for the whole decision of
-a point (read, WKB parse, GEOS), so at most ``connections`` decisions run at once and the transient memory
-does not grow with the calling threads. A free one is waited for at most ``acquire_wait_s``, else
-``failed`` (``busy``). The result of a point is a new object per call (it holds its candidates' geometry
-for ``region_relation`` until the caller drops it); nothing mutable is shared between requests.
+a point (read, WKB parse, GEOS), so at most ``connections`` decisions run at once. A free one is waited for
+at most ``acquire_wait_s``, else ``failed`` (``busy``).
+
+Memory (Phase 4-N.4.2, V-N2-04; ``ResolverLimits``, ``C_admin`` = ``resolver.reserved_bytes``): the candidate
+rows are streamed without their WKB; more than ``max_candidates`` or ``max_candidate_wkb_bytes`` is
+``failed`` (``too_many_candidates`` / ``candidate_bytes_exceeded``), never "outside". Before any WKB is read,
+the decision reserves from one pool of ``reserved_bytes``: the resident geometries, the read peak of one
+area at a time and the GEOS union peak (``union_factor`` x resident + ``union_fixed_bytes``); a wait that
+runs out is ``busy``, a point that needs more than the pool is ``failed`` (``memory_limit``). The geometries
+live only inside the decision (``resolve`` and ``region_relation``) and the reservation is given back when it
+ends: a ``ResolvedLocation`` holds the candidate areas' ids, not their geometry; ``region_relation`` reads
+the areas of the set again (same index, same rows) under its own slot and reservation. The result of a
+point is a new object per call; nothing mutable is shared between requests.
 """
 
 from __future__ import annotations
@@ -42,6 +51,7 @@ from typing import Any, Iterable
 
 import shapely
 
+from hererisk.common.memory import BudgetBusy, BudgetLimit, ByteBudget, GeometryCost
 from hererisk.location.admin_index import AdminIndexError, read_meta, registration, sha256_file
 from hererisk.location.n03_municipality import BOUNDARY_TOLERANCE_M
 
@@ -53,8 +63,49 @@ class ResolverInputError(ValueError):
     """The point is not a pair of finite numbers in range (the caller validates first)."""
 
 
-class ResolverBusy(RuntimeError):
-    """No resolver slot became free within ``acquire_wait_s`` (the caller answers an error, never a guess)."""
+class ResolverFailed(RuntimeError):
+    """``region_relation`` could not decide (``reason``: busy / read_failed / too_many_candidates /
+    candidate_bytes_exceeded / memory_limit / memory). The caller answers an error, never a guess."""
+
+    def __init__(self, reason: str) -> None:
+        super().__init__(reason)
+        self.reason = reason
+
+
+class ResolverBusy(ResolverFailed):
+    """No resolver slot (or reservation) became free within ``acquire_wait_s``."""
+
+    def __init__(self, reason: str = "busy") -> None:
+        super().__init__("busy")
+
+
+MiB = 1 << 20
+
+
+@dataclass(frozen=True)
+class ResolverLimits:
+    """The Location Resolver's bounds (``resolver.*`` in ``conf/common/location-resources.json``; the
+    defaults equal its defaults, a test keeps them equal)."""
+    reserved_bytes: int = 16 * MiB                 # C_admin
+    max_candidates: int = 64
+    max_candidate_wkb_bytes: int = 4 * MiB
+    union_factor: float = 9.0
+    union_fixed_bytes: int = MiB
+    sqlite_cache_kib: int = 512
+    cost: GeometryCost = GeometryCost()
+
+    @classmethod
+    def from_settings(cls, s: Any) -> "ResolverLimits":
+        """From ``hererisk.common.loader.resources.ResourceSettings`` (duck-typed: no Loader import here)."""
+        return cls(s.resolver_reserved_bytes, s.resolver_max_candidates, s.resolver_max_candidate_wkb_bytes,
+                   s.resolver_union_factor, s.resolver_union_fixed_bytes, s.sqlite_cache_kib, s.cost)
+
+    def need(self, rows: Iterable[tuple[int, int]]) -> int:
+        """Bytes to reserve for deciding on areas with these (WKB bytes, vertices)."""
+        rows = list(rows)
+        resident = sum(self.cost.resident(w, n) for w, n in rows)
+        read = max((self.cost.read(w) for w, _ in rows), default=0)
+        return resident + read + int(self.union_factor * resident) + self.union_fixed_bytes
 
 
 def tolerance_deg(lat: float) -> float:
@@ -72,6 +123,15 @@ class _Area:
 
 
 @dataclass(frozen=True)
+class _Near:
+    """A candidate area of a resolved point: what ``region_relation`` needs to read it again (no geometry)."""
+    id: int
+    prefecture_code: str
+    wkb_bytes: int
+    vertices: int
+
+
+@dataclass(frozen=True)
 class ResolvedLocation:
     status: str
     lat: float
@@ -82,7 +142,8 @@ class ResolvedLocation:
     municipalities: tuple[dict[str, Any], ...] = ()
     reason: str | None = None
     source: dict[str, Any] = field(default_factory=dict)
-    _near: tuple[_Area, ...] = field(default=(), repr=False, compare=False)    # the candidates (this point only)
+    _near: tuple[_Near, ...] = field(default=(), repr=False, compare=False)    # the candidate areas' ids only
+    _origin: int = field(default=0, repr=False, compare=False)                 # the resolver that made it
 
     @property
     def complete(self) -> bool:
@@ -120,9 +181,15 @@ def _relation(areas: list[_Area], pt: Any, x: float, y: float, tol: float) -> st
 
 class LocationResolver:
     def __init__(self, index: Path, *, regions_file: Path | None = None, connections: int = 4,
-                 acquire_wait_s: float = 0.5, verify_sources: bool = True) -> None:
+                 acquire_wait_s: float = 0.5, verify_sources: bool = True,
+                 limits: ResolverLimits | None = None) -> None:
         """Opens the index (complete, this format). With ``regions_file`` the registered prefectures and,
-        with ``verify_sources``, the SHA-256 of each N03 ZIP must equal the index's (else AdminIndexError)."""
+        with ``verify_sources``, the SHA-256 of each N03 ZIP must equal the index's (else AdminIndexError).
+        An area that could never be decided within ``limits`` (alone more than the reservation pool or the
+        candidate byte limit) stops the start (AdminIndexError)."""
+        self.limits = limits or ResolverLimits()
+        self._budget = ByteBudget(self.limits.reserved_bytes)
+        self._token = id(self)
         self.meta = read_meta(index)
         if regions_file is not None:
             regs = registration(regions_file)
@@ -142,12 +209,19 @@ class LocationResolver:
         try:
             for _ in range(max(1, connections)):
                 c = sqlite3.connect(f"file:{Path(index)}?mode=ro", uri=True, check_same_thread=False)
+                c.execute(f"PRAGMA cache_size = -{int(self.limits.sqlite_cache_kib)}")
                 c.execute("SELECT count(*) FROM area_rtree WHERE id = 0").fetchone()
                 self._all.append(c)
                 self._pool.put(c)
+            worst = max((self.limits.need([(w, n)]) for w, n in self._all[0].execute(
+                "SELECT length(wkb), vertices FROM areas")), default=0)
+            biggest = self._all[0].execute("SELECT coalesce(max(length(wkb)), 0) FROM areas").fetchone()[0]
         except sqlite3.Error as exc:
             self.close()
             raise AdminIndexError("administrative-area index unreadable") from exc
+        if worst > self.limits.reserved_bytes or biggest > self.limits.max_candidate_wkb_bytes:
+            self.close()
+            raise AdminIndexError("an administrative area exceeds the resolver's memory limits")
 
     def close(self) -> None:
         for c in self._all:
@@ -155,7 +229,8 @@ class LocationResolver:
         self._all.clear()
 
     def _failed(self, lat, lon, tol, reason: str) -> ResolvedLocation:
-        return ResolvedLocation(FAILED, lat, lon, tol, self.coverage, reason=reason, source=self.source)
+        return ResolvedLocation(FAILED, lat, lon, tol, self.coverage, reason=reason, source=self.source,
+                                _origin=self._token)
 
     @contextmanager
     def _slot(self):
@@ -171,13 +246,46 @@ class LocationResolver:
         finally:
             self._pool.put(conn)
 
-    def _read(self, conn: sqlite3.Connection, x: float, y: float, tol: float) -> list[_Area]:
-        rows = conn.execute(
-            "SELECT a.prefecture_code, a.municipality_code, a.unassigned, a.prefecture_name, a.municipality_name, "
-            "a.wkb FROM area_rtree r JOIN areas a ON a.id = r.id "
-            "WHERE r.maxx >= ? AND r.minx <= ? AND r.maxy >= ? AND r.miny <= ? ORDER BY a.id",
-            (x - tol, x + tol, y - tol, y + tol)).fetchall()
-        return [_Area(p, m, bool(u), pn, mn, shapely.from_wkb(w)) for p, m, u, pn, mn, w in rows]
+    def _rows(self, conn: sqlite3.Connection, x: float, y: float, tol: float) -> list[tuple]:
+        """The R-tree candidates without their WKB (streamed; limits checked before anything is parsed)."""
+        out, total = [], 0
+        for row in conn.execute(
+                "SELECT a.id, a.prefecture_code, a.municipality_code, a.unassigned, a.prefecture_name, "
+                "a.municipality_name, length(a.wkb), a.vertices FROM area_rtree r JOIN areas a ON a.id = r.id "
+                "WHERE r.maxx >= ? AND r.minx <= ? AND r.maxy >= ? AND r.miny <= ? ORDER BY a.id",
+                (x - tol, x + tol, y - tol, y + tol)):
+            out.append(row)
+            total += row[6]
+            if len(out) > self.limits.max_candidates:
+                raise ResolverFailed("too_many_candidates")
+            if total > self.limits.max_candidate_wkb_bytes:
+                raise ResolverFailed("candidate_bytes_exceeded")
+        return out
+
+    def _geometry(self, conn: sqlite3.Connection, rid: int, wkb_bytes: int, vertices: int) -> Any:
+        """One area's geometry; the raw WKB lives only in here. A row that does not match its stored length
+        or vertices (the reservation was computed from them) is a read failure."""
+        row = conn.execute("SELECT wkb FROM areas WHERE id = ?", (rid,)).fetchone()
+        if row is None or len(row[0]) != wkb_bytes:
+            raise ResolverFailed("read_failed")
+        g = shapely.from_wkb(row[0])
+        if shapely.get_num_coordinates(g) != vertices:
+            raise ResolverFailed("read_failed")
+        return g
+
+    @contextmanager
+    def _reserved(self, rows: Iterable[tuple[int, int]]):
+        need = self.limits.need(rows)
+        try:
+            self._budget.reserve(need, self._acquire_wait_s)
+        except BudgetBusy:
+            raise ResolverBusy() from None
+        except BudgetLimit:
+            raise ResolverFailed("memory_limit") from None
+        try:
+            yield
+        finally:
+            self._budget.release(need)
 
     def resolve(self, lat: float, lon: float) -> ResolvedLocation:
         if not all(type(v) in (int, float) and math.isfinite(v) for v in (lat, lon)) \
@@ -186,21 +294,30 @@ class LocationResolver:
         x, y, tol = float(lon), float(lat), tolerance_deg(lat)
         try:
             with self._slot() as conn:
-                return self._resolve(conn, lat, lon, x, y, tol)
-        except ResolverBusy:
-            return self._failed(lat, lon, tol, "busy")
+                try:
+                    rows = self._rows(conn, x, y, tol)
+                except sqlite3.Error:
+                    return self._failed(lat, lon, tol, "read_failed")
+                with self._reserved((r[6], r[7]) for r in rows):
+                    return self._resolve(conn, rows, lat, lon, x, y, tol)   # its geometries die with it
+        except ResolverFailed as exc:
+            return self._failed(lat, lon, tol, exc.reason)
+        except MemoryError:
+            return self._failed(lat, lon, tol, "memory")
 
-    def _resolve(self, conn, lat, lon, x, y, tol) -> ResolvedLocation:
+    def _resolve(self, conn, rows, lat, lon, x, y, tol) -> ResolvedLocation:
         try:
-            boxed = self._read(conn, x, y, tol)
+            boxed = [(_Near(rid, p, w, n), _Area(p, m, bool(u), pn, mn, self._geometry(conn, rid, w, n)))
+                     for rid, p, m, u, pn, mn, w, n in rows]
         except (sqlite3.Error, shapely.errors.GEOSException, ValueError, TypeError):
             return self._failed(lat, lon, tol, "read_failed")
         pt = shapely.Point(x, y)
         try:
-            near = [a for a in boxed if shapely.dwithin(a.geometry, pt, tol)]
+            hits = [(ref, a) for ref, a in boxed if shapely.dwithin(a.geometry, pt, tol)]
+            near = [a for _, a in hits]
             if not near:
                 status = OUTSIDE_ADMIN if self.coverage == "national" else OUTSIDE_REGISTERED
-                return ResolvedLocation(status, lat, lon, tol, self.coverage, source=self.source)
+                return ResolvedLocation(status, lat, lon, tol, self.coverage, source=self.source, _origin=self._token)
             by_code: dict[str, list[_Area]] = {}
             for a in near:
                 by_code.setdefault(a.municipality_code, []).append(a)
@@ -222,17 +339,31 @@ class LocationResolver:
             return self._failed(lat, lon, tol, "read_failed")
         status = INSIDE if single else NEAR
         return ResolvedLocation(status, lat, lon, tol, self.coverage, pref_rel, tuple(munis), source=self.source,
-                                _near=tuple(near))
+                                _near=tuple(ref for ref, _ in hits), _origin=self._token)
 
     def region_relation(self, loc: ResolvedLocation, prefecture_set: Iterable[str]) -> str | None:
         """``inside`` / ``boundary`` / None for the union of the prefectures in the set (the providers'
-        ``_Region.relation``). Raises ValueError for a failed location (never guessed) and ResolverBusy when
-        no slot is free (the GEOS work is bounded by the same slots as ``resolve``)."""
+        ``_Region.relation``). Reads the location's candidate areas of the set again (the same rows of this
+        resolver's index) under a slot and a reservation, like ``resolve``. Raises ValueError for a failed
+        location or one made by another resolver (never guessed), ResolverBusy when no slot / reservation is
+        free, ResolverFailed when the areas cannot be read or exceed the limits."""
         if not loc.complete:
             raise ValueError("the location was not resolved")
+        if loc._origin != self._token:
+            raise ValueError("the location was resolved by another resolver")
         s = set(prefecture_set)
-        areas = [a for a in loc._near if a.prefecture_code in s]
-        if not areas:
+        refs = [n for n in loc._near if n.prefecture_code in s]
+        if not refs:
             return None
-        with self._slot():
-            return _relation(areas, shapely.Point(loc.lon, loc.lat), loc.lon, loc.lat, loc.tolerance_deg)
+        try:
+            with self._slot() as conn, self._reserved((n.wkb_bytes, n.vertices) for n in refs):
+                return self._region(conn, refs, loc)
+        except (sqlite3.Error, shapely.errors.GEOSException, ValueError, TypeError) as exc:
+            raise ResolverFailed("read_failed") from exc
+        except MemoryError:
+            raise ResolverFailed("memory") from None
+
+    def _region(self, conn, refs: list[_Near], loc: ResolvedLocation) -> str | None:
+        areas = [_Area(n.prefecture_code, "", False, "", "", self._geometry(conn, n.id, n.wkb_bytes, n.vertices))
+                 for n in refs]
+        return _relation(areas, shapely.Point(loc.lon, loc.lat), loc.lon, loc.lat, loc.tolerance_deg)

@@ -189,7 +189,7 @@ def huge(flood_index: Path, tmp: Path, settings) -> dict[str, Any]:
     pts = [(cs[i][0], cs[i][1]) for i in rnd.sample(range(len(cs) - 1), 200)]
     pts += [(rnd.uniform(minx, maxx), rnd.uniform(miny, maxy)) for _ in range(300)]
     s = replace(settings, geometry_cache_bytes=1024 * 1024)
-    need = s.expanded_bytes(len(wkb))
+    need = s.cost.peak(len(wkb), int(shapely.get_num_coordinates(g)))      # resident + read peak (4-N.4.2)
     s = replace(s, transient_budget_bytes=max(s.transient_budget_bytes, need))
     loader = RegionalIndexLoader(s)
     differs, ms = 0, []

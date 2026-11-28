@@ -33,6 +33,7 @@ from __future__ import annotations
 import math
 import os
 import sqlite3
+import sys
 import threading
 import time
 from collections import OrderedDict
@@ -48,7 +49,13 @@ from hererisk.common.loader.control import (ByteBudget, ConnectionPool, Geometry
 from hererisk.common.loader.resources import ResourceSettings
 from hererisk.common.polygon.relation import Candidate
 
-_ROWS_SQL = ("SELECT c.id, c.feature_ref, c.validity, c.detail, c.minx, c.miny, c.maxx, c.maxy, length(c.wkb) "
+# attribute rows returned by ``attributes`` (reserved before they are read, kept until the session ends):
+# per value a Python object header (str 41-76 bytes, int 28-32), per character at most 4 bytes (UCS-4);
+# per row the dict (``sys.getsizeof`` of one with the same keys). SQLite ``length`` counts characters.
+_ATTR_VALUE_BYTES = 80
+_ATTR_CHAR_BYTES = 4
+
+_ROWS_SQL = ("SELECT c.id, c.feature_ref, c.validity, c.detail, c.minx, c.miny, c.maxx, c.maxy, length(c.wkb), c.vertices "
              "FROM component_rtree r JOIN components c ON c.id = r.id "
              "WHERE r.minx <= ? AND r.maxx >= ? AND r.miny <= ? AND r.maxy >= ?")
 
@@ -64,6 +71,7 @@ class _Row:
     validity: str
     detail: str | None
     wkb_bytes: int
+    vertices: int
 
 
 class IndexHandle:
@@ -116,8 +124,13 @@ class RegionalIndexLoader:
                 self.counters[key][sub] = self.counters[key].get(sub, 0) + 1
 
     def _connect(self, handle: IndexHandle) -> sqlite3.Connection:
+        return self._connect_path(handle.ref.path)
+
+    def _connect_path(self, path: Any) -> sqlite3.Connection:
+        """Every Loader connection: read only, ``loader.sqlite_cache_kib``, the request deadline as a progress
+        handler. Opened only through ``self.pool`` (counted in ``loader.max_connections`` / ``S_sqlite``)."""
         try:
-            conn = sqlite3.connect(f"file:{handle.ref.path}?mode=ro", uri=True, check_same_thread=False, factory=_Conn)
+            conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True, check_same_thread=False, factory=_Conn)
             conn.execute(f"PRAGMA cache_size = -{int(self.settings.sqlite_cache_kib)}")
             conn.set_progress_handler(lambda: 1 if conn.deadline and time.monotonic() > conn.deadline else 0, 1000)
         except sqlite3.Error as exc:
@@ -142,23 +155,25 @@ class RegionalIndexLoader:
             raise IndexUnavailable("index_sha256_mismatch")
 
     def _open_handle(self, ref: layout.IndexRef) -> IndexHandle:
+        """Checks the file (SHA-256, meta, tables) on a connection lent by the pool like any other (V-N2-05:
+        counted in ``loader.max_connections``, the configured cache size, closed before returning)."""
         self._verify_file(ref)
+        conn = self.pool.acquire_unbound(lambda: self._connect_path(ref.path), self.settings.open_wait_s)
         try:
-            conn = sqlite3.connect(f"file:{ref.path}?mode=ro", uri=True)
-            try:
-                meta = layout.read_meta(ref.path, conn)
-                conn.execute("SELECT count(*) FROM component_rtree WHERE id = 0").fetchone()
-                conn.execute("SELECT count(*) FROM attributes WHERE id = 0").fetchone()
-            finally:
-                conn.close()
+            meta = layout.read_meta(ref.path, conn)
+            conn.execute("SELECT count(*) FROM component_rtree WHERE id = 0").fetchone()
+            conn.execute("SELECT count(*) FROM attributes WHERE id = 0").fetchone()
+            peak = conn.execute(self.settings.cost.max_peak_sql("components")).fetchone()[0]
         except layout.IndexLayoutError as exc:
             raise IndexUnavailable("index_not_usable") from exc
         except sqlite3.Error as exc:
             raise IndexUnavailable("index_unreadable") from exc
+        finally:
+            self.pool.release_unbound(conn)
         if (meta["source_id"], meta["generation"], meta["index_format"]) != (ref.source_id, ref.generation, ref.index_format):
             raise IndexUnavailable("index_generation_mismatch")
-        if self.settings.expanded_bytes(meta["max_wkb_bytes"]) > self.settings.transient_budget_bytes:
-            raise IndexUnavailable("index_exceeds_transient_budget")      # it could never be searched
+        if peak > self.settings.transient_budget_bytes:
+            raise IndexUnavailable("index_exceeds_transient_budget")      # its largest read could never be reserved
         return IndexHandle(ref, meta)
 
     def acquire_handle(self, ref: layout.IndexRef, deadline: float) -> IndexHandle:
@@ -384,7 +399,7 @@ class Session:
         try:
             conn.deadline = self._deadline
             out = []
-            for rid, ref, val, det, minx, miny, maxx, maxy, n in conn.execute(_ROWS_SQL, (x, x, y, y)):
+            for rid, ref, val, det, minx, miny, maxx, maxy, n, v in conn.execute(_ROWS_SQL, (x, x, y, y)):
                 if not (minx <= x <= maxx and miny <= y <= maxy):     # exact float64 box (IL-2)
                     continue
                 totals[0] += 1
@@ -393,7 +408,7 @@ class Session:
                     raise LoaderLimit("too_many_candidates")
                 if totals[1] > s.max_candidate_wkb_bytes:
                     raise LoaderLimit("candidate_bytes_exceeded")
-                out.append(_Row(rid, ref, val, det, n))
+                out.append(_Row(rid, ref, val, det, n, v))
             return out
         except sqlite3.Error as exc:
             broken = True
@@ -433,6 +448,8 @@ class Session:
         per_source = [(h, self._rows(h, x, y, totals)) for h in self._handles]
         plan: list[tuple[IndexHandle, _Row, Any]] = []
         need = 0
+        cost = s.cost
+        read_peak = 0
         for h, rows in per_source:
             for r in rows:
                 key = (h.ref.source_id, h.ref.generation, r.feature_ref)
@@ -440,14 +457,21 @@ class Session:
                 if g is not None:
                     need += s.expansion_fixed_bytes             # the engine entry and result of a cached one
                 else:
-                    need += s.expanded_bytes(r.wkb_bytes)
+                    need += cost.resident(r.wkb_bytes, r.vertices)
+                    read_peak = max(read_peak, cost.read(r.wkb_bytes))   # one read at a time (V-N2-03)
                 plan.append((h, r, g))
-        self._reserve(need)                                    # before any geometry is read (IL-15)
+        base = self._reserved
+        self._reserve(need + read_peak)                        # before any geometry is read (IL-15)
+        try:
+            for h in self._handles:
+                misses = [(r, i) for i, (hh, r, g) in enumerate(plan) if hh is h and g is None]
+                if misses:
+                    self._load(h, misses, plan)
+        except BaseException:
+            self._unreserve(self._reserved - base)             # nothing of this call is returned or kept
+            raise
+        self._unreserve(read_peak)                             # raw WKB and transients are gone
         out = []
-        for h in self._handles:
-            misses = [(r, i) for i, (hh, r, g) in enumerate(plan) if hh is h and g is None]
-            if misses:
-                self._load(h, misses, plan)
         for h, r, g in plan:
             out.append(Candidate(h.ref.source_id, r.feature_ref, g, r.validity, r.detail))
         return out
@@ -460,13 +484,17 @@ class Session:
             conn.deadline = self._deadline
             for r, i in misses:
                 key = (h.ref.source_id, h.ref.generation, r.feature_ref)
-                cost = s.expanded_bytes(r.wkb_bytes)
+                cost = s.cost.resident(r.wkb_bytes, r.vertices)
 
-                def read(rid=r.id, n=r.wkb_bytes):
+                def read(rid=r.id, n=r.wkb_bytes, v=r.vertices):
+                    """The raw WKB lives only in here (freed when the parse returns, with the cursor)."""
                     row = conn.execute("SELECT wkb FROM components WHERE id = ?", (rid,)).fetchone()
                     if row is None or len(row[0]) != n:
                         raise LoaderError("read_failed")
-                    return shapely.from_wkb(row[0])
+                    g = shapely.from_wkb(row[0])
+                    if shapely.get_num_coordinates(g) != v:     # the reserved size was computed from v
+                        raise LoaderError("read_failed")
+                    return g
                 g, cached = L.cache.load(key, cost, read, self._wait(), self._pins)
                 if cached:
                     self._unreserve(cost - s.expansion_fixed_bytes)   # its bytes are now the cache's
@@ -495,8 +523,16 @@ class Session:
         out: dict[str, dict[str, Any]] = {}
         try:
             conn.deadline = self._deadline
+            cols = [r[1] for r in conn.execute("PRAGMA table_info(attributes)") if r[1] != "id"]
+            chars = " + ".join(f"coalesce(length(a.\"{c}\"), 0)" for c in cols) or "0"
+            row_bytes = sys.getsizeof(dict.fromkeys(["feature_ref", *cols])) + _ATTR_VALUE_BYTES * (len(cols) + 1)
             for i in range(0, len(refs), 500):
                 part = refs[i:i + 500]
+                marks = ",".join("?" * len(part))
+                n, nchars = conn.execute(f"SELECT count(*), coalesce(sum({chars} + length(c.feature_ref)), 0) "
+                                         f"FROM components c JOIN attributes a ON a.id = c.id "
+                                         f"WHERE c.feature_ref IN ({marks})", part).fetchone()
+                self._reserve(n * row_bytes + _ATTR_CHAR_BYTES * nchars)   # before the values are read; kept
                 cur = conn.execute(f"SELECT c.feature_ref, a.* FROM components c JOIN attributes a ON a.id = c.id "
                                    f"WHERE c.feature_ref IN ({','.join('?' * len(part))})", part)
                 names = [d[0] for d in cur.description]

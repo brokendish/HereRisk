@@ -260,15 +260,21 @@ def test_candidate_and_byte_limits(two) -> None:
 def test_an_index_larger_than_the_transient_pool_is_refused(tmp_path) -> None:
     big = P([(X0 + math.cos(t / 400 * math.tau) * U, Y0 + math.sin(t / 400 * math.tau) * U) for t in range(401)])
     ref = make_index(tmp_path, "src-big", "g1", comps([big], "g"))
-    s = settings(transient_budget_bytes=4 * MiB, expansion_factor=2.0)
-    with pytest.raises(IndexUnavailable) as e:
-        RegionalIndexLoader(replace(s, transient_budget_bytes=len(shapely.to_wkb(big)))).session([ref]).__enter__()
+    s = settings(transient_budget_bytes=4 * MiB)
+    w, n = len(shapely.to_wkb(big)), 401
+    peak = s.cost.peak(w, n)                                # resident + raw WKB + read transients (V-N2-03)
+    assert peak > s.cost.resident(w, n) + w
+    with pytest.raises(IndexUnavailable) as e:              # its read could never be reserved
+        RegionalIndexLoader(replace(s, transient_budget_bytes=peak - 1)).session([ref]).__enter__()
     assert e.value.reason == "index_exceeds_transient_budget"
+    with RegionalIndexLoader(replace(s, transient_budget_bytes=peak, geometry_cache_bytes=0)).session([ref]) as se:
+        assert len(se.candidates(X0, Y0)) == 1              # exactly the pool: searchable
     # enough pool, cache smaller than the polygon: used for the search only, never cached
     loader = RegionalIndexLoader(replace(s, geometry_cache_bytes=1024))
     with loader.session([ref]) as se:
         assert relation.ComponentIndex(se.candidates(X0, Y0)).search(X0, Y0)["features"][0]["relation"] == "inside"
-        assert loader.budget.used > 2 * len(shapely.to_wkb(big))
+        assert loader.budget.used == s.cost.resident(w, n)  # after the read: the geometry stays reserved
+        assert loader.budget.peak == peak                   # during the read: the raw WKB too
     assert loader.stats()["cache"]["uncached"] == 1 and len(loader.cache) == 0 and loader.budget.used == 0
 
 
@@ -507,7 +513,8 @@ def test_conf_common_definitions_load_and_fit_the_budget() -> None:
     ({"loader.max_connections": 128, "loader.sqlite_cache_kib": 8192}, False),   # the withdrawn 32 x 4 x 8 MiB
     ({"search.acquire_wait_s": 2.0}, False),
     ({"memory.process_budget_bytes": 1024 * MiB}, False),               # above L x r
-    ({"search.expansion_factor": 9.0}, False),                          # not settable by an environment
+    ({"search.coordinate_bytes": 16}, False),                           # not settable by an environment
+    ({"resolver.union_factor": 1.0}, False),                            # not settable by an environment
     ({"loader.max_connections": 0}, False),
     ({"no.such.item": 1}, False),
 ])
@@ -612,7 +619,7 @@ def test_a_failed_shared_open_gives_each_waiter_its_own_error(two, monkeypatch) 
     real = mod.RegionalIndexLoader._open_handle
     gate = threading.Event()
 
-    def slow_fail(self, ref):
+    def slow_fail(self, ref, *rest):
         gate.wait(2)
         raise IndexUnavailable("index_unreadable")
     monkeypatch.setattr(mod.RegionalIndexLoader, "_open_handle", slow_fail)
@@ -642,10 +649,10 @@ def _gate_open(monkeypatch):
     real = mod.RegionalIndexLoader._open_handle
     entered, gate = threading.Event(), threading.Event()
 
-    def gated(self, ref):
+    def gated(self, ref, *rest):
         entered.set()
         gate.wait(5)
-        return real(self, ref)
+        return real(self, ref, *rest)
     monkeypatch.setattr(mod.RegionalIndexLoader, "_open_handle", gated)
     return entered, gate
 
@@ -927,3 +934,141 @@ def test_a_memory_error_recording_a_pin_does_not_leak_the_pin(two, monkeypatch, 
     _cache_consistent(loader.cache)
     assert loader.cache.pinned == 0 and loader.budget.used == 0 and loader.search_slots.in_use == 0
     assert search(loader, [a], x, y)["complete"]
+
+
+# 11. Phase 4-N.4.2 (V-N2-03): resident cost and read peak are reserved separately ------------------------
+def test_geometry_cost_defaults_equal_the_definitions() -> None:
+    s = settings()
+    assert s.cost == resources.GeometryCost()                # the dataclass defaults are the conf defaults
+
+
+def test_resident_cost_counts_rings_and_parts_from_the_row() -> None:
+    c = resources.GeometryCost()
+    simple = shapely.Polygon([(i, (i * 7) % 5) for i in range(100)] + [(0, 0)]).buffer(0)
+    tri = [[(0, 0), (1, 0), (0, 1), (0, 0)]]
+    holes = shapely.Polygon([(0, 0), (100, 0), (100, 100), (0, 100)],
+                            [[(x + .1, y + .1), (x + .5, y + .1), (x + .1, y + .5), (x + .1, y + .1)]
+                             for x in range(1, 90, 2) for y in range(1, 90, 2)])
+    multi = shapely.MultiPolygon([shapely.Polygon([(x, y), (x + .5, y), (x, y + .5)]) for x in range(60) for y in range(60)])
+    for g, parts in [(simple, 1), (holes, 1 + 45 * 45), (multi, 3600)]:
+        w, n = len(shapely.to_wkb(g)), int(shapely.get_num_coordinates(g))
+        assert c.parts(w, n) >= parts                         # an upper bound of the rings and parts
+        assert c.resident(w, n) >= c.coordinate_bytes * n + c.part_bytes * parts + c.fixed_bytes
+    del tri
+    # the factor k = 2 of Phase 4-N.4 was below the measured 3.6 x / 4.3 x for tiny rings / parts
+    for g in (holes, multi):
+        w, n = len(shapely.to_wkb(g)), int(shapely.get_num_coordinates(g))
+        assert c.resident(w, n) > 3 * w
+
+
+def test_the_read_peak_is_reserved_before_the_read_and_released_after_it(two, monkeypatch) -> None:
+    a, _ = two
+    loader = RegionalIndexLoader(settings(geometry_cache_bytes=0))
+    x, y = X0 + U / 2, Y0 + U / 2
+    seen = []
+    native = shapely.from_wkb
+    from hererisk.common.loader import loader as mod
+
+    def watch(raw):
+        seen.append((len(raw), loader.budget.used))
+        return native(raw)
+    monkeypatch.setattr(mod.shapely, "from_wkb", watch)
+    with loader.session([a]) as s:
+        cands = s.candidates(x, y)
+        after = loader.budget.used
+    w = seen[0][0]
+    db = sqlite3.connect(f"file:{a.path}?mode=ro", uri=True)
+    n = db.execute("SELECT vertices FROM components WHERE feature_ref = 'a-0'").fetchone()[0]
+    db.close()
+    c = loader.settings.cost
+    assert len(cands) == 1 and seen[0][1] == c.resident(w, n) + c.read(w)     # reserved while parsing
+    assert after == c.resident(w, n)                                          # the raw part given back
+    assert loader.budget.used == 0
+
+
+def test_a_failed_read_returns_the_whole_reservation(two, monkeypatch) -> None:
+    a, _ = two
+    loader = RegionalIndexLoader(settings(geometry_cache_bytes=0))
+    from hererisk.common.loader import loader as mod
+
+    def boom(raw):
+        raise shapely.errors.GEOSException("injected")
+    monkeypatch.setattr(mod.shapely, "from_wkb", boom)
+    with loader.session([a]) as s:
+        with pytest.raises(LoaderError) as e:
+            s.candidates(X0 + U / 2, Y0 + U / 2)
+        assert loader.budget.used == 0                      # nothing kept for a geometry that does not exist
+    assert e.value.reason == "read_failed" and loader.budget.used == 0
+
+
+def test_a_row_whose_vertices_do_not_match_its_wkb_is_a_read_failure(tmp_path) -> None:
+    ref = make_index(tmp_path, "src-a", "g1", comps([P(box(0, 0))], "a"))
+    db = sqlite3.connect(ref.path)
+    db.execute("UPDATE components SET vertices = 2")         # an index that would under-reserve
+    db.commit()
+    db.close()
+    ref = layout.describe(Path(ref.path))
+    loader = RegionalIndexLoader(settings())
+    with loader.session([ref]) as s:
+        with pytest.raises(LoaderError) as e:
+            s.candidates(X0 + U / 2, Y0 + U / 2)
+    assert e.value.reason == "read_failed" and loader.budget.used == 0 and loader.cache._flights == {}
+
+
+def test_attributes_are_reserved_before_they_are_read(two) -> None:
+    a, _ = two
+    loader = RegionalIndexLoader(settings())
+    with loader.session([a]) as s:
+        before = loader.budget.used
+        attrs = s.attributes("src-a", ["a-0", "a-1"])
+        assert set(attrs) == {"a-0", "a-1"} and loader.budget.used > before
+    assert loader.budget.used == 0
+    tiny = RegionalIndexLoader(settings(transient_budget_bytes=1 << 20))
+    with tiny.session([a]) as s:
+        tiny.budget.reserve(tiny.budget.total - 100, 0.1)   # almost nothing left
+        with pytest.raises(LoaderBusy):
+            s.attributes("src-a", ["a-0"])
+        tiny.budget.release(tiny.budget.total - 100)
+    assert tiny.budget.used == 0
+
+
+# 12. Phase 4-N.4.2 (V-N2-05): the open check uses a pooled connection --------------------------------------
+def test_the_open_check_connection_counts_in_the_pool_maximum(two, monkeypatch) -> None:
+    a, b = two
+    loader = RegionalIndexLoader(settings(max_connections=1, open_wait_s=0.3, acquire_wait_s=0.3))
+    seen = []
+    real = layout.read_meta
+
+    def observe(path, conn=None):
+        seen.append((loader.pool.total, conn.execute("PRAGMA cache_size").fetchone()[0]))
+        return real(path, conn)
+    from hererisk.common.loader import loader as mod
+    monkeypatch.setattr(mod.layout, "read_meta", observe)
+    s = loader.session([a]).__enter__()
+    s.candidates(X0 + U / 2, Y0 + U / 2)                    # a's connection is now idle in the pool
+    held = loader.pool.acquire(s._handles[0], 0.1)          # ... and now in use: no free connection
+    with pytest.raises(LoaderBusy) as e:
+        loader.session([b]).__enter__()                     # the open check waits for a connection
+    assert e.value.reason == "connection_busy" and loader.pool.total == 1
+    loader.pool.release(s._handles[0], held)
+    with loader.session([b]) as sb:                         # an idle one is closed to make room
+        assert sb.generations == {"src-b": "g1"}
+    s.__exit__(None, None, None)
+    assert all(total == 1 for total, _ in seen)             # the check's connection is the only one
+    assert {cache for _, cache in seen} == {-loader.settings.sqlite_cache_kib}
+    assert loader.pool.peak == 1
+    loader.close()
+    assert loader.pool.total == 0
+
+
+def test_a_failed_open_check_leaves_no_connection(two, monkeypatch) -> None:
+    a, _ = two
+    loader = RegionalIndexLoader(settings())
+    from hererisk.common.loader import loader as mod
+
+    def broken(path, conn=None):
+        raise sqlite3.DatabaseError("injected")
+    monkeypatch.setattr(mod.layout, "read_meta", broken)
+    with pytest.raises(IndexUnavailable) as e:
+        loader.session([a]).__enter__()
+    assert e.value.reason == "index_unreadable" and loader.pool.total == 0 and loader._opening == {}

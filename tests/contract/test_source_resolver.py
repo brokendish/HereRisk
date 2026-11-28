@@ -113,7 +113,7 @@ def test_any_prefecture_by_registration_only(world) -> None:
 def test_failed_and_busy_location_give_no_selection(world, monkeypatch) -> None:
     sr = SourceResolver(registry(("flood", "f-13", ["13"])), world)
     import sqlite3
-    monkeypatch.setattr(world, "_read", lambda *a: (_ for _ in ()).throw(sqlite3.DatabaseError("disk")))
+    monkeypatch.setattr(world, "_rows", lambda *a: (_ for _ in ()).throw(sqlite3.DatabaseError("disk")))
     failed = sr.select("flood", world.resolve(35.002, 139.006))
     assert not failed.complete and failed.sources is None and failed.reason == "location_read_failed"
     monkeypatch.undo()
