@@ -358,11 +358,11 @@ async function main() {
     if (w === 390) {
       // rename (the shown heading follows), cancel and confirm a delete, reload
       await rowButton("速い場所", "名前を変更");
-      check("places: rename form opens with the current name", (await evaluate(s, "document.querySelector('#places-list .hr-place-input').value")) === "速い場所");
+      check("places: rename form opens with the current name", (await evaluate(s, "document.querySelector('#place-edit .hr-place-input').value")) === "速い場所");
       await shot(s, "43-place-rename-390.png", 390);
-      await evaluate(s, "document.querySelector('#places-list .hr-place-input').value='  '; document.querySelector('#places-list form button[type=submit]').click()");
+      await evaluate(s, "document.querySelector('#place-edit .hr-place-input').value='  '; document.querySelector('#place-edit form button[type=submit]').click()");
       check("places: an empty name is refused", (await msg()).includes("1〜40文字"));
-      await evaluate(s, "document.querySelector('#places-list .hr-place-input').value='駅前'; document.querySelector('#places-list form button[type=submit]').click()");
+      await evaluate(s, "document.querySelector('#place-edit .hr-place-input').value='駅前'; document.querySelector('#place-edit form button[type=submit]').click()");
       check("places: renamed by id; the heading follows", JSON.stringify((await names()).slice(2, 4)) === JSON.stringify(["遅い場所", "駅前"]) &&
         (await text(s)).includes("駅前（推定住所）"));
       await rowButton("職場", "削除");
@@ -383,7 +383,7 @@ async function main() {
       await register("保存できない場所");
       check("places: save failure reported, list unchanged", (await msg()).includes("保存できませんでした") && (await names()).length === 4);
       await rowButton("自宅", "名前を変更");
-      await evaluate(s, "document.querySelector('#places-list .hr-place-input').value='新しい名前'; document.querySelector('#places-list form button[type=submit]').click()");
+      await evaluate(s, "document.querySelector('#place-edit .hr-place-input').value='新しい名前'; document.querySelector('#place-edit form button[type=submit]').click()");
       check("places: rename failure reported, the old name kept", (await msg()).includes("保存できませんでした"));
       await shot(s, "45-place-save-failed-390.png", 390);
       await reload();
@@ -403,6 +403,75 @@ async function main() {
       await shot(s, "41-places-list-1280.png", 1280);
     }
     check(`[${w}] places: no CSP violation`, (await evaluate(s, "window.__csp.length")) === 0);
+  }
+
+  // 4c. the saved-places list (Phase UI-3A.1): 1-3 rows use their own height; 4-30 keep 3 rows and scroll inside
+  for (const [metrics, w] of [[PHONE, 390], [DESKTOP, 1280]]) {
+    s = await newPage(metrics);
+    await open(s, P.ui2);
+    const seed = async (n) => {
+      const places = Array.from({ length: n }, (_, i) => ({ id: `p-${String(i).padStart(8, "0")}`,
+        name: i === n - 1 && n >= 2 ? "とても長い名前の場所（駅の東口を出て右側にある公園の入口付近）" : `場所${i + 1}`, lat: "8", lon: String(139 + i / 100) }));
+      await evaluate(s, `localStorage.setItem('hererisk.places', ${JSON.stringify(JSON.stringify({ format: "hererisk-places", version: 1, places }))}); true`);
+      await open(s, P.ui2);
+    };
+    const geo = () => evaluate(s, `(()=>{const l=document.getElementById('places-list');const rows=[...l.children].map(r=>Math.round(r.getBoundingClientRect().height));
+      return {h:l.hidden||getComputedStyle(l).display==='none'?0:Math.round(l.getBoundingClientRect().height),client:l.clientHeight,scroll:l.scrollHeight,rows,
+              empty:!document.getElementById('places-empty').hidden,count:document.getElementById('places-count').hidden?'':document.getElementById('places-count').textContent}})()`);
+    const heights = {};
+    for (const n of [0, 1, 2, 3, 4, 30]) {
+      await seed(n);
+      const g = await geo();
+      heights[n] = g;
+      if (n === 0) check(`[${w}] list 0: the empty message, no list`, g.empty && g.h === 0);
+      if ([1, 4, 30].includes(n) || w === 390) await shot(s, `50-places-${n}-${w}.png`, w);
+    }
+    const row = heights[1].h;
+    check(`[${w}] list rows: one height for every row`, [1, 2, 3, 4, 30].every((n) => heights[n].rows.slice(1).every((h) => h === 52)) && heights[1].rows[0] === 51,
+      JSON.stringify(heights[30].rows.slice(0, 4)));
+    check(`[${w}] list 1-3: only the height needed`, heights[2].h > heights[1].h && heights[3].h > heights[2].h && heights[3].h - heights[2].h === heights[2].h - heights[1].h &&
+      heights[3].scroll <= heights[3].client, JSON.stringify([heights[1].h, heights[2].h, heights[3].h]));
+    check(`[${w}] list 4 and 30: kept at 3 rows, scrolling inside`, heights[4].h === heights[3].h && heights[30].h === heights[3].h &&
+      heights[4].scroll > heights[4].client && heights[30].scroll > heights[30].client, JSON.stringify([heights[3].h, heights[4].h, heights[30].h, row]));
+    check(`[${w}] list 4+: told that it scrolls`, heights[4].count.includes("全4件") && heights[30].count.includes("スクロール") && heights[3].count === "");
+    // (still 30 places) the last place: reached by scrolling, chosen, its full name kept
+    await evaluate(s, "document.getElementById('places-list').scrollTop = 99999; true");
+    const lastVisible = await evaluate(s, `(()=>{const l=document.getElementById('places-list').getBoundingClientRect();const r=document.getElementById('places-list').lastElementChild.getBoundingClientRect();return r.top>=l.top-1&&r.bottom<=l.bottom+1})()`);
+    check(`[${w}] list 30: the last place reached by scrolling`, lastVisible);
+    const longName = "とても長い名前の場所（駅の東口を出て右側にある公園の入口付近）";
+    check(`[${w}] list: a long name is cut on the row, the full name kept (title)`, await evaluate(s,
+      `(()=>{const b=document.getElementById('places-list').lastElementChild.querySelector('.hr-place-pick');const sp=b.querySelector('.hr-place-label');return b.title===${JSON.stringify(longName)}&&sp.textContent===${JSON.stringify(longName)}&&sp.scrollWidth>sp.clientWidth})()`));
+    await evaluate(s, "document.getElementById('places-list').lastElementChild.querySelector('.hr-place-pick').click()");
+    check(`[${w}] list 30: choosing the last place asks the API and shows its full name`, (await settled(s)) === "done" &&
+      (await evaluate(s, "document.getElementById('loc-name').textContent")) === longName);
+    check(`[${w}] list 30: no horizontal scroll`, await noHScroll(s));
+    // keyboard: focus moves the list to the focused row; Enter chooses it
+    await evaluate(s, "document.getElementById('places-list').scrollTop = 0; document.getElementById('places-list').children[20].querySelector('.hr-place-pick').focus(); true");
+    check(`[${w}] keyboard: a focused row is scrolled into view`, (await evaluate(s, "document.getElementById('places-list').scrollTop")) > 0);
+    await pressKey(s, "Enter", "Enter", 13);
+    check(`[${w}] keyboard: Enter chooses the focused place`, (await settled(s)) === "done" && (await evaluate(s, "document.getElementById('loc-name').textContent")) === "場所21");
+    // rename / delete of a row deep in the list: the form is below the list, whole, usable
+    await evaluate(s, "document.getElementById('places-list').children[25].querySelector('.hr-place-actions button').click(); true");
+    await sleep(50);
+    const edit = await evaluate(s, `(()=>{const e=document.getElementById('place-edit'),l=document.getElementById('places-list');const r=e.getBoundingClientRect();
+      return {shown:!e.hidden, outside:!l.contains(e), below:r.top>=l.getBoundingClientRect().bottom, h:Math.round(r.height), focus:document.activeElement===e.querySelector('input'),
+              value:e.querySelector('input')&&e.querySelector('input').value, listH:Math.round(l.getBoundingClientRect().height)}})()`);
+    check(`[${w}] rename: the form below the list, whole, focused`, edit.shown && edit.outside && edit.below && edit.h > 100 && edit.focus && edit.value === "場所26" &&
+      edit.listH === heights[3].h, JSON.stringify(edit));
+    await shot(s, `51-places-rename-${w}.png`, w);
+    await evaluate(s, "document.querySelector('#place-edit .hr-place-input').value='名前を変えた場所'");
+    await pressKey(s, "Enter", "Enter", 13);
+    check(`[${w}] rename with the keyboard (Enter)`, (await evaluate(s, "[...document.querySelectorAll('#places-list .hr-place-pick')][25].textContent")) === "名前を変えた場所" &&
+      (await evaluate(s, "document.getElementById('place-edit').hidden")));
+    await evaluate(s, "[...document.getElementById('places-list').children[29].querySelectorAll('.hr-place-actions button')][1].click(); true");
+    await sleep(50);
+    check(`[${w}] delete: the confirmation below the list, focused on 削除する`, await evaluate(s,
+      "!document.getElementById('place-edit').hidden && document.activeElement.textContent==='削除する' && document.querySelector('.hr-place-confirm-text').textContent.startsWith('「とても長い名前')"));
+    await shot(s, `52-places-delete-${w}.png`, w);
+    await pressKey(s, "Enter", "Enter", 13);
+    check(`[${w}] delete with the keyboard: 29 left, still 3 rows`, (await evaluate(s, "document.getElementById('places-list').children.length")) === 29 &&
+      (await geo()).h === heights[3].h && JSON.parse(await evaluate(s, "localStorage.getItem('hererisk.places')")).places.length === 29);
+    check(`[${w}] list: no horizontal scroll`, await noHScroll(s));
   }
 
   // 5. the Location API is down

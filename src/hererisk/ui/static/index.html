@@ -49,7 +49,9 @@
         <section class="hr-places" aria-labelledby="places-title">
           <h2 class="hr-places-title" id="places-title">よく確認する場所</h2>
           <div id="places-msg" class="hr-banner" role="status" aria-live="polite" hidden></div>
-          <ul id="places-list" class="hr-place-list"></ul>
+          <ul id="places-list" class="hr-place-list" aria-describedby="places-count"></ul>
+          <p id="places-count" class="hr-places-count" hidden></p>
+          <div id="place-edit" class="hr-place-edit" hidden></div>
           <p id="places-empty" class="hr-places-empty" hidden>まだ登録した場所はありません。調べた地点を「この地点を登録」で保存できます。</p>
           <p class="hr-places-note">登録した場所は、このブラウザの中だけに保存します（サーバーには送りません）。共有の端末では、ほかの人に見られることがあります。場所を選ぶと、その座標をLocation APIへ送って調べます。</p>
         </section>

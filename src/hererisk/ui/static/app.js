@@ -356,54 +356,77 @@
   }
 
   function renderPlaces() {
+    // the list: one compact row per place (same height); the rename / delete form goes below the list, never
+    // inside its 3-row scroll area (so it is never cut off)
     const list = $("places-list");
     list.replaceChildren();
     for (const p of places) {
       const li = el("li", "hr-place-row");
       li.dataset.id = p.id;
-      if (editing && editing.id === p.id && editing.kind === "rename") {
-        const form = el("form", "hr-place-form");
-        form.noValidate = true;
-        const label = el("label", "hr-field", "新しい名前");
-        const input = el("input");
-        input.type = "text";
-        input.maxLength = P.NAME_MAX;
-        input.autocomplete = "off";
-        input.value = p.name;
-        input.className = "hr-place-input";
-        label.append(input);
-        const actions = el("div", "hr-place-form-actions");
-        const ok = el("button", "hr-btn hr-btn-sm hr-btn-strong", "保存");
-        ok.type = "submit";
-        actions.append(ok, smallButton("やめる", () => { editing = null; renderPlaces(); }));
-        form.append(label, actions);
-        form.addEventListener("submit", (ev) => { ev.preventDefault(); onRename(p.id, input.value); });
-        li.append(form);
-        list.append(li);
-        setTimeout(() => input.focus(), 0);
-        continue;
-      }
-      if (editing && editing.id === p.id && editing.kind === "delete") {
-        const box = el("div", "hr-place-confirm");
-        box.append(el("p", "hr-place-confirm-text", `「${p.name}」を削除しますか？`));
-        const actions = el("div", "hr-place-form-actions");
-        actions.append(smallButton("削除する", () => onDelete(p.id), true), smallButton("やめる", () => { editing = null; renderPlaces(); }));
-        box.append(actions);
-        li.append(box);
-        list.append(li);
-        continue;
-      }
-      const pick = el("button", "hr-btn hr-place-pick", p.name);
+      if (editing && editing.id === p.id) li.classList.add("editing");
+      const pick = el("button", "hr-btn hr-place-pick");
       pick.type = "button";
+      pick.title = p.name;                                        // the full name (a long one is cut on the row)
+      pick.append(el("span", "hr-place-label", p.name));
       pick.addEventListener("click", (ev) => onPick(p.id, ev.currentTarget));
       const actions = el("div", "hr-place-actions");
-      actions.append(smallButton("名前を変更", () => { editing = { id: p.id, kind: "rename" }; placesMessage(""); renderPlaces(); }),
-                     smallButton("削除", () => { editing = { id: p.id, kind: "delete" }; placesMessage(""); renderPlaces(); }));
+      const rename = smallButton("名前を変更", () => { editing = { id: p.id, kind: "rename" }; placesMessage(""); renderPlaces(); });
+      const del = smallButton("削除", () => { editing = { id: p.id, kind: "delete" }; placesMessage(""); renderPlaces(); });
+      rename.setAttribute("aria-label", `「${p.name}」の名前を変更`);
+      del.setAttribute("aria-label", `「${p.name}」を削除`);
+      actions.append(rename, del);
       li.append(pick, actions);
       list.append(li);
     }
+    const scroll = places.length > 3;
+    list.classList.toggle("scrollable", scroll);
+    $("places-count").hidden = !scroll;
+    $("places-count").textContent = scroll ? `全${places.length}件。リストの中をスクロールして選べます。` : "";
     $("places-empty").hidden = places.length > 0;
+    renderEdit();
     markSelected();
+  }
+
+  function renderEdit() {
+    const box = $("place-edit");
+    box.replaceChildren();
+    const p = editing && places.find((x) => x.id === editing.id);
+    box.hidden = !p;
+    if (!p) { editing = null; return; }
+    const close = () => {
+      editing = null;
+      renderPlaces();
+      const row = [...$("places-list").children].find((li) => li.dataset.id === p.id);
+      if (row) row.querySelector(".hr-place-pick").focus();
+    };
+    if (editing.kind === "rename") {
+      const form = el("form", "hr-place-form");
+      form.noValidate = true;
+      const label = el("label", "hr-field", `「${p.name}」の新しい名前`);
+      const input = el("input", "hr-place-input");
+      input.type = "text";
+      input.maxLength = P.NAME_MAX;
+      input.autocomplete = "off";
+      input.value = p.name;
+      label.append(input);
+      const actions = el("div", "hr-place-form-actions");
+      const ok = el("button", "hr-btn hr-btn-sm hr-btn-strong", "保存");
+      ok.type = "submit";
+      actions.append(ok, smallButton("やめる", close));
+      form.append(label, actions);
+      form.addEventListener("submit", (ev) => { ev.preventDefault(); onRename(p.id, input.value); });
+      box.append(form);
+      setTimeout(() => input.focus(), 0);
+    } else {
+      const confirmBox = el("div", "hr-place-confirm");
+      confirmBox.append(el("p", "hr-place-confirm-text", `「${p.name}」を削除しますか？`));
+      const actions = el("div", "hr-place-form-actions");
+      const yes = smallButton("削除する", () => onDelete(p.id), true);
+      actions.append(yes, smallButton("やめる", close));
+      confirmBox.append(actions);
+      box.append(confirmBox);
+      setTimeout(() => yes.focus(), 0);
+    }
   }
 
   function store(next, done) {
