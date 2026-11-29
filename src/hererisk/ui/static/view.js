@@ -351,7 +351,103 @@
                                        minute: "2-digit", second: "2-digit" });
   }
 
-  const api = { SCHEMA_VERSION, HAZARDS, STATE_LABELS, validCoordinateText, coordinateText, screenView, hazardView,
+  /* ---- Saved places (Phase UI-3A): kept only in this browser (localStorage), never sent to a server.
+   * Stored per place: id, name, lat, lon (the coordinate text as sent to the API). No hazard result is kept:
+   * choosing a place always asks the Location API again. Pure functions; `storage` is a Storage-like object. */
+  const PLACES_KEY = "hererisk.places";
+  const PLACES_FORMAT = "hererisk-places";
+  const PLACES_VERSION = 1;
+  const PLACES_MAX = 30;
+  const PLACE_NAME_MAX = 40;
+  const PLACES_MSG = {
+    unreadable: "保存した場所の情報を読み込めませんでした（データが壊れているか、形式が違います）。新しく登録すると置き換わります。",
+    partly: "保存した場所の一部を読み込めませんでした（形式の合わない項目を除きました）。",
+    unavailable: "このブラウザでは場所を保存できません（保存領域を利用できません）。",
+    save_failed: "場所を保存できませんでした（ブラウザの保存領域がいっぱいか、利用できません）。登録・変更は反映されていません。",
+    full: `登録できる場所は${PLACES_MAX}件までです。不要な場所を削除してください。`,
+    bad_name: `名前を1〜${PLACE_NAME_MAX}文字で入力してください。`,
+  };
+
+  function placeName(text) {
+    if (typeof text !== "string") return null;
+    const s = text.replace(/[\u0000-\u001f\u007f]/g, "").trim();
+    return s.length >= 1 && [...s].length <= PLACE_NAME_MAX ? s : null;
+  }
+
+  function validPlace(p) {
+    return !!p && typeof p === "object" && typeof p.id === "string" && /^[A-Za-z0-9-]{8,64}$/.test(p.id) &&
+      placeName(p.name) === p.name && validCoordinateText(p.lat, p.lon);
+  }
+
+  function newPlaceId(rand) {
+    const r = rand || ((n) => Array.from({ length: n }, () => Math.floor(Math.random() * 16).toString(16)).join(""));
+    return `p-${r(24)}`;
+  }
+
+  /* -> {places, problem: null | message, broken: true when the stored value could not be used at all} */
+  function loadPlaces(storage) {
+    let raw;
+    try {
+      if (!storage) return { places: [], problem: PLACES_MSG.unavailable, broken: false, unavailable: true };
+      raw = storage.getItem(PLACES_KEY);
+    } catch (_) {
+      return { places: [], problem: PLACES_MSG.unavailable, broken: false, unavailable: true };
+    }
+    if (raw == null) return { places: [], problem: null, broken: false };
+    let doc;
+    try { doc = JSON.parse(raw); } catch (_) { return { places: [], problem: PLACES_MSG.unreadable, broken: true }; }
+    if (!doc || doc.format !== PLACES_FORMAT || doc.version !== PLACES_VERSION || !Array.isArray(doc.places)) {
+      return { places: [], problem: PLACES_MSG.unreadable, broken: true };
+    }
+    const seen = new Set();
+    const places = [];
+    for (const p of doc.places) {
+      if (!validPlace(p) || seen.has(p.id) || places.length >= PLACES_MAX) continue;
+      seen.add(p.id);
+      places.push({ id: p.id, name: p.name, lat: p.lat, lon: p.lon });   // only the four fields
+    }
+    return { places, problem: places.length === doc.places.length ? null : PLACES_MSG.partly, broken: false };
+  }
+
+  /* -> null when saved, else the message to show (the caller keeps its previous list) */
+  function savePlaces(storage, places) {
+    try {
+      if (!storage) return PLACES_MSG.unavailable;
+      const doc = { format: PLACES_FORMAT, version: PLACES_VERSION,
+                    places: places.map((p) => ({ id: p.id, name: p.name, lat: p.lat, lon: p.lon })) };
+      storage.setItem(PLACES_KEY, JSON.stringify(doc));
+      return null;
+    } catch (_) {
+      return PLACES_MSG.save_failed;
+    }
+  }
+
+  /* The list operations: a new list, or {problem}. A place is always found by its id. */
+  function addPlace(places, name, lat, lon, id) {
+    const n = placeName(name);
+    if (n === null) return { problem: PLACES_MSG.bad_name };
+    if (!validCoordinateText(lat, lon)) return { problem: "この地点の座標を保存できません。" };
+    if (places.length >= PLACES_MAX) return { problem: PLACES_MSG.full };
+    const place = { id: id || newPlaceId(), name: n, lat, lon };
+    return { places: [...places, place], place };
+  }
+
+  function renamePlace(places, id, name) {
+    const n = placeName(name);
+    if (n === null) return { problem: PLACES_MSG.bad_name };
+    if (!places.some((p) => p.id === id)) return { problem: "この場所は見つかりません。" };
+    return { places: places.map((p) => (p.id === id ? { ...p, name: n } : p)) };
+  }
+
+  function removePlace(places, id) {
+    return { places: places.filter((p) => p.id !== id) };
+  }
+
+  const placesApi = { KEY: PLACES_KEY, FORMAT: PLACES_FORMAT, VERSION: PLACES_VERSION, MAX: PLACES_MAX, NAME_MAX: PLACE_NAME_MAX,
+                      MSG: PLACES_MSG, placeName, validPlace, newPlaceId, load: loadPlaces, save: savePlaces,
+                      add: addPlace, rename: renamePlace, remove: removePlace };
+
+  const api = { SCHEMA_VERSION, HAZARDS, STATE_LABELS, validCoordinateText, coordinateText, screenView, hazardView, places: placesApi,
                 hazardState, sourceStates, addressView, elevationView, uniqueNotes, httpProblem, geolocationProblem,
                 formatTime, formatElevation };
   if (typeof module !== "undefined" && module.exports) module.exports = api;

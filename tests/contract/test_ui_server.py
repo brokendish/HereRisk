@@ -153,6 +153,12 @@ def test_the_page_has_no_inline_script_and_no_secret() -> None:
         assert "token" not in text and "bearer" not in text and "/run/secrets" not in text, f.name
     app = (STATIC / "app.js").read_text("utf-8")
     assert "innerHTML" not in app and "insertAdjacentHTML" not in app and "document.write" not in app   # textContent only
+    # UI-3A: saved places stay in this browser: nothing logged, no other storage or network use for them
+    view = (STATIC / "view.js").read_text("utf-8")
+    for name, text in (("app.js", app), ("view.js", view)):
+        assert "console." not in text and "sendBeacon" not in text and "XMLHttpRequest" not in text, name
+        assert "sessionStorage" not in text and "indexedDB" not in text and "document.cookie" not in text, name
+    assert app.count("fetch(") == 1 and "fetch(`/api/v1/location?${q}`" in app       # the only request: the location
     # UI-2: no inline style in any form, nothing loaded from elsewhere (CSP default-src 'self'; no external fonts)
     assert ".style" not in app and "setAttribute(\"style\"" not in app and "<style" not in html
     for f in STATIC.iterdir():

@@ -334,3 +334,76 @@ test("notes: the same sentence from several fields once; different sentences all
     sources: [S(1)], data_use_notice: "公式データの利用条件は確認中です。" }) } });
   assert.deepEqual(V.screenView(doc).footNotes, ["公式情報の提示です。", "公式データの利用条件は確認中です。"]);
 });
+
+// ---- Phase UI-3A: saved places (localStorage only; id, name, lat, lon) ------------------------------------
+const P = V.places;
+function memStorage(init = {}, { failSet = false, failGet = false } = {}) {
+  const m = new Map(Object.entries(init));
+  return { getItem: (k) => { if (failGet) throw new Error("SecurityError"); return m.has(k) ? m.get(k) : null; },
+           setItem: (k, v) => { if (failSet) { const e = new Error("quota"); e.name = "QuotaExceededError"; throw e; } m.set(k, String(v)); },
+           dump: () => m };
+}
+const ID = (n) => `p-${String(n).padStart(8, "0")}`;
+
+test("places: empty, add, save and load back (versioned, only the four fields)", () => {
+  const st = memStorage();
+  assert.deepEqual(P.load(st), { places: [], problem: null, broken: false });
+  let r = P.add([], "  自宅  ", "35.681236", "139.767125", ID(1));
+  assert.deepEqual(r.place, { id: ID(1), name: "自宅", lat: "35.681236", lon: "139.767125" });
+  r = P.add(r.places, "実家", "-33.8688197", "151.2093", ID(2));
+  assert.equal(P.save(st, r.places), null);
+  const doc = JSON.parse(st.dump().get(P.KEY));
+  assert.equal(doc.format, "hererisk-places");
+  assert.equal(doc.version, 1);
+  assert.deepEqual(Object.keys(doc.places[0]).sort(), ["id", "lat", "lon", "name"]);   // no result, no address
+  const back = P.load(st);
+  assert.equal(back.problem, null);
+  assert.deepEqual(back.places, r.places);
+});
+
+test("places: rename and remove find a place by its id only", () => {
+  const list = [{ id: ID(1), name: "同じ名前", lat: "1", lon: "2" }, { id: ID(2), name: "同じ名前", lat: "3", lon: "4" }];
+  const renamed = P.rename(list, ID(2), "職場").places;
+  assert.deepEqual(renamed.map((p) => p.name), ["同じ名前", "職場"]);
+  assert.deepEqual(renamed[1], { id: ID(2), name: "職場", lat: "3", lon: "4" });
+  assert.deepEqual(P.remove(renamed, ID(1)).places.map((p) => p.id), [ID(2)]);
+  assert.ok(P.rename(list, ID(9), "x").problem);
+});
+
+test("places: names are free text, 1-40 characters; coordinates must follow the API rule", () => {
+  assert.equal(P.placeName("<img src=x onerror=alert(1)>"), "<img src=x onerror=alert(1)>");   // text, shown as text
+  assert.equal(P.placeName("   "), null);
+  assert.equal(P.placeName("a".repeat(41)), null);
+  assert.equal(P.placeName("あ".repeat(40)), "あ".repeat(40));
+  assert.equal(P.placeName("改\n行"), "改行");
+  assert.ok(P.add([], "", "1", "2").problem);
+  assert.ok(P.add([], "x", "91", "2").problem);
+  assert.ok(P.add([], "x", "35.1234567890123456", "2").problem);
+  const full = Array.from({ length: P.MAX }, (_, i) => ({ id: ID(i), name: `n${i}`, lat: "1", lon: "1" }));
+  assert.equal(P.add(full, "x", "1", "1").problem, P.MSG.full);
+});
+
+test("places: broken or foreign data is reported, never shown as places", () => {
+  for (const raw of ["{not json", "[]", "null", JSON.stringify({ format: "hererisk-places", version: 2, places: [] }),
+                     JSON.stringify({ format: "other", version: 1, places: [] }), JSON.stringify({ format: "hererisk-places", version: 1 })]) {
+    const r = P.load(memStorage({ [P.KEY]: raw }));
+    assert.deepEqual(r.places, [], raw);
+    assert.equal(r.broken, true, raw);
+    assert.equal(r.problem, P.MSG.unreadable);
+  }
+  const mixed = JSON.stringify({ format: "hererisk-places", version: 1, places: [
+    { id: ID(1), name: "ok", lat: "35.1", lon: "139.2", result: { flood: "区域内" } },   // an extra field is dropped
+    { id: ID(1), name: "dup", lat: "1", lon: "1" }, { id: "x", name: "short id", lat: "1", lon: "1" },
+    { id: ID(3), name: "", lat: "1", lon: "1" }, { id: ID(4), name: "bad", lat: 35.1, lon: "1" }, "junk"] });
+  const r = P.load(memStorage({ [P.KEY]: mixed }));
+  assert.deepEqual(r.places, [{ id: ID(1), name: "ok", lat: "35.1", lon: "139.2" }]);
+  assert.equal(r.problem, P.MSG.partly);
+  assert.equal(r.broken, false);
+});
+
+test("places: storage unavailable or full -> a clear message, nothing claimed as saved", () => {
+  assert.equal(P.load(null).problem, P.MSG.unavailable);
+  assert.equal(P.load(memStorage({}, { failGet: true })).problem, P.MSG.unavailable);
+  assert.equal(P.save(memStorage({}, { failSet: true }), [{ id: ID(1), name: "x", lat: "1", lon: "1" }]), P.MSG.save_failed);
+  assert.equal(P.save(null, []), P.MSG.unavailable);
+});

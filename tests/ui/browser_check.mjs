@@ -286,6 +286,125 @@ async function main() {
     check(`[${w}] no CSP violation on the page`, (await evaluate(s, "window.__csp.length")) === 0, await evaluate(s, "window.__csp.join(' | ')"));
   }
 
+  // 4b. saved places (Phase UI-3A): register, reload, choose, rapid switching, rename, delete, broken / failing storage
+  let savedDoc = null;        // the list registered at 390 px, given again at 1280 px (same origin, same storage)
+  for (const [metrics, w] of [[PHONE, 390], [DESKTOP, 1280]]) {
+    s = await newPage(metrics);
+    await open(s, P.ui2);
+    const names = () => evaluate(s, "[...document.querySelectorAll('#places-list .hr-place-pick')].map(b=>b.textContent)");
+    const msg = () => evaluate(s, "document.getElementById('places-msg').hidden ? '' : document.getElementById('places-msg').textContent");
+    const rowButton = (name, label) => evaluate(s, `(()=>{const li=[...document.querySelectorAll('#places-list li')].find(l=>l.querySelector('.hr-place-pick')&&l.querySelector('.hr-place-pick').textContent===${JSON.stringify(name)});` +
+      `const b=[...li.querySelectorAll('button')].find(b=>b.textContent===${JSON.stringify(label)});b.click();return true})()`);
+    const lastUrl = () => evaluate(s, "(()=>{const e=performance.getEntriesByType('resource').filter(e=>e.name.includes('/api/v1/location'));return e.length?new URL(e[e.length-1].name).search:''})()");
+    const register = async (name) => {
+      await evaluate(s, "document.getElementById('save-place').click()");
+      const suggested = await evaluate(s, "document.getElementById('save-name').value");
+      await evaluate(s, `document.getElementById('save-name').value=${JSON.stringify(name)};document.querySelector('#save-form button[type=submit]').click()`);
+      return suggested;
+    };
+    const reload = async () => { await open(s, P.ui2); };
+
+    if (w === 390) {
+      check("places: empty state shown, register hidden before a result", (await evaluate(s, "!document.getElementById('places-empty').hidden && document.getElementById('save-box').hidden")) &&
+        (await evaluate(s, "document.querySelector('.hr-places-note').textContent")).includes("このブラウザの中だけに保存"));
+      await shot(s, "40-places-empty-390.png", 390);
+      await ask(s, "8", "139.767125");
+      check("places: register offered after a result", !(await evaluate(s, "document.getElementById('save-box').hidden")));
+      const suggested = await register("自宅");
+      check("places: the estimated address is suggested as the name (editable)", suggested === "テスト県テスト市本町一丁目付近", suggested);
+      check("places: registered", JSON.stringify(await names()) === JSON.stringify(["自宅"]) && (await msg()).includes("「自宅」を登録しました"));
+      await ask(s, "4", "139.8"); await register("職場");
+      await ask(s, "2", "0"); await register("遅い場所");
+      await ask(s, "3", "0"); await register("速い場所");
+      await ask(s, "6", "139"); await register("<img src=x onerror=window.__xss=3>");
+      savedDoc = await evaluate(s, "localStorage.getItem('hererisk.places')");
+      const stored = JSON.parse(savedDoc);
+      check("places: stored versioned, only id / name / lat / lon (no result)", stored.format === "hererisk-places" && stored.version === 1 &&
+        stored.places.length === 5 && stored.places.every((p) => JSON.stringify(Object.keys(p).sort()) === '["id","lat","lon","name"]') &&
+        stored.places[0].lat === "8" && stored.places[0].lon === "139.767125");
+      await shot(s, "41-places-list-390.png", 390);
+    }
+
+    // reload: restored, nothing earlier shown as the latest
+    if (w !== 390) await evaluate(s, `localStorage.setItem('hererisk.places', ${JSON.stringify(savedDoc)}); true`);
+    await reload();
+    const listed = await names();
+    check(`[${w}] places: restored after a reload`, listed.length === 5 && listed[0] === "自宅" && listed[1] === "職場", JSON.stringify(listed));
+    check(`[${w}] places: no earlier result shown after a reload`, await noResult(s));
+    check(`[${w}] places: a name is shown as text (XSS)`, (await evaluate(s, "document.querySelectorAll('#places-list img, #places-list script').length")) === 0 &&
+      (await evaluate(s, "window.__xss === undefined")) && listed[4].startsWith("<img src=x"));
+
+    // choosing a place: its stored coordinates go to the Location API; no GPS; the UI-2 result screen
+    await evaluate(s, "window.__geo=0; navigator.geolocation.getCurrentPosition=()=>{window.__geo++}; navigator.geolocation.watchPosition=()=>{window.__geo++}; true");
+    await rowButton("自宅", "自宅");
+    check(`[${w}] places: choosing asks the API with the stored coordinates`, (await settled(s)) === "done" && (await lastUrl()) === "?lat=8&lon=139.767125", await lastUrl());
+    t = await text(s);
+    check(`[${w}] places: heading is the saved name`, t.includes("自宅（推定住所）") && !t.includes("指定地点（推定住所）"));
+    check(`[${w}] places: the UI-2 result screen (chips, classes)`, JSON.stringify(await chips(s, "flood")) === JSON.stringify(["in:区域内 2"]) &&
+      (await cardText(s, "flood")).includes("隅田川 · 想定最大規模"));
+    check(`[${w}] places: no GPS started, register not offered for a saved place`, (await evaluate(s, "window.__geo")) === 0 &&
+      (await evaluate(s, "document.getElementById('save-box').hidden")) &&
+      (await evaluate(s, "document.querySelector('#places-list li.selected .hr-place-pick').getAttribute('aria-current')")) === "true");
+    check(`[${w}] places: no horizontal scroll`, await noHScroll(s));
+    await shot(s, `42-place-result-${w}.png`, w);
+
+    // rapid switching: a slow answer for the first place never replaces the second's
+    await rowButton("遅い場所", "遅い場所");
+    await rowButton("速い場所", "速い場所");
+    await sleep(2500);
+    t = await text(s);
+    check(`[${w}] places: rapid switching shows only the newest`, t.includes("新しい応答") && !t.includes("古い応答") && t.includes("速い場所（推定住所）"));
+
+    if (w === 390) {
+      // rename (the shown heading follows), cancel and confirm a delete, reload
+      await rowButton("速い場所", "名前を変更");
+      check("places: rename form opens with the current name", (await evaluate(s, "document.querySelector('#places-list .hr-place-input').value")) === "速い場所");
+      await shot(s, "43-place-rename-390.png", 390);
+      await evaluate(s, "document.querySelector('#places-list .hr-place-input').value='  '; document.querySelector('#places-list form button[type=submit]').click()");
+      check("places: an empty name is refused", (await msg()).includes("1〜40文字"));
+      await evaluate(s, "document.querySelector('#places-list .hr-place-input').value='駅前'; document.querySelector('#places-list form button[type=submit]').click()");
+      check("places: renamed by id; the heading follows", JSON.stringify((await names()).slice(2, 4)) === JSON.stringify(["遅い場所", "駅前"]) &&
+        (await text(s)).includes("駅前（推定住所）"));
+      await rowButton("職場", "削除");
+      check("places: delete asks first", (await evaluate(s, "document.querySelector('.hr-place-confirm-text').textContent")) === "「職場」を削除しますか？");
+      await shot(s, "44-place-delete-confirm-390.png", 390);
+      await evaluate(s, "[...document.querySelectorAll('.hr-place-confirm button')].find(b=>b.textContent==='やめる').click()");
+      check("places: cancel keeps it", (await names()).includes("職場"));
+      await rowButton("職場", "削除");
+      await evaluate(s, "[...document.querySelectorAll('.hr-place-confirm button')].find(b=>b.textContent==='削除する').click()");
+      check("places: deleted", !(await names()).includes("職場") && (await msg()).includes("「職場」を削除しました"));
+      await reload();
+      check("places: rename and delete kept after a reload", JSON.stringify(await names()) ===
+        JSON.stringify(["自宅", "遅い場所", "駅前", "<img src=x onerror=window.__xss=3>"]));
+
+      // a failing storage: the message, nothing claimed as saved
+      await ask(s, "6", "139");
+      await evaluate(s, "Storage.prototype.setItem=function(){throw new DOMException('full','QuotaExceededError')}; true");
+      await register("保存できない場所");
+      check("places: save failure reported, list unchanged", (await msg()).includes("保存できませんでした") && (await names()).length === 4);
+      await rowButton("自宅", "名前を変更");
+      await evaluate(s, "document.querySelector('#places-list .hr-place-input').value='新しい名前'; document.querySelector('#places-list form button[type=submit]').click()");
+      check("places: rename failure reported, the old name kept", (await msg()).includes("保存できませんでした"));
+      await shot(s, "45-place-save-failed-390.png", 390);
+      await reload();
+      check("places: after a failure the stored list is unchanged", JSON.stringify((await names()).slice(0, 1)) === JSON.stringify(["自宅"]) && (await names()).length === 4);
+
+      // broken data: reported, the page works, a new registration replaces it
+      await evaluate(s, "localStorage.setItem('hererisk.places', '{broken'); true");
+      await reload();
+      check("places: broken data reported, nothing listed", (await msg()).includes("読み込めませんでした") && (await names()).length === 0 &&
+        !(await evaluate(s, "document.getElementById('places-empty').hidden")));
+      await shot(s, "46-places-broken-390.png", 390);
+      await ask(s, "8", "139.767125");
+      await register("新しい自宅");
+      check("places: a new registration replaces broken data", JSON.stringify(await names()) === JSON.stringify(["新しい自宅"]) &&
+        JSON.parse(await evaluate(s, "localStorage.getItem('hererisk.places')")).places.length === 1);
+    } else {
+      await shot(s, "41-places-list-1280.png", 1280);
+    }
+    check(`[${w}] places: no CSP violation`, (await evaluate(s, "window.__csp.length")) === 0);
+  }
+
   // 5. the Location API is down
   s = await newPage();
   await open(s, P.ui3);
