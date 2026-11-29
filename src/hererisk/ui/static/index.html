@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>HereRisk</title>
+<link rel="stylesheet" href="/app.css">
+<script src="/view.js" defer></script>
+<script src="/app.js" defer></script>
+</head>
+<body>
+<header class="top">
+  <h1>HereRisk</h1>
+  <button type="button" id="refresh" class="secondary" disabled>再取得</button>
+</header>
+<main>
+  <section class="card controls">
+    <button type="button" id="locate" class="primary">現在地を取得</button>
+    <form id="coords" novalidate>
+      <div class="inputs">
+        <label>緯度 <input id="lat" name="lat" inputmode="decimal" autocomplete="off" placeholder="35.681236"></label>
+        <label>経度 <input id="lon" name="lon" inputmode="decimal" autocomplete="off" placeholder="139.767125"></label>
+      </div>
+      <button type="submit" class="secondary">この地点で調べる</button>
+    </form>
+  </section>
+  <div id="state" class="state" role="status" aria-live="polite" hidden></div>
+  <div id="result" hidden></div>
+</main>
+<footer class="foot">ローカル検証用の画面です。公式情報の提示であり、安全・危険を判定しません。</footer>
+</body>
+</html>

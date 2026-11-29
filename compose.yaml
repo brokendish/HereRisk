@@ -19,6 +19,7 @@
 #   docker compose --profile verify run --rm tsunami-verify  # Phase 4-M: independent check against the A40 GML
 #   docker compose --profile init run --rm tsunami-index-v2  # Phase 4-N.5: per-source v0.2 indexes + reference file
 #   docker compose --profile init run --rm admin-index       # Phase 4-N.5: N03 admin index (Location Resolver)
+#   docker compose --profile ui up -d ui                  # Phase UI-1: result screen + relay to location-api (127.0.0.1:8020)
 #   docker compose --profile tsunami up -d location-api-tsunami  # + tsunami via the common base, local only (127.0.0.1:8013)
 #   (HERERISK_TSUNAMI_REGIONS: the regions file holding tsunami_sources, default regions-tsunami.json)
 #
@@ -411,6 +412,21 @@ services:
       - public
     depends_on:
       elevation-api:
+        condition: service_healthy
+
+  ui:   # Phase UI-1 local check only: the result screen; relays GET /api/v1/location to location-api (fixed)
+    <<: *hardening
+    profiles: ["ui"]
+    restart: "no"
+    mem_limit: 128m
+    command: ["python", "-m", "hererisk.ui.server", "--host", "0.0.0.0", "--port", "8020", "--container",
+              "--location-api", "http://location-api:8001"]
+    ports:
+      - "127.0.0.1:8020:8020"
+    networks:
+      - public
+    depends_on:
+      location-api:
         condition: service_healthy
 
   token:   # creates ${HERERISK_SECRET_DIR}/api-token (0600); refuses to overwrite

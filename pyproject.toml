@@ -17,9 +17,13 @@ address = ["shapely>=2.0,<3"]
 hererisk-pipeline = "hererisk.cli:main"
 hererisk-elevation-api = "hererisk.elevation.api.server:main"
 hererisk-location-api = "hererisk.location.server:main"
+hererisk-ui = "hererisk.ui.server:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.package-data]
+"hererisk.ui" = ["static/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

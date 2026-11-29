@@ -661,6 +661,18 @@ docker compose --profile tsunami up -d location-api-tsunami # 住所＋洪水＋
 - 東京都の33,124 Featureで、GMLとの独立検証（属性・8桁の座標・分類・9,297地点）が全件一致しました。1GBのコンテナで、住所＋洪水＋津波のピークRSSは818MBです。
 - **Phase 4-N.5**: 津波Providerは全国対応の共通基盤（Location Resolver・Source Resolver・Regional Index Loader）を使い、地点ごとにソース別のv0.2索引を読みます。起動時に津波の形状を読みません。応答の形と意味は変えていません（v0.1の参照実装と60,905地点で比較、差は既知の分類の71地点だけ。[契約8章](docs/api/tsunami-api-mvp-contract-v0.1.md)）。1GBのコンテナで住所＋洪水＋津波の起動後RSSは501MB、8並列のピークは674MB（`MALLOC_ARENA_MAX=2`、ローカル検証の設定）。
 
+### 結果画面（Phase UI-1、ローカル検証のみ）
+
+Location APIの結果をスマートフォン向けに表示する最小の画面です（[説明](docs/ui/result-screen-v0.1.md)）。APIの判定は変えていません。UIサーバが同一オリジンで `GET /api/v1/location` だけを固定のLocation APIへ中継します。
+
+```sh
+python -m hererisk.location.server --sample-data --port 8001   # 合成データで確認する場合
+python -m hererisk.ui.server --port 8020 --location-api http://127.0.0.1:8001
+# http://127.0.0.1:8020/ を開く
+```
+
+- 状態はAPIの5状態（区域内・区域外・判定保留・情報を利用できません・取得失敗）だけで表し、「区域外」を安全とは表示しません。複数の結果は統合せずに並べます。合成データは帯と札で示します。
+
 ### 住所Providerの市区町村判定の共通化（Phase 4-N.7）
 
 `--address-regions` の住所Providerは、市区町村の判定を共通のLocation Resolver（N03の管理索引。洪水・津波と同じ1組）で行います。`--admin-index` が必要です。住所セクションの形と規則は変えていません（実データ65,905地点で旧方式と一致）。N03の多角形を常駐させないため、住所Providerの常駐は約174MB → 57MBになりました。判定できない地点（混雑・資源の上限）は、住所を推定せず `error` にします。
