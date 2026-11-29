@@ -429,6 +429,43 @@ services:
       location-api:
         condition: service_healthy
 
+  # UI check with SYNTHETIC data only (no official data, no index, no secret): for when the real location-api
+  # cannot start (e.g. its index volumes are empty). Run instead of the "ui" profile (same host port 8020):
+  #   docker compose --profile ui-sample up -d ui-sample
+  # The screen shows the synthetic-data banner. The sample API is reachable as "location-api" only on its own
+  # network "ui-sample" (the UI relay's fixed target), so it is never mixed up with the real location-api.
+  location-api-sample:
+    <<: *hardening
+    profiles: ["ui-sample"]
+    restart: "no"
+    mem_limit: 256m
+    command: ["python", "-m", "hererisk.location.server", "--host", "0.0.0.0", "--port", "8001", "--container",
+              "--sample-data"]
+    networks:
+      ui-sample:
+        aliases: ["location-api"]
+    healthcheck:   # the real endpoint: GET /api/v1/location -> 200
+      test: ["CMD", "python", "-c", "import urllib.request;urllib.request.urlopen('http://127.0.0.1:8001/api/v1/location?lat=35.681236&lon=139.767125',timeout=4)"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+  ui-sample:   # the result screen relaying to location-api-sample (synthetic data); local check only
+    <<: *hardening
+    profiles: ["ui-sample"]
+    restart: "no"
+    mem_limit: 128m
+    command: ["python", "-m", "hererisk.ui.server", "--host", "0.0.0.0", "--port", "8020", "--container",
+              "--location-api", "http://location-api:8001"]
+    ports:
+      - "127.0.0.1:8020:8020"
+    networks:
+      - ui-sample
+    depends_on:
+      location-api-sample:
+        condition: service_healthy
+
   token:   # creates ${HERERISK_SECRET_DIR}/api-token (0600); refuses to overwrite
     <<: *hardening
     profiles: ["init"]
@@ -441,6 +478,7 @@ services:
 networks:
   public:
   admin:
+  ui-sample:   # synthetic-data UI check only (location-api-sample + ui-sample)
 
 volumes:
   elevation-data:

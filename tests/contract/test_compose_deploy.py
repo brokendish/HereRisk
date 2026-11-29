@@ -101,9 +101,17 @@ def test_data_inventory_container_bind(no_bind, monkeypatch, tmp_path) -> None:
 def test_host_ports_are_loopback_only() -> None:
     ports = re.findall(r'^\s+- "([^"]*:\d+:\d+)"$', COMPOSE, re.M)
     assert sorted(ports) == ["127.0.0.1:8000:8000", "127.0.0.1:8001:8001", "127.0.0.1:8011:8001", "127.0.0.1:8012:8001",
-                            "127.0.0.1:8013:8001", "127.0.0.1:8020:8020", "127.0.0.1:8090:8090"]
+                            "127.0.0.1:8013:8001", "127.0.0.1:8020:8020", "127.0.0.1:8020:8020", "127.0.0.1:8090:8090"]
     ui = _service("ui")                                                   # Phase UI-1: local check only, opt-in
     assert 'profiles: ["ui"]' in ui and '"--location-api", "http://location-api:8001"' in ui and "secrets:" not in ui
+    # synthetic-data UI check (run instead of "ui" when the real location-api cannot start): opt-in, no data, no
+    # secret, no volume, the sample API without a host port and only on its own network
+    sample_api, sample_ui = _service("location-api-sample"), _service("ui-sample")
+    assert 'profiles: ["ui-sample"]' in sample_api and 'profiles: ["ui-sample"]' in sample_ui
+    assert '"--sample-data"' in sample_api and "ports:" not in sample_api
+    for svc in (sample_api, sample_ui):
+        assert "secrets:" not in svc and "volumes:" not in svc and "public" not in svc and "ui-sample" in svc
+    assert 'aliases: ["location-api"]' in sample_api and '"--location-api", "http://location-api:8001"' in sample_ui
     assert "--tsunami-index" not in _service("location-api")                  # Phase 4-M: tsunami only when asked
     assert 'profiles: ["tsunami"]' in _service("location-api-tsunami")
     for forbidden in ("network_mode: host", "privileged", "docker.sock", "/var/run/docker", "cap_add",

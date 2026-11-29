@@ -673,6 +673,13 @@ python -m hererisk.ui.server --port 8020 --location-api http://127.0.0.1:8001
 
 - 状態はAPIの5状態（区域内・区域外・判定保留・情報を利用できません・取得失敗）だけで表し、「区域外」を安全とは表示しません。複数の結果は統合せずに並べます。合成データは帯と札で示します。
 
+Compose の `ui` プロファイルは実データの `location-api` を使います（洪水・行政区域の索引ボリューム `hererisk-flood-index-v2`・`hererisk-admin-index` が必要。空のままでは起動しません）。画面だけを確認するときは、**合成データ** の別構成を使います（公式データ・索引・秘密情報を使わず、画面に合成データの帯が出ます。`ui` と同じ 127.0.0.1:8020 なので、どちらか一方だけを起動します）。
+
+```sh
+docker compose --profile ui-sample up -d ui-sample    # http://127.0.0.1:8020/（合成データ）
+docker compose --profile ui-sample stop ui-sample location-api-sample
+```
+
 ### 住所Providerの市区町村判定の共通化（Phase 4-N.7）
 
 `--address-regions` の住所Providerは、市区町村の判定を共通のLocation Resolver（N03の管理索引。洪水・津波と同じ1組）で行います。`--admin-index` が必要です。住所セクションの形と規則は変えていません（実データ65,905地点で旧方式と一致）。N03の多角形を常駐させないため、住所Providerの常駐は約174MB → 57MBになりました。判定できない地点（混雑・資源の上限）は、住所を推定せず `error` にします。
