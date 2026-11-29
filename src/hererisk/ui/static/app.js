@@ -103,7 +103,8 @@
     card.setAttribute("aria-label", "地点の情報");
     const a = view.address;
     const label = el("div", "hr-loc-label");
-    const heading = origin === "current" ? "現在地" : origin === "place" && last && last.place ? last.place.name : "指定地点";
+    const heading = origin === "current" ? "現在地" : origin === "map" ? "選択した地点"
+      : origin === "place" && last && last.place ? last.place.name : "指定地点";
     const head = el("span", "hr-loc-heading");
     const nameEl = el("span", "hr-loc-name", heading);
     nameEl.id = "loc-name";
@@ -247,7 +248,7 @@
     const mine = ++seq;
     if (controller) controller.abort();
     controller = new AbortController();
-    const kind = origin === "current" ? "current" : origin === "place" && place ? "place" : "typed";
+    const kind = origin === "current" ? "current" : origin === "map" ? "map" : origin === "place" && place ? "place" : "typed";
     last = { lat: latText, lon: lonText, origin: kind, place: kind === "place" ? { id: place.id, name: place.name } : null };
     markSelected();
     clearResult();
@@ -322,6 +323,20 @@
 
   function onRefresh(button) {
     if (last) requestLocation(last.lat, last.lon, last.origin, button instanceof HTMLElement ? button : $("refresh"), last.place);
+  }
+
+  // ---- map selection (Phase UI-3B) ------------------------------------------------------------------------
+  // The map opens at the point of the answer on screen, else a typed point, else Tokyo Station (a default
+  // point, not the current position): opening the map never asks for the position.
+  const DEFAULT_POINT = { lat: "35.681236", lon: "139.767125" };
+  function onMapOpen() {
+    const typed = V.validCoordinateText($("lat").value, $("lon").value) ? { lat: $("lat").value, lon: $("lon").value } : null;
+    const center = lastOk && last ? { lat: last.lat, lon: last.lon } : typed || DEFAULT_POINT;
+    window.HereRiskMap.open(center, (lat, lon) => {
+      // confirmed: the selected point goes to the Location API like any other request (map closed already;
+      // the status banner shows the request, the opener keeps the focus)
+      requestLocation(lat, lon, "map", null);
+    }, $("map-open"));
   }
 
   // ---- saved places -------------------------------------------------------------------------------------
@@ -497,6 +512,7 @@
     $("coords").addEventListener("submit", onCoords);
     $("refresh").addEventListener("click", () => onRefresh($("refresh")));
     $("save-place").addEventListener("click", onSaveOpen);
+    $("map-open").addEventListener("click", onMapOpen);
     $("save-form").addEventListener("submit", onSave);
     $("save-cancel").addEventListener("click", () => { $("save-form").hidden = true; $("save-place").hidden = false; });
     loadStoredPlaces();

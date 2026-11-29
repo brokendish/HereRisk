@@ -8,6 +8,7 @@ import { spawn } from "node:child_process";
 import { mkdtempSync, readFileSync, writeFileSync, existsSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { deflateSync } from "node:zlib";
 
 const args = process.argv.slice(2);
 const opt = (k, d) => { const i = args.indexOf(k); return i >= 0 ? args[i + 1] : d; };
@@ -24,6 +25,19 @@ const PHONE = { width: 390, height: 844, deviceScaleFactor: 2, mobile: true };
 const DESKTOP = { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false };
 const procs = [];
 const results = [];
+// map tiles (Phase UI-3B): every request to the tile provider is intercepted in the browser and never leaves this
+// machine: answered with a generated tile ("ok") or refused ("fail")
+const TILE_PATTERN = "https://cyberjapandata.gsi.go.jp/*";
+const tiles = { mode: "ok", requests: 0 };
+function crc32(buf) { let c, crc = 0xffffffff; for (const b of buf) { c = (crc ^ b) & 0xff; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; crc = (crc >>> 8) ^ c; } return (crc ^ 0xffffffff) >>> 0; }
+function pngTile() {
+  const w = 256, row = Buffer.alloc(1 + w * 3, 0xe4); row[0] = 0;
+  const raw = Buffer.concat(Array.from({ length: w }, (_, y) => { const r = Buffer.from(row); if (y % 32 === 0) r.fill(0xb0, 1); return r; }));
+  const chunk = (type, data) => { const len = Buffer.alloc(4); len.writeUInt32BE(data.length); const td = Buffer.concat([Buffer.from(type), data]); const crc = Buffer.alloc(4); crc.writeUInt32BE(crc32(td)); return Buffer.concat([len, td, crc]); };
+  const ihdr = Buffer.alloc(13); ihdr.writeUInt32BE(w, 0); ihdr.writeUInt32BE(w, 4); ihdr[8] = 8; ihdr[9] = 2;
+  return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk("IHDR", ihdr), chunk("IDAT", deflateSync(raw)), chunk("IEND", Buffer.alloc(0))]).toString("base64");
+}
+const TILE_PNG = pngTile();
 function check(name, ok, detail = "") { results.push({ name, ok: !!ok, detail }); console.log(`${ok ? "ok  " : "FAIL"} ${name}${detail ? " — " + detail : ""}`); }
 
 function start(cmd, argv) { const p = spawn(cmd, argv, { env: ENV, stdio: ["ignore", "ignore", "pipe"] }); procs.push(p); return p; }
@@ -56,9 +70,16 @@ async function launchChrome() {
     // CSP reports and script errors (the page must cause none; a failed fetch to a stopped API is expected)
     if (m.method === "Log.entryAdded") {
       const t = m.params.entry.text || "";
-      if (/Content Security Policy|Refused to/i.test(t) || (m.params.entry.level === "error" && !/Failed to load resource|ERR_CONNECTION/.test(t))) consoleErrors.push(t);
+      if (/Content Security Policy|Refused to/i.test(t) || (m.params.entry.level === "error" && !/Failed to load resource|ERR_CONNECTION|ERR_FAILED/.test(t))) consoleErrors.push(t);
     }
     if (m.method === "Runtime.exceptionThrown") consoleErrors.push(m.params.exceptionDetails.text);
+    if (m.method === "Fetch.requestPaused") {
+      tiles.requests++;
+      const { requestId } = m.params;
+      if (tiles.mode === "ok") send("Fetch.fulfillRequest", { requestId, responseCode: 200, body: TILE_PNG,
+        responseHeaders: [{ name: "Content-Type", value: "image/png" }, { name: "Access-Control-Allow-Origin", value: "*" }] }, m.sessionId).catch(() => {});
+      else send("Fetch.failRequest", { requestId, errorReason: "ConnectionRefused" }, m.sessionId).catch(() => {});
+    }
   };
 }
 async function newPage(metrics = PHONE) {
@@ -67,6 +88,7 @@ async function newPage(metrics = PHONE) {
   await send("Page.enable", {}, sessionId);
   await send("Runtime.enable", {}, sessionId);
   await send("Log.enable", {}, sessionId);
+  await send("Fetch.enable", { patterns: [{ urlPattern: TILE_PATTERN, requestStage: "Request" }] }, sessionId);
   await send("Page.addScriptToEvaluateOnNewDocument", { source:
     "window.__csp=[];document.addEventListener('securitypolicyviolation',e=>window.__csp.push(e.violatedDirective+' '+e.blockedURI));" }, sessionId);
   await send("Emulation.setDeviceMetricsOverride", metrics, sessionId);
@@ -117,8 +139,8 @@ async function layout(s) {
 }
 async function pressKey(s, key, code, vk) {
   await send("Page.bringToFront", {}, s);
-  const text = key === "Enter" ? "\r" : key;
-  await send("Input.dispatchKeyEvent", { type: "keyDown", key, code, text, unmodifiedText: text, windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk }, s);
+  const text = key === "Enter" ? "\r" : key.length === 1 ? key : null;
+  await send("Input.dispatchKeyEvent", { type: text ? "keyDown" : "rawKeyDown", key, code, ...(text ? { text, unmodifiedText: text } : {}), windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk }, s);
   await send("Input.dispatchKeyEvent", { type: "keyUp", key, code, windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk }, s);
 }
 
@@ -472,6 +494,193 @@ async function main() {
     check(`[${w}] delete with the keyboard: 29 left, still 3 rows`, (await evaluate(s, "document.getElementById('places-list').children.length")) === 29 &&
       (await geo()).h === heights[3].h && JSON.parse(await evaluate(s, "localStorage.getItem('hererisk.places')")).places.length === 29);
     check(`[${w}] list: no horizontal scroll`, await noHScroll(s));
+  }
+
+  // 4d. map selection (Phase UI-3B): open, tiles, drag / zoom (no selection, no request), tap -> marker, confirm
+  // -> the Location API with exactly the selected text, register, cancel keeps the result, keyboard, tile failure
+  {
+    tiles.mode = "ok";
+    s = await newPage(PHONE);
+    await open(s, P.ui1);
+    await send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 }, s);
+    const apiCalls = () => evaluate(s, "performance.getEntriesByType('resource').filter(e=>e.name.includes('/api/v1/location')).length");
+    const lastUrl = () => evaluate(s, "(()=>{const e=performance.getEntriesByType('resource').filter(e=>e.name.includes('/api/v1/location'));return e.length?new URL(e[e.length-1].name).search:''})()");
+    const mstate = () => evaluate(s, "(()=>{const x=window.HereRiskMap.state();return {loaded:x.loaded,tileState:x.tileState,selected:x.selected,zoom:x.zoom,lat:x.center&&x.center.lat,lng:x.center&&x.center.lng}})()");
+    const waitTiles = async (want) => { for (let i = 0; i < 200; i++) { const st = await mstate(); if (st.loaded && want.includes(st.tileState)) return st.tileState; await sleep(50); } return (await mstate()).tileState; };
+    const mapBox = () => evaluate(s, "(()=>{const r=document.getElementById('map').getBoundingClientRect();return {x:r.left,y:r.top,w:r.width,h:r.height}})()");
+    const tap = async (x, y) => {
+      await send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] }, s);
+      await send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] }, s);
+      await sleep(400);
+    };
+    const expectAt = (x, y) => evaluate(s, `(()=>{const r=document.getElementById('map').getBoundingClientRect();const ll=window.HereRiskMap.state().pointToLatLng(${x}-r.left,${y}-r.top);return window.HereRiskView.mapCoordinate(ll.lat,ll.lng)})()`);
+    await evaluate(s, "window.__geo=0; navigator.geolocation.getCurrentPosition=()=>{window.__geo++}; navigator.geolocation.watchPosition=()=>{window.__geo++}; true");
+    check("map: nothing fetched before opening (no Leaflet, no tile)", tiles.requests === 0 &&
+      (await evaluate(s, "performance.getEntriesByType('resource').filter(e=>e.name.includes('leaflet')).length")) === 0 && !(await evaluate(s, "!!window.L")));
+
+    await evaluate(s, "document.getElementById('map-open').click()");
+    const st0 = await waitTiles(["ok"]);
+    let m0 = await mstate();
+    check("map: opens as a dialog; Leaflet loaded; tiles shown", st0 === "ok" && (await evaluate(s, "document.getElementById('map-dialog').open")) && tiles.requests > 0 &&
+      (await evaluate(s, "document.querySelectorAll('#map .leaflet-tile-loaded').length")) > 0, `tiles ${tiles.requests}`);
+    check("map: opened at the default point (no answer yet), no GPS asked", Math.abs(m0.lat - 35.681236) < 1e-4 && Math.abs(m0.lng - 139.767125) < 1e-4 && (await evaluate(s, "window.__geo")) === 0);
+    check("map: focus on the map; nothing selected; confirm disabled", (await evaluate(s, "document.activeElement===document.getElementById('map')")) &&
+      m0.selected === null && (await evaluate(s, "document.getElementById('map-confirm').disabled")) && (await evaluate(s, "document.getElementById('map-selected').textContent")).includes("タップ"));
+    check("map: the tile attribution is shown (地理院タイル)", (await evaluate(s, "document.querySelector('#map .leaflet-control-attribution').textContent")).includes("地理院タイル"));
+    const calls0 = await apiCalls();
+
+    // drag: the map moves, nothing is selected, nothing is asked
+    let b = await mapBox();
+    const cx = b.x + b.w / 2, cy = b.y + b.h / 2;
+    await send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: cx, y: cy }] }, s);
+    for (let i = 1; i <= 8; i++) await send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: cx - i * 15, y: cy - i * 8 }] }, s);
+    await send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] }, s);
+    await sleep(500);
+    let m1 = await mstate();
+    check("map: drag moves the map, selects nothing, asks nothing", (m1.lat !== m0.lat || m1.lng !== m0.lng) && m1.selected === null && (await apiCalls()) === calls0,
+      JSON.stringify([m0.lat, m0.lng, m1.lat, m1.lng]));
+    // pinch (a touch gesture) and the zoom button: the zoom changes, nothing is selected or asked
+    const z0 = m1.zoom;
+    try { await send("Input.synthesizePinchGesture", { x: cx, y: cy, scaleFactor: 2.2, relativeSpeed: 800, gestureSourceType: "touch" }, s); } catch (e) { /* recorded below */ }
+    await sleep(700);
+    const zPinch = (await mstate()).zoom;
+    check("map: pinch zooms in", zPinch > z0, `${z0} -> ${zPinch}`);
+    await evaluate(s, "document.querySelector('#map .leaflet-control-zoom-out').click()");
+    await sleep(400);
+    m1 = await mstate();
+    check("map: zoom button zooms out; still nothing selected or asked", m1.zoom < zPinch && m1.selected === null && (await apiCalls()) === calls0);
+    await waitTiles(["ok"]);
+
+    // tap: that point is selected (6 fraction digits), the marker is placed there; a second tap moves it
+    b = await mapBox();
+    const t1 = [Math.round(b.x + b.w * 0.3), Math.round(b.y + b.h * 0.4)];   // whole pixels (touch points are)
+    const want1 = await expectAt(...t1);
+    await tap(...t1);
+    m1 = await mstate();
+    const pin = await evaluate(s, "(()=>{const p=document.querySelectorAll('#map .hr-map-pin-selected');if(p.length!==1)return null;const r=p[0].getBoundingClientRect();return {x:r.left+r.width/2,y:r.bottom}})()");
+    // the touch lands within about half a device pixel of the point asked; 1e-5 degrees is about 1 m
+    const near = (a, w) => !!a && Math.abs(Number(a.lat) - Number(w.lat)) < 1e-5 && Math.abs(Number(a.lon) - Number(w.lon)) < 1e-5;
+    check("map: a tap selects that point; the coordinates shown are the selection", near(m1.selected, want1) &&
+      (await evaluate(s, "document.getElementById('map-selected').textContent")) === `${m1.selected.lat}, ${m1.selected.lon}`, JSON.stringify([m1.selected, want1]));
+    check("map: the marker at the tapped point", pin && Math.abs(pin.x - t1[0]) < 3 && Math.abs(pin.y - t1[1]) < 3, JSON.stringify([pin, t1]));
+    const t2 = [Math.round(b.x + b.w * 0.7), Math.round(b.y + b.h * 0.65)];
+    const near2 = await expectAt(...t2);
+    await tap(...t2);
+    m1 = await mstate();
+    const want2 = m1.selected;      // from here: the selection the page shows, which must be exactly what is sent
+    check("map: a second tap moves the one marker; still nothing asked", near(want2, near2) &&
+      (await evaluate(s, "document.getElementById('map-selected').textContent")) === `${want2.lat}, ${want2.lon}` &&
+      (await evaluate(s, "document.querySelectorAll('#map .hr-map-pin-selected').length")) === 1 && (await apiCalls()) === calls0);
+    check("map: the dialog fits the phone width", await evaluate(s, "(()=>{const r=document.getElementById('map-dialog').getBoundingClientRect();return r.left>=0&&r.right<=window.innerWidth})()"));
+    const shotView = async (name) => { const r = await send("Page.captureScreenshot", { format: "png" }, s); writeFileSync(join(OUT, name), Buffer.from(r.data, "base64")); };
+    await shotView("60-map-selected-390.png");
+
+    // confirm: exactly the selected text goes to the Location API; the UI-2 result screen; focus back
+    await evaluate(s, "document.getElementById('map-confirm').click()");
+    check("map: confirm closes the map and asks the API once with the selected coordinates", (await settled(s)) === "done" &&
+      !(await evaluate(s, "document.getElementById('map-dialog').open")) && (await apiCalls()) === calls0 + 1 &&
+      (await lastUrl()) === `?lat=${want2.lat}&lon=${want2.lon}`, await lastUrl());
+    t = await text(s);
+    check("map: heading 選択した地点; coordinates as sent; the result screen", t.includes("選択した地点（推定住所）") && t.includes(`${want2.lat}, ${want2.lon}`) &&
+      JSON.stringify(await evaluate(s, "[...document.querySelectorAll('.hr-hz')].map(c=>c.dataset.state)")) === JSON.stringify(["in", "out", "hold", "na"]));
+    check("map: focus back on 地図から選ぶ", await evaluate(s, "document.activeElement===document.getElementById('map-open')"));
+    await shot(s, "61-map-result-390.png", 390);
+    // register the selected point (UI-3A, format unchanged)
+    await evaluate(s, "document.getElementById('save-place').click()");
+    await evaluate(s, "document.getElementById('save-name').value='地図で選んだ場所';document.querySelector('#save-form button[type=submit]').click()");
+    const storedMap = JSON.parse(await evaluate(s, "localStorage.getItem('hererisk.places')"));
+    check("map: the selected point can be registered (lat / lon as sent)", storedMap.version === 1 && storedMap.places.some((p) => p.name === "地図で選んだ場所" && p.lat === want2.lat && p.lon === want2.lon));
+
+    // cancel / Escape: the shown result stays; nothing asked; the map opens at the shown answer's point
+    const before = await text(s);
+    const calls1 = await apiCalls();
+    await evaluate(s, "document.getElementById('map-open').click()");
+    await waitTiles(["ok"]);
+    m1 = await mstate();
+    check("map: reopened at the point of the answer on screen", Math.abs(m1.lat - Number(want2.lat)) < 1e-5 && Math.abs(m1.lng - Number(want2.lon)) < 1e-5 && m1.selected === null);
+    b = await mapBox();
+    await tap(Math.round(b.x + b.w * 0.2), Math.round(b.y + b.h * 0.3));
+    await evaluate(s, "document.getElementById('map-cancel').click()");
+    await sleep(200);
+    check("map: cancel keeps the result and asks nothing", !(await evaluate(s, "document.getElementById('map-dialog').open")) && (await apiCalls()) === calls1 && (await text(s)) === before);
+    await evaluate(s, "document.getElementById('map-open').click()");
+    await waitTiles(["ok"]);
+    await pressKey(s, "Escape", "Escape", 27);
+    await sleep(200);
+    check("map: Escape closes; the result stays", !(await evaluate(s, "document.getElementById('map-dialog').open")) && (await apiCalls()) === calls1 && (await text(s)) === before &&
+      (await evaluate(s, "document.activeElement===document.getElementById('map-open')")));
+
+    // keyboard only: arrows pan, + zooms, 「地図の中心を選ぶ」 selects the centre, Enter on confirm asks
+    await evaluate(s, "document.getElementById('map-open').click()");
+    await waitTiles(["ok"]);
+    const k0 = await mstate();
+    await pressKey(s, "ArrowRight", "ArrowRight", 39); await sleep(400);
+    await pressKey(s, "+", "Equal", 187); await sleep(500);
+    const k1 = await mstate();
+    check("map: keyboard pans (arrow) and zooms (+) without selecting", k1.lng > k0.lng && k1.zoom === k0.zoom + 1 && k1.selected === null, JSON.stringify([k0, k1]));
+    await waitTiles(["ok"]);
+    await evaluate(s, "document.getElementById('map-center').focus()");
+    await pressKey(s, "Enter", "Enter", 13); await sleep(200);
+    const k2 = await mstate();
+    const wantC = await evaluate(s, "(()=>{const c=window.HereRiskMap.state().center;return window.HereRiskView.mapCoordinate(c.lat,c.lng)})()");
+    check("map: 「地図の中心を選ぶ」 selects the centre", JSON.stringify(k2.selected) === JSON.stringify(wantC));
+    await evaluate(s, "document.getElementById('map-confirm').focus()");
+    await pressKey(s, "Enter", "Enter", 13);
+    check("map: Enter on 「この地点を調べる」 asks the API", (await settled(s)) === "done" && (await lastUrl()) === `?lat=${wantC.lat}&lon=${wantC.lon}`);
+    check("map: no GPS asked at any time", (await evaluate(s, "window.__geo")) === 0);
+    check("map: no horizontal scroll", await noHScroll(s));
+    check("map: no CSP violation", (await evaluate(s, "window.__csp.length")) === 0, await evaluate(s, "window.__csp.join(' | ')"));
+
+    // tile failure: clearly an error of the background map; no selection on a blank map; typed input still works
+    tiles.mode = "fail";
+    s = await newPage(PHONE);
+    await open(s, P.ui1);
+    await evaluate(s, "document.getElementById('map-open').click()");
+    const fs = await waitTiles(["failed"]);
+    b = await mapBox();
+    await send("Input.dispatchMouseEvent", { type: "mousePressed", x: b.x + b.w / 2, y: b.y + b.h / 2, button: "left", clickCount: 1 }, s);
+    await send("Input.dispatchMouseEvent", { type: "mouseReleased", x: b.x + b.w / 2, y: b.y + b.h / 2, button: "left", clickCount: 1 }, s);
+    await sleep(300);
+    const fmsg = await evaluate(s, "document.getElementById('map-tiles-msg').hidden?'':document.getElementById('map-tiles-msg').textContent");
+    check("map: tile failure shown as a background-map error", fs === "failed" && fmsg.includes("背景地図を読み込めませんでした") && !fmsg.includes("Location API") &&
+      (await evaluate(s, "document.getElementById('map-frame').classList.contains('failed')")));
+    check("map: no selection on a failed background (tap ignored, buttons off)", (await mstate()).selected === null &&
+      (await evaluate(s, "document.getElementById('map-confirm').disabled && document.getElementById('map-center').disabled")) &&
+      (await evaluate(s, "document.querySelectorAll('#map .hr-map-pin-selected').length")) === 0);
+    await shotView("62-map-tiles-failed-390.png");
+    await evaluate(s, "document.getElementById('map-close').click()");
+    await submit(s, "35.681236", "139.767125");
+    check("map: after a tile failure typed coordinates still work", (await settled(s)) === "done");
+    tiles.mode = "ok";
+
+    // the Location API down: told as the API's failure (not the map's)
+    s = await newPage(PHONE);
+    await open(s, P.ui3);
+    await evaluate(s, "document.getElementById('map-open').click()");
+    await waitTiles(["ok"]);
+    await evaluate(s, "document.getElementById('map-center').click()");
+    await evaluate(s, "document.getElementById('map-confirm').click()");
+    check("map: an API failure after a map selection is the API's message", (await settled(s)) === "api_failed" && (await stateText(s)).includes("Location APIに接続できませんでした"));
+
+    // desktop: the dialog is centred and the flow works the same
+    s = await newPage(DESKTOP);
+    await open(s, P.ui1);
+    await evaluate(s, "document.getElementById('map-open').click()");
+    await waitTiles(["ok"]);
+    b = await mapBox();
+    const dx = Math.round(b.x + b.w * 0.6), dy = Math.round(b.y + b.h * 0.45);
+    const wantD = await expectAt(dx, dy);
+    await send("Input.dispatchMouseEvent", { type: "mousePressed", x: dx, y: dy, button: "left", clickCount: 1 }, s);
+    await send("Input.dispatchMouseEvent", { type: "mouseReleased", x: dx, y: dy, button: "left", clickCount: 1 }, s);
+    await sleep(400);
+    const selD = (await mstate()).selected;
+    check("[1280] map: a click selects that point", !!selD && Math.abs(Number(selD.lat) - Number(wantD.lat)) < 1e-5 && Math.abs(Number(selD.lon) - Number(wantD.lon)) < 1e-5);
+    check("[1280] map: the dialog centred, not full width", await evaluate(s, "(()=>{const r=document.getElementById('map-dialog').getBoundingClientRect();return r.width<=920&&r.left>100})()"));
+    await shotView("63-map-selected-1280.png");
+    await evaluate(s, "document.getElementById('map-confirm').click()");
+    check("[1280] map: confirm -> the result", (await settled(s)) === "done" && (await text(s)).includes("選択した地点（推定住所）"));
+    await shot(s, "64-map-result-1280.png", 1280);
+    check("[1280] map: no CSP violation", (await evaluate(s, "window.__csp.length")) === 0, await evaluate(s, "window.__csp.join(' | ')"));
   }
 
   // 5. the Location API is down

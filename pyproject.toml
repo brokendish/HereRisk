@@ -23,7 +23,7 @@ hererisk-ui = "hererisk.ui.server:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-"hererisk.ui" = ["static/*"]
+"hererisk.ui" = ["static/*", "static/vendor/leaflet-1.9.4/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

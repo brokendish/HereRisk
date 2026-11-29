@@ -129,7 +129,6 @@ body.hr-page{margin:0;min-height:100vh}
 .hr-btn:disabled{opacity:.55;cursor:default}
 .hr-btn:focus-visible,.hr-coord summary:focus-visible,.hr-more summary:focus-visible,.hr-field input:focus-visible{outline:2px solid var(--hr-link);outline-offset:2px}
 .hr-ops-sub{position:relative;align-items:flex-start}
-.hr-coord{flex:1;min-width:0}
 .hr-ops-mode{position:absolute;right:0;top:0;line-height:36px}
 .hr-stack{display:flex;flex-direction:column;gap:var(--hr-s2)}
 .hr-banner.info{background:var(--hr-surface);color:var(--hr-text-2);border:1px solid var(--hr-line)}
@@ -174,6 +173,40 @@ radial-gradient(farthest-side at 50% 0,rgba(30,35,40,.22),rgba(30,35,40,0)) top 
 .hr-places-empty{margin:0;font-size:13px;color:var(--hr-text-3)}
 .hr-places-note{margin:0;font-size:12px;line-height:1.55;color:var(--hr-text-3)}
 .hr-loc-heading,.hr-loc-name{overflow-wrap:anywhere;min-width:0}
+/* ---- map selection (UI-3B): a helper dialog; the result screen stays the main screen ---- */
+.hr-ops-sub{flex-wrap:wrap;column-gap:var(--hr-s4)}
+.hr-coord{flex:0 1 auto}
+.hr-coord[open]{flex:1 1 100%}
+.hr-linkbtn{font:inherit;font-size:13.5px;font-weight:500;color:var(--hr-link);background:none;border:0;padding:0;min-height:36px;cursor:pointer;display:inline-flex;align-items:center;gap:6px}
+.hr-linkbtn::before{content:"";width:9px;height:9px;border:1.5px solid currentColor;border-radius:50% 50% 50% 0;transform:rotate(-45deg)}
+.hr-linkbtn:focus-visible{outline:2px solid var(--hr-link);outline-offset:2px}
+.hr-linkbtn:disabled{opacity:.55;cursor:default}
+.hr-map-dialog{border:0;padding:var(--hr-s3);margin:auto;width:100vw;max-width:100vw;height:100vh;height:100dvh;max-height:100dvh;background:var(--hr-bg);color:var(--hr-text);font-family:var(--hr-font);font-size:15px;line-height:1.6}
+.hr-map-dialog[open]{display:flex;flex-direction:column;gap:var(--hr-s2)}
+.hr-map-dialog::backdrop{background:rgba(30,35,40,.45)}
+.hr-map-head{display:flex;justify-content:space-between;align-items:center}
+.hr-map-title{font-size:17px;font-weight:700;margin:0}
+.hr-map-help{margin:0;font-size:12.5px;color:var(--hr-text-3)}
+.hr-map-frame{position:relative;flex:1 1 auto;min-height:240px;border:1px solid var(--hr-line-strong);border-radius:var(--hr-r-ctl);overflow:hidden}
+.hr-map{position:absolute;inset:0;background:var(--hr-subtle)}
+.hr-map:focus-visible{outline:3px solid var(--hr-link);outline-offset:-3px}
+/* the map centre (for 「地図の中心を選ぶ」); drawn over the map, never catching taps */
+.hr-map-frame::after{content:"";position:absolute;left:50%;top:50%;width:18px;height:18px;margin:-9px 0 0 -9px;border:1.5px solid rgba(30,35,40,.55);border-radius:50%;pointer-events:none;z-index:500}
+.hr-map-frame.failed .hr-map{filter:grayscale(1);opacity:.35}
+.hr-map-frame.failed::after{display:none}
+.hr-map-foot{display:flex;flex-direction:column;gap:var(--hr-s2)}
+.hr-map-sel .hr-k{display:block}
+.hr-map-sel .hr-v.empty{font-family:var(--hr-font);font-size:13.5px;font-weight:500;color:var(--hr-text-3)}
+.hr-map-actions{display:flex;gap:var(--hr-s2);flex-wrap:wrap;justify-content:flex-end}
+.hr-map-actions .hr-btn{min-height:44px}
+/* the selected-point marker (a pin); a GPS position marker would use its own class */
+.hr-map-pin-selected{background:none;border:0}
+.hr-map-pin-selected::before{content:"";position:absolute;left:2px;top:0;width:24px;height:24px;background:var(--hr-primary);border:2.5px solid #FFFFFF;border-radius:50% 50% 50% 0;transform:rotate(-45deg);box-shadow:0 1px 4px rgba(0,0,0,.45)}
+.hr-map-pin-selected::after{content:"";position:absolute;left:10px;top:8px;width:8px;height:8px;background:#FFFFFF;border-radius:50%}
+@media (min-width:960px){
+.hr-map-dialog{width:min(920px,92vw);height:min(760px,90vh);border-radius:var(--hr-r-card);padding:var(--hr-s4)}
+.hr-map-foot{flex-direction:row;justify-content:space-between;align-items:flex-end}
+}
 @media (max-width:959px){
 .hr-logo small{display:none}
 /* one column: the left column's footer goes after the hazard cards */

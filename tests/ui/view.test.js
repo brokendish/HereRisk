@@ -407,3 +407,18 @@ test("places: storage unavailable or full -> a clear message, nothing claimed as
   assert.equal(P.save(memStorage({}, { failSet: true }), [{ id: ID(1), name: "x", lat: "1", lon: "1" }]), P.MSG.save_failed);
   assert.equal(P.save(null, []), P.MSG.unavailable);
 });
+
+// ---- Phase UI-3B: a tapped map position -> the coordinate text sent (and shown) ---------------------------
+test("map: 6 fraction digits, exactly the text shown and sent; longitude wrapped; API rule kept", () => {
+  assert.deepEqual(V.mapCoordinate(35.68123612345678, 139.76712598765432), { lat: "35.681236", lon: "139.767126" });
+  assert.deepEqual(V.mapCoordinate(35.5, 139.25), { lat: "35.5", lon: "139.25" });          // no padding zeros
+  assert.deepEqual(V.mapCoordinate(35, 499.5), { lat: "35", lon: "139.5" });                 // panned around the world
+  assert.deepEqual(V.mapCoordinate(-0.0000001, -0.0000004), { lat: "0", lon: "0" });         // no "-0"
+  assert.deepEqual(V.mapCoordinate(91, 180), { lat: "90", lon: "180" });
+  assert.equal(V.mapCoordinate(NaN, 1), null);
+  assert.equal(V.mapCoordinate("35", 139), null);
+  for (const [a, b] of [[35.1, 139.1], [-33.86881, 151.20929], [26.2123456789, 127.6798765], [45.5, -179.9999999]]) {
+    const c = V.mapCoordinate(a, b);
+    assert.ok(V.validCoordinateText(c.lat, c.lon), `${a},${b}`);
+  }
+});

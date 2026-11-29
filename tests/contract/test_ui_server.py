@@ -135,10 +135,16 @@ def test_static_files_and_security_headers(ui_server) -> None:
     assert h["x-content-type-options"] == "nosniff" and h["referrer-policy"] == "no-referrer"
     assert h["permissions-policy"] == "geolocation=(self)" and h["cache-control"] == "no-store"
     assert not any(k.startswith("access-control-") for k in h)           # same origin only: no CORS
-    for path, ctype in (("/app.js", "text/javascript"), ("/view.js", "text/javascript"), ("/app.css", "text/css")):
+    # UI-3B: images may come from the one map tile origin (and data:); scripts, styles, connections stay 'self'
+    csp = h["content-security-policy"]
+    assert "img-src 'self' data: https://cyberjapandata.gsi.go.jp;" in csp and "connect-src 'self';" in csp
+    assert "style-src 'self';" in csp and "frame-ancestors 'none'" in csp and "unsafe" not in csp
+    for path, ctype in (("/app.js", "text/javascript"), ("/view.js", "text/javascript"), ("/app.css", "text/css"),
+                        ("/map.js", "text/javascript"), ("/vendor/leaflet-1.9.4/leaflet.js", "text/javascript"),
+                        ("/vendor/leaflet-1.9.4/leaflet.css", "text/css"), ("/vendor/leaflet-1.9.4/LICENSE", "text/plain")):
         s, hh, b = _get(port, path)
         assert s == 200 and hh["content-type"].startswith(ctype) and b == (STATIC / path[1:]).read_bytes()
-    for path in ("/static/app.js", "/../server.py", "/%2e%2e/server.py", "/server.py", "/app.js?x=1", "/api/v1/locations",
+    for path in ("/vendor/leaflet-1.9.4/images/layers.png", "/vendor/", "/vendor/leaflet-1.9.4/leaflet-src.js", "/static/app.js", "/../server.py", "/%2e%2e/server.py", "/server.py", "/app.js?x=1", "/api/v1/locations",
                  "/api/v1/diagnostics/flood?lat=35&lon=139", "/api/v1/diagnostics/flood-shadow"):
         assert _get(port, path)[0] == 404, path                           # nothing else, no other API path relayed
     s, h, _ = _get(port, "/", "POST")
@@ -148,7 +154,7 @@ def test_static_files_and_security_headers(ui_server) -> None:
 def test_the_page_has_no_inline_script_and_no_secret() -> None:
     html = (STATIC / "index.html").read_text("utf-8")
     assert "<script>" not in html and "onclick" not in html and "style=" not in html     # CSP: no inline code
-    for f in STATIC.iterdir():
+    for f in (p for p in STATIC.rglob("*") if p.is_file()):
         text = f.read_text("utf-8").lower()
         assert "token" not in text and "bearer" not in text and "/run/secrets" not in text, f.name
     app = (STATIC / "app.js").read_text("utf-8")
@@ -161,10 +167,37 @@ def test_the_page_has_no_inline_script_and_no_secret() -> None:
     assert app.count("fetch(") == 1 and "fetch(`/api/v1/location?${q}`" in app       # the only request: the location
     # UI-2: no inline style in any form, nothing loaded from elsewhere (CSP default-src 'self'; no external fonts)
     assert ".style" not in app and "setAttribute(\"style\"" not in app and "<style" not in html
-    for f in STATIC.iterdir():
+    for f in (p for p in STATIC.iterdir() if p.is_file() and p.name != "map.js"):
         text = f.read_text("utf-8")
         assert "@import" not in text and "@font-face" not in text and "url(" not in text, f.name
         assert "https://" not in text and "//fonts." not in text, f.name
+
+
+def test_the_map_uses_the_pinned_leaflet_and_one_tile_provider() -> None:
+    """Phase UI-3B: Leaflet 1.9.4 as published (npm sha512 checked when vendored; pinned here by SHA-256), its
+    licence kept; map.js loads only it and the GSI tiles, inserts no HTML of its own, logs nothing, sends nothing."""
+    import hashlib
+    from hererisk.ui import server as ui
+    vendor = STATIC / "vendor/leaflet-1.9.4"
+    pinned = {"leaflet.js": "db49d009c841f5ca34a888c96511ae936fd9f5533e90d8b2c4d57596f4e5641a",
+              "leaflet.css": "a7837102824184820dfa198d1ebcd109ff6d0ff9a2672a074b9a1b4d147d04c6",
+              "LICENSE": "53e8dc25862014e4324741ca18fbe3611e11d42ef69f59f86ea8c5389647d4cb"}
+    assert sorted(p.name for p in vendor.iterdir()) == sorted(pinned)
+    for name, sha in pinned.items():
+        assert hashlib.sha256((vendor / name).read_bytes()).hexdigest() == sha, name
+    assert "BSD 2-Clause License" in (vendor / "LICENSE").read_text("utf-8")
+    assert "Leaflet 1.9.4" in (vendor / "leaflet.js").read_text("utf-8")[:200]
+    import re
+    assert set(re.findall(r"url\(([^)]*)\)", (vendor / "leaflet.css").read_text("utf-8"))) <= {
+        "images/layers.png", "images/layers-2x.png", "images/marker-icon.png", "#default#VML"}   # relative, unused
+    m = (STATIC / "map.js").read_text("utf-8")
+    assert 'TILE_URL = "https://cyberjapandata.gsi.go.jp/xyz/std/{z}/{x}/{y}.png"' in m
+    assert ui.MAP_TILE_ORIGIN == "https://cyberjapandata.gsi.go.jp"
+    assert set(re.findall(r"https://([a-z0-9.-]+)", m)) == {"cyberjapandata.gsi.go.jp", "maps.gsi.go.jp", "leafletjs.com"}
+    for bad in ("innerHTML", "insertAdjacentHTML", "console.", "fetch(", "XMLHttpRequest", "sendBeacon", "localStorage",
+                "geolocation", "eval(", ".style", "setAttribute(\"style\""):
+        assert bad not in m, bad
+    assert '"/vendor/leaflet-1.9.4/leaflet.js"' in m and '"/vendor/leaflet-1.9.4/leaflet.css"' in m
 
 
 # 2. relay -------------------------------------------------------------------------------------------------

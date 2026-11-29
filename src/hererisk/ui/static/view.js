@@ -351,6 +351,18 @@
                                        minute: "2-digit", second: "2-digit" });
   }
 
+  /* ---- Map selection (Phase UI-3B): a tapped map position -> the coordinate text sent to the API.
+   * A tap is a pixel (a metre or more at street zoom), so the position is fixed to 6 fraction digits
+   * (about 0.1 m): the text shown as the selected point is exactly the text sent (no separate display rounding).
+   * Longitude is wrapped into -180..180 (the map can be panned around the world); latitude is kept in range. */
+  function mapCoordinate(lat, lng) {
+    if (typeof lat !== "number" || typeof lng !== "number" || !Number.isFinite(lat) || !Number.isFinite(lng)) return null;
+    const wrapped = ((((lng + 180) % 360) + 360) % 360) - 180;
+    const fix = (v) => { let s = v.toFixed(6).replace(/0+$/, "").replace(/\.$/, ""); if (s === "-0") s = "0"; return s; };
+    const out = { lat: fix(Math.max(-90, Math.min(90, lat))), lon: fix(wrapped === -180 && lng > 0 ? 180 : wrapped) };
+    return validCoordinateText(out.lat, out.lon) ? out : null;
+  }
+
   /* ---- Saved places (Phase UI-3A): kept only in this browser (localStorage), never sent to a server.
    * Stored per place: id, name, lat, lon (the coordinate text as sent to the API). No hazard result is kept:
    * choosing a place always asks the Location API again. Pure functions; `storage` is a Storage-like object. */
@@ -447,7 +459,7 @@
                       MSG: PLACES_MSG, placeName, validPlace, newPlaceId, load: loadPlaces, save: savePlaces,
                       add: addPlace, rename: renamePlace, remove: removePlace };
 
-  const api = { SCHEMA_VERSION, HAZARDS, STATE_LABELS, validCoordinateText, coordinateText, screenView, hazardView, places: placesApi,
+  const api = { SCHEMA_VERSION, HAZARDS, STATE_LABELS, validCoordinateText, coordinateText, mapCoordinate, screenView, hazardView, places: placesApi,
                 hazardState, sourceStates, addressView, elevationView, uniqueNotes, httpProblem, geolocationProblem,
                 formatTime, formatElevation };
   if (typeof module !== "undefined" && module.exports) module.exports = api;

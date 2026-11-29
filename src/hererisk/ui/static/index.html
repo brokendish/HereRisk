@@ -7,6 +7,7 @@
 <title>HereRisk</title>
 <link rel="stylesheet" href="/app.css">
 <script src="/view.js" defer></script>
+<script src="/map.js" defer></script>
 <script src="/app.js" defer></script>
 </head>
 <body class="hr-page">
@@ -26,6 +27,7 @@
       <section class="hr-card hr-ops" aria-label="地点の指定">
         <button type="button" id="locate" class="hr-btn hr-btn-primary">現在地を取得</button>
         <div class="hr-ops-sub">
+          <button type="button" id="map-open" class="hr-linkbtn" aria-haspopup="dialog">地図から選ぶ</button>
           <details class="hr-coord" id="coord-box">
             <summary>緯度・経度で指定</summary>
             <form id="coords" class="hr-coord-form" novalidate>
@@ -67,5 +69,23 @@
     <div class="hr-col hr-col-hazards" id="hazards" hidden></div>
   </div>
 </div>
+<dialog id="map-dialog" class="hr-map-dialog" aria-labelledby="map-title">
+  <div class="hr-map-head">
+    <h2 id="map-title" class="hr-map-title">地図から選ぶ</h2>
+    <button type="button" id="map-close" class="hr-btn hr-btn-sm">閉じる</button>
+  </div>
+  <p class="hr-map-help">地図を動かして、調べたい地点をタップしてください。地図を動かしただけでは選ばれません。</p>
+  <div id="map-load-msg" class="hr-banner err" role="alert" hidden></div>
+  <div id="map-tiles-msg" class="hr-banner" role="status" aria-live="polite" hidden></div>
+  <div id="map-frame" class="hr-map-frame"><div id="map" class="hr-map"></div></div>
+  <div class="hr-map-foot">
+    <div class="hr-map-sel"><span class="hr-k">選択した地点（緯度・経度）</span><span id="map-selected" class="hr-v mono empty" aria-live="polite"></span></div>
+    <div class="hr-map-actions">
+      <button type="button" id="map-center" class="hr-btn hr-btn-sm" disabled>地図の中心を選ぶ</button>
+      <button type="button" id="map-cancel" class="hr-btn hr-btn-sm">キャンセル</button>
+      <button type="button" id="map-confirm" class="hr-btn hr-btn-sm hr-btn-strong" disabled>この地点を調べる</button>
+    </div>
+  </div>
+</dialog>
 </body>
 </html>

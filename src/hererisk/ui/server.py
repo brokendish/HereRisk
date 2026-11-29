@@ -2,8 +2,9 @@
 
     python -m hererisk.ui.server [--host 127.0.0.1] [--port 8020] [--location-api http://127.0.0.1:8001]
 
-* static files: exactly ``/`` (index.html), ``/app.js``, ``/view.js``, ``/app.css`` from this package. Nothing
-  else is served (no directory listing, no path from the request reaches the file system)
+* static files: exactly ``/`` (index.html), ``/app.js``, ``/view.js``, ``/map.js``, ``/app.css`` and the vendored
+  Leaflet 1.9.4 (``/vendor/leaflet-1.9.4/leaflet.js`` / ``leaflet.css`` / ``LICENSE``, BSD-2-Clause, unmodified)
+  from this package. Nothing else is served (no directory listing, no path from the request reaches the file system)
 * relay: only ``GET`` / ``HEAD`` ``/api/v1/location`` with its query, to the one Location API given at start
   (``--location-api``: ``http://127.0.0.1:<port>``, or ``http://location-api:<port>`` with ``--container``).
   It is not a general proxy: no other path, method, host or header is forwarded; the query is passed as it is
@@ -13,6 +14,10 @@
 * loopback bind only, unless ``--container`` (then the host exposure is the compose port mapping,
   127.0.0.1 only). Local verification only: not a public deployment
 * no request line, path, query or position is logged; no token or internal path is sent to the browser
+* map (Phase UI-3B): background tiles are images from one provider only, GSI 地理院タイル (``MAP_TILE_ORIGIN``,
+  attribution required, no application for real-time display, no Referer required): CSP ``img-src`` adds that
+  origin and ``data:`` (Leaflet blanks removed tiles with a data: GIF). Scripts, styles and connections stay
+  ``'self'`` only; ``Referrer-Policy: no-referrer`` is kept (tile requests send no Referer)
 * headers: Content-Security-Policy (``default-src 'self'``, no inline script), ``nosniff``, ``no-referrer``,
   ``no-store``, ``Permissions-Policy: geolocation=(self)``. No CORS header (same origin only)
 
@@ -40,9 +45,13 @@ MAX_BODY_BYTES = 4 << 20
 SOCKET_TIMEOUT_S = 10
 STATIC = {"/": ("index.html", "text/html; charset=utf-8"), "/index.html": ("index.html", "text/html; charset=utf-8"),
           "/app.js": ("app.js", "text/javascript; charset=utf-8"), "/view.js": ("view.js", "text/javascript; charset=utf-8"),
-          "/app.css": ("app.css", "text/css; charset=utf-8")}
+          "/app.css": ("app.css", "text/css; charset=utf-8"), "/map.js": ("map.js", "text/javascript; charset=utf-8"),
+          "/vendor/leaflet-1.9.4/leaflet.js": ("vendor/leaflet-1.9.4/leaflet.js", "text/javascript; charset=utf-8"),
+          "/vendor/leaflet-1.9.4/leaflet.css": ("vendor/leaflet-1.9.4/leaflet.css", "text/css; charset=utf-8"),
+          "/vendor/leaflet-1.9.4/LICENSE": ("vendor/leaflet-1.9.4/LICENSE", "text/plain; charset=utf-8")}
+MAP_TILE_ORIGIN = "https://cyberjapandata.gsi.go.jp"   # GSI 地理院タイル (map.js TILE_URL); images only
 SECURITY_HEADERS = {
-    "Content-Security-Policy": "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; "
+    "Content-Security-Policy": f"default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: {MAP_TILE_ORIGIN}; "
                                "connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
     "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer", "Cache-Control": "no-store",
     "Permissions-Policy": "geolocation=(self)", "X-Frame-Options": "DENY"}
@@ -75,7 +84,7 @@ _OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedire
 
 
 def _static(name: str) -> bytes:
-    return resources.files("hererisk.ui").joinpath("static", name).read_bytes()
+    return resources.files("hererisk.ui").joinpath("static", *name.split("/")).read_bytes()
 
 
 def make_handler(upstream: str):
