@@ -9,25 +9,44 @@
 <script src="/view.js" defer></script>
 <script src="/app.js" defer></script>
 </head>
-<body>
-<header class="top">
-  <h1>HereRisk</h1>
-  <button type="button" id="refresh" class="secondary" disabled>再取得</button>
-</header>
-<main>
-  <section class="card controls">
-    <button type="button" id="locate" class="primary">現在地を取得</button>
-    <form id="coords" novalidate>
-      <div class="inputs">
-        <label>緯度 <input id="lat" name="lat" inputmode="decimal" autocomplete="off" placeholder="35.681236"></label>
-        <label>経度 <input id="lon" name="lon" inputmode="decimal" autocomplete="off" placeholder="139.767125"></label>
-      </div>
-      <button type="submit" class="secondary">この地点で調べる</button>
-    </form>
-  </section>
-  <div id="state" class="state" role="status" aria-live="polite" hidden></div>
-  <div id="result" hidden></div>
-</main>
-<footer class="foot">ローカル検証用の画面です。公式情報の提示であり、安全・危険を判定しません。</footer>
+<body class="hr-page">
+<svg class="hr-sprite" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" focusable="false">
+  <symbol id="icon-flood" viewBox="0 0 24 24"><path d="M4.5 11L12 5l7.5 6"/><path d="M6.5 9.5V14"/><path d="M17.5 9.5V14"/><path d="M3 18c1.5 0 1.5-1 3-1s1.5 1 3 1 1.5-1 3-1 1.5 1 3 1 1.5-1 3-1 1.5 1 3 1"/></symbol>
+  <symbol id="icon-tsunami" viewBox="0 0 24 24"><path d="M3 18c3 0 4.5-2 5.5-5 1.2-3.6 3.6-6 7-6 2.4 0 4 1.4 4 3.4 0 1.6-1.2 2.6-2.6 2.6-1.2 0-2-.8-2-2"/><path d="M3 21h18"/></symbol>
+  <symbol id="icon-surge" viewBox="0 0 24 24"><path d="M12 3v7.5"/><path d="M8.8 6.2L12 3l3.2 3.2"/><path d="M3 15c1.5 0 1.5-1 3-1s1.5 1 3 1 1.5-1 3-1 1.5 1 3 1 1.5-1 3-1 1.5 1 3 1"/><path d="M3 19.5c1.5 0 1.5-1 3-1s1.5 1 3 1 1.5-1 3-1 1.5 1 3 1 1.5-1 3-1 1.5 1 3 1"/></symbol>
+  <symbol id="icon-land" viewBox="0 0 24 24"><path d="M3 5c4 1 6.5 4 8.5 8s5 6 9.5 7"/><circle cx="8" cy="16.5" r="2"/><circle cx="13.2" cy="19" r="1.4"/><path d="M3 21h18"/></symbol>
+</svg>
+<div class="hr-wrap hr-wide">
+  <header class="hr-header">
+    <span class="hr-logo">HereRisk<small>Know the risk where you are.</small></span>
+    <button type="button" id="refresh" class="hr-btn hr-btn-sm" disabled>再取得</button>
+  </header>
+  <div class="hr-layout">
+    <div class="hr-col hr-col-main">
+      <section class="hr-card hr-ops" aria-label="地点の指定">
+        <button type="button" id="locate" class="hr-btn hr-btn-primary">現在地を取得</button>
+        <div class="hr-ops-sub">
+          <details class="hr-coord" id="coord-box">
+            <summary>緯度・経度で指定</summary>
+            <form id="coords" class="hr-coord-form" novalidate>
+              <label class="hr-field">緯度<input id="lat" name="lat" type="text" inputmode="decimal" autocomplete="off" placeholder="35.681236"></label>
+              <label class="hr-field">経度<input id="lon" name="lon" type="text" inputmode="decimal" autocomplete="off" placeholder="139.767125"></label>
+              <button type="submit" id="coords-submit" class="hr-btn">この地点で調べる</button>
+            </form>
+          </details>
+          <span class="hr-ops-mode">手動取得</span>
+        </div>
+      </section>
+      <div id="state" class="hr-banner" role="status" aria-live="polite" hidden></div>
+      <div id="banners" class="hr-stack" hidden></div>
+      <div id="place" hidden></div>
+      <footer class="hr-foot" id="foot">
+        <span id="foot-notes" class="hr-foot-notes"></span>
+        <span class="hr-foot-line">ローカル検証用の画面です。</span>
+      </footer>
+    </div>
+    <div class="hr-col hr-col-hazards" id="hazards" hidden></div>
+  </div>
+</div>
 </body>
 </html>

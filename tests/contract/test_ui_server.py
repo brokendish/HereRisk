@@ -153,6 +153,12 @@ def test_the_page_has_no_inline_script_and_no_secret() -> None:
         assert "token" not in text and "bearer" not in text and "/run/secrets" not in text, f.name
     app = (STATIC / "app.js").read_text("utf-8")
     assert "innerHTML" not in app and "insertAdjacentHTML" not in app and "document.write" not in app   # textContent only
+    # UI-2: no inline style in any form, nothing loaded from elsewhere (CSP default-src 'self'; no external fonts)
+    assert ".style" not in app and "setAttribute(\"style\"" not in app and "<style" not in html
+    for f in STATIC.iterdir():
+        text = f.read_text("utf-8")
+        assert "@import" not in text and "@font-face" not in text and "url(" not in text, f.name
+        assert "https://" not in text and "//fonts." not in text, f.name
 
 
 # 2. relay -------------------------------------------------------------------------------------------------

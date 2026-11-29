@@ -1,4 +1,4 @@
-// Phase UI-1: the result screen's view model (src/hererisk/ui/static/view.js). node --test tests/ui
+// Phase UI-1 / UI-2: the result screen's view model (src/hererisk/ui/static/view.js). node --test tests/ui
 "use strict";
 const test = require("node:test");
 const assert = require("node:assert/strict");
@@ -26,7 +26,7 @@ test("a normal document: every section, the fixed hazard order", () => {
   assert.equal(v.ok, true);
   assert.deepEqual(v.hazards.map((h) => h.name), ["洪水", "津波", "高潮", "土砂災害"]);
   assert.equal(v.address.title, "東京都千代田区丸の内一丁目付近");
-  assert.equal(v.address.estimated, true);
+  assert.equal(v.address.tag, "推定・付近");
   assert.equal(v.elevation.title, "3.2 m");
   assert.equal(v.sample, false);
   assert.equal(v.sectionErrors, 0);
@@ -40,7 +40,7 @@ test("the five states: labels only from status; no_match is never safe", () => {
     labels[s] = hz(base({ hazards: { ...base().hazards, flood: sec } }), "flood").label;
   }
   assert.deepEqual(labels, { available: "区域内", no_match: "区域外", unknown: "判定保留",
-                             not_available: "情報を利用できません", error: "取得失敗" });
+                             not_available: "利用できません", error: "取得失敗" });
   for (const l of Object.values(labels)) assert.ok(!/安全|危険|影響なし|浸水しない/.test(l));
 });
 
@@ -48,66 +48,98 @@ test("unknown: reasons are explained only when the API gives them; never assumed
   const withReasons = hz(base({ hazards: { ...base().hazards, flood: { provider: "f", synthetic: false, status: "unknown", results: null,
     reasons: ["zone_boundary_contact", "service_region_boundary", "pending_geometry_zone"] } } }), "flood");
   assert.equal(withReasons.label, "判定保留");
-  assert.equal(withReasons.details.length, 3);
+  assert.equal(withReasons.reasons.length, 3);                   // no sources: every defined reason on the card
   const bare = hz(base({ hazards: { ...base().hazards, storm_surge: { provider: "x", synthetic: true, status: "unknown", results: null,
     reason: "invalid_geometry_in_source" } } }), "storm_surge");
   assert.equal(bare.label, "判定保留");
-  assert.deepEqual(bare.details, []);                          // an unknown reason gets no invented words
+  assert.deepEqual(bare.reasons, []);                          // an unknown reason gets no invented words
 });
 
 test("not_available: '未整備' is never assumed; a defined reason is explained", () => {
   const plain = hz(base(), "landslide");
-  assert.equal(plain.label, "情報を利用できません");
-  assert.deepEqual(plain.details, []);
-  assert.match(hz(base(), "tsunami").details[0], /対象地域の外/);
+  assert.equal(plain.label, "利用できません");
+  assert.equal(plain.compact, true);
+  assert.deepEqual(plain.notes, []);                           // no reason, no notice: nothing invented
+  assert.match(hz(base(), "tsunami").notes[0].text, /対象地域の外/);
 });
 
 test("error: the API's public message; never shown as outside", () => {
   const e = hz(base({ hazards: { ...base().hazards, flood: { provider: "f", synthetic: false, status: "error",
     error: { code: "timeout", message: "情報の取得が時間内に終わりませんでした。" } } } }), "flood");
   assert.equal(e.label, "取得失敗");
-  assert.deepEqual(e.details, ["情報の取得が時間内に終わりませんでした。"]);
+  assert.deepEqual(e.reasons, [{ text: "情報の取得が時間内に終わりませんでした。", err: true }]);
+  assert.equal(e.retry, true);
   assert.equal(V.screenView(base({ hazards: { ...base().hazards, flood: e } })).ok, true);
 });
 
-test("available with several sources: each result kept, nothing merged or ranked", () => {
+test("available with several sources: results go to their source in API order, nothing merged or ranked", () => {
   const flood = { provider: "f", synthetic: false, status: "available", results: [
     { source: { ...src(1), scenario: "maximum" }, feature_ref: "z1", original_class: { code: "3", label: "3.0m以上5.0m未満" }, river_name_in_source: "荒川" },
     { source: src(2), feature_ref: "z2", original_class: { code: "2", label: "0.5m以上3.0m未満" } },
     { source: src(2), feature_ref: "z3", original_class: { code: "5", label: "10.0m以上20.0m未満" } }],
-    sources: [{ ...src(1), service_region_relation: "inside", zones: [{}], boundary_contacts: [], unknowns: [{}],
+    searched_sources: ["s1", "s2"],
+    sources: [{ ...src(1), scenario: "maximum", scenario_label: "想定最大規模", service_region_relation: "inside", zones: [{}], boundary_contacts: [], unknowns: [{}],
                 attribution: { text: "出典1" } },
-              { ...src(2), service_region_relation: "boundary", zones: [{}, {}], boundary_contacts: [], unknowns: [] }] };
+              { ...src(2), service_region_relation: "boundary", zones: [{}, {}], boundary_contacts: [], unknowns: [] }],
+    data_use_notice: "利用条件は確認中です。" };
   const v = hz(base({ hazards: { ...base().hazards, flood } }), "flood");
-  assert.equal(v.results.length, 3);
-  assert.deepEqual(v.results.map((r) => r.classLabel), ["3.0m以上5.0m未満", "0.5m以上3.0m未満", "10.0m以上20.0m未満"]);
-  assert.match(v.results[0].source, /機関1/);
-  assert.equal(v.sources.length, 2);
-  assert.equal(v.sources[0].zones, 1);
-  assert.equal(v.sources[0].unknowns, 1);
-  assert.equal(v.sources[1].relation, "対象地域の境界付近");
-  assert.equal(v.sources[0].attribution, "出典1");
+  assert.equal(v.rows.length, 2);
+  assert.deepEqual(v.rows.map((r) => r.zones.map((z) => z.value)), [["3.0m以上5.0m未満"], ["0.5m以上3.0m未満", "10.0m以上20.0m未満"]]);
+  assert.equal(v.rows[0].zones[0].sub, "荒川 · 想定最大規模");      // the scenario name from the same section's source
+  assert.equal(v.rows[0].name, "機関1");
+  assert.match(v.rows[0].reason, /判定保留の区域が1件あります。形状を確認できない区域/);
+  assert.match(v.rows[1].reason, /対象地域の境界付近/);
+  assert.equal(v.summaryNote !== null, true);
+  // details: per source, with the per-source counts, the attribution and the data use notice
+  assert.equal(v.details.length, 2);
+  assert.deepEqual(v.details[0].kv.find(([k]) => k === "想定"), ["想定", "想定最大規模（maximum）"]);
+  assert.deepEqual(v.details[0].kv.find(([k]) => k === "該当"), ["該当", "区域 1件・判定保留の区域 1件"]);
+  assert.ok(v.details[0].cite.includes("出典1") && v.details[0].cite.includes("利用条件は確認中です。"));
+  assert.deepEqual(v.details[0].kv.filter(([k]) => k === "原典の分類"), [["原典の分類", "3.0m以上5.0m未満（コード 3）"]]);
 });
 
-test("tsunami available: the source text and attribute kept", () => {
+test("tsunami available: the class label and attribute kept; the same caution sentence shown once", () => {
+  const caution = "実際の津波はこの津波浸水想定よりも大きい場合があります。";
   const tsunami = { provider: "t", synthetic: false, status: "available", results: [
     { source: src(5), feature_ref: "loc-tz-1", original_class: { code: null, label: "5m以上 ～ 10m未満" }, source_attribute: "A40_003" }],
-    source_caution: "実際の津波はこの津波浸水想定よりも大きい場合があります。" };
+    notice: "公式データの情報があります。分類は原典の表記のままです。", source_caution: caution };
   const v = hz(base({ hazards: { ...base().hazards, tsunami } }), "tsunami");
   assert.equal(v.label, "区域内");
-  assert.equal(v.results[0].classLabel, "5m以上 ～ 10m未満");
-  assert.equal(v.results[0].classCode, null);
-  assert.ok(v.cautions.includes("実際の津波はこの津波浸水想定よりも大きい場合があります。"));
+  assert.deepEqual(v.chips, [{ state: "in", label: "区域内", count: null }]);   // no sources list: one chip, no count
+  assert.equal(v.rows[0].zones[0].value, "5m以上 ～ 10m未満");
+  assert.equal(v.rows[0].zones[0].code, null);
+  assert.equal(v.rows[0].zones[0].sub, "データ5（2025）");
+  assert.ok(v.notes.some((n) => n.text === caution));
+  const out = hz(base({ hazards: { ...base().hazards, tsunami: { provider: "t", synthetic: false, status: "no_match", results: [],
+    searched_sources: ["s5"], sources: [{ ...src(5), service_region_relation: "inside", zones: [], boundary_contacts: [], unknowns: [] }],
+    notice: "検索したデータの区域に含まれませんでした。安全であることを意味しません。",
+    scope_notice: "登録されている津波浸水想定の区域に該当しませんでした。" + caution, source_caution: caution } } }), "tsunami");
+  assert.equal(out.notes.map((n) => n.text).join("").split(caution).length - 1, 1);   // once, not twice
+  assert.equal(out.notes[0].strong, true);                        // the no_match notice ("not safe") is emphasised
+  assert.equal(out.notes.length, 2);                              // different sentences all stay
 });
 
 test("address: available / unknown with candidates / not_available / error", () => {
   const a = (sec) => V.screenView(base({ address: sec })).address;
-  assert.equal(a({ provider: "a", synthetic: false, status: "not_available", result: null, reason: "out_of_coverage" }).title, "住所の情報を利用できません");
+  const ok = a(base().address);
+  assert.equal(ok.tag, "推定・付近");
+  assert.equal(ok.muted, false);
+  assert.deepEqual(ok.kv, [["推定の方式", "推定です"], ["代表点との距離", "約41.5m"]]);
+  const na = a({ provider: "a", synthetic: false, status: "not_available", result: null, reason: "out_of_coverage", notice: "このデータはまだ利用できません。" });
+  assert.equal(na.title, "住所の情報を利用できません");
+  assert.equal(na.chip, "na");
+  assert.deepEqual(na.notes, ["この地点は住所データの範囲外です。", "このデータはまだ利用できません。"]);
   const u = a({ provider: "a", synthetic: false, status: "unknown", result: null, reason: "municipality_boundary_ambiguous",
                 candidates: [{ prefecture: "東京都", municipality: "狛江市" }, { prefecture: "神奈川県", municipality: "川崎市多摩区" }] });
   assert.match(u.title, /市区町村の境界付近/);
-  assert.deepEqual(u.lines, ["候補: 東京都狛江市", "候補: 神奈川県川崎市多摩区"]);
-  assert.match(a({ provider: "a", synthetic: false, status: "error", error: { code: "provider_failed", message: "情報の取得処理に失敗しました。" } }).lines[0], /失敗/);
+  assert.equal(u.chip, "hold");
+  assert.equal(u.tag, null);
+  assert.deepEqual(u.candidates, ["候補：東京都狛江市", "候補：神奈川県川崎市多摩区"]);
+  const e = a({ provider: "a", synthetic: false, status: "error", error: { code: "provider_failed", message: "情報の取得処理に失敗しました。" },
+                notice: "情報を取得できませんでした。安全・危険のどちらも示しません。" });
+  assert.equal(e.chip, "err");
+  assert.equal(e.title, "住所を取得できませんでした");
+  assert.deepEqual(e.notes, ["情報の取得処理に失敗しました。", "情報を取得できませんでした。安全・危険のどちらも示しません。"]);
 });
 
 test("elevation: 0 m and negative values are values; a missing one is not 0", () => {
@@ -162,15 +194,143 @@ test("coordinates: sent as printed (no rounding) when the API accepts them, else
   }
 });
 
-test("no_match: a searched source id is named from the same section's sources, else kept as the id", () => {
-  const flood = { provider: "f", synthetic: false, status: "no_match", results: [], searched_sources: ["s1", "s-unknown"],
-                  sources: [{ ...src(1), service_region_relation: "inside", zones: [], boundary_contacts: [], unknowns: [] }] };
+test("no_match: every searched source is a row named from the section's sources; counted as 区域外", () => {
+  const flood = { provider: "f", synthetic: false, status: "no_match", results: [], searched_sources: ["s1", "s2"],
+                  sources: [{ ...src(1), service_region_relation: "inside", zones: [], boundary_contacts: [], unknowns: [] },
+                            { ...src(2), service_region_relation: "inside", zones: [], boundary_contacts: [], unknowns: [] }] };
   const v = hz(base({ hazards: { ...base().hazards, flood } }), "flood");
-  assert.deepEqual(v.searched, ["機関1 データ1 （2025）", "s-unknown"]);
+  assert.deepEqual(v.chips, [{ state: "out", label: "区域外", count: 2 }]);
+  assert.deepEqual(v.rows.map((r) => [r.name, r.plain, r.states]), [["機関1", "検索した区域に含まれませんでした", []],
+                                                                       ["機関2", "検索した区域に含まれませんでした", []]]);
+  // the sample shape: searched sources given as objects, no sources list -> rows, but no count
+  const sample = hz(base({ hazards: { ...base().hazards, flood: { provider: "f", synthetic: true, status: "no_match", results: [],
+    searched_sources: [src(3)] } } }), "flood");
+  assert.deepEqual(sample.chips, [{ state: "out", label: "区域外", count: null }]);
+  assert.equal(sample.rows[0].name, "機関3");
 });
 
 test("the same source text of two prefectures is shown once", () => {
   const a = V.screenView(base({ address: { provider: "a", synthetic: false, status: "unknown", result: null,
     reason: "municipality_boundary_ambiguous", candidates: [], sources: [src(9), src(9)] } })).address;
   assert.equal(a.source, "機関9 データ9 （2025）");
+});
+
+// ---- Phase UI-2: the state rules (instruction section 5) -------------------------------------------------
+const S = (id, over = {}) => ({ ...src(id), service_region_relation: "inside", zones: [], boundary_contacts: [], unknowns: [], ...over });
+const sec = (over) => ({ provider: "f", synthetic: false, results: null, ...over });
+const flood = (over) => hz(base({ hazards: { ...base().hazards, flood: sec(over) } }), "flood");
+
+test("hazard-level state: every row of the table", () => {
+  const st = (s) => V.hazardState(s);
+  assert.equal(st({ status: "available" }), "in");
+  assert.equal(st({ status: "unknown", reasons: ["zone_boundary_contact"] }), "edge");
+  assert.equal(st({ status: "unknown", reasons: ["service_region_boundary"] }), "edge");
+  assert.equal(st({ status: "unknown", reasons: ["zone_boundary_contact", "service_region_boundary"] }), "edge");
+  assert.equal(st({ status: "unknown", reasons: ["pending_geometry_zone", "zone_boundary_contact"] }), "hold");
+  assert.equal(st({ status: "unknown", reasons: [] }), "hold");                       // no reason
+  assert.equal(st({ status: "unknown" }), "hold");
+  assert.equal(st({ status: "unknown", reasons: ["zone_boundary_contact", "something_new"] }), "hold");   // an unknown reason
+  assert.equal(st({ status: "unknown", reason: "invalid_geometry_in_source" }), "hold");
+  assert.equal(st({ status: "no_match" }), "out");
+  assert.equal(st({ status: "not_available" }), "na");
+  assert.equal(st({ status: "error" }), "err");
+  assert.equal(st({ status: "weird" }), "err");                                       // a malformed answer
+  assert.equal(st(null), "err");
+  assert.equal(st("x"), "err");
+});
+
+test("source-level state: every row of the table", () => {
+  const searched = new Set(["s1"]);
+  const ss = (over) => V.sourceStates(S(1, over), searched);
+  assert.deepEqual(ss({ zones: [{}] }), ["in"]);
+  assert.deepEqual(ss({ boundary_contacts: [{}] }), ["edge"]);
+  assert.deepEqual(ss({ service_region_relation: "boundary" }), ["edge"]);
+  assert.deepEqual(ss({ unknowns: [{}] }), ["hold"]);
+  assert.deepEqual(ss({ unknowns: [{}], boundary_contacts: [{}] }), ["hold"]);        // edge only with no unknowns
+  assert.deepEqual(ss({ unknowns: [{}], service_region_relation: "boundary" }), ["hold"]);
+  assert.deepEqual(ss({ zones: [{}], unknowns: [{}] }), ["in", "hold"]);              // both: counted in both
+  assert.deepEqual(ss({}), ["out"]);                                                  // searched, nothing else
+  assert.deepEqual(V.sourceStates(S(2), searched), []);                               // not searched: no state
+});
+
+test("counts are numbers of sources (never zones), in the order in -> edge -> hold -> out", () => {
+  const v = flood({ status: "available", searched_sources: ["s1", "s2", "s3"],
+    results: [{ source: src(1), original_class: { label: "a" } }, { source: src(2), original_class: { label: "b" } },
+              { source: src(2), original_class: { label: "c" } }],
+    sources: [S(1, { zones: [{}] }), S(2, { zones: [{}, {}], unknowns: [{}, {}, {}, {}] }), S(3)] });
+  assert.deepEqual(v.chips.map((c) => [c.label, c.count]), [["区域内", 2], ["判定保留", 1], ["区域外", 1]]);
+  assert.equal(v.multi, true);
+  assert.deepEqual(v.rows.map((r) => r.states), [["in"], ["in", "hold"], ["out"]]);  // small chips: several states
+  assert.match(v.rows[1].reason, /判定保留の区域が4件あります。/);
+  // one source with a zone and pending zones -> 区域内 1 / 判定保留 1
+  const one = flood({ status: "available", searched_sources: ["s1"], results: [{ source: src(1), original_class: { label: "a" } }],
+    sources: [S(1, { zones: [{}, {}], unknowns: [{}, {}, {}] })] });
+  assert.deepEqual(one.chips.map((c) => [c.label, c.count]), [["区域内", 1], ["判定保留", 1]]);
+});
+
+test("one state on a card: no small chips on the rows", () => {
+  const v = flood({ status: "available", searched_sources: ["s1", "s2"],
+    results: [{ source: src(1), original_class: { label: "a" } }, { source: src(2), original_class: { label: "b" } }],
+    sources: [S(1, { zones: [{}] }), S(2, { zones: [{}] })] });
+  assert.deepEqual(v.chips.map((c) => [c.label, c.count]), [["区域内", 2]]);
+  assert.equal(v.multi, false);
+  assert.deepEqual(v.rows.map((r) => r.states), [[], []]);
+});
+
+test("unknown: boundary-only reasons -> 境界付近 counts; pending -> 判定保留; reasons not on a row are on the card", () => {
+  const edge = flood({ status: "unknown", reasons: ["zone_boundary_contact", "service_region_boundary"], searched_sources: ["s1"],
+    sources: [S(1, { boundary_contacts: [{}], service_region_relation: "boundary" })] });
+  assert.equal(edge.state, "edge");
+  assert.deepEqual(edge.chips.map((c) => [c.label, c.count]), [["境界付近", 1]]);
+  assert.deepEqual(edge.reasons, []);                            // both explained on the row
+  assert.match(edge.rows[0].reason, /境界線上の区域が1件あります。想定区域の境界線上にあります/);
+  const hold = flood({ status: "unknown", reasons: ["pending_geometry_zone", "service_region_boundary"], searched_sources: ["s1", "s2"],
+    sources: [S(1, { service_region_relation: "boundary" }), S(2, { unknowns: Array(9).fill({}), service_region_relation: "boundary" })] });
+  assert.equal(hold.state, "hold");
+  assert.deepEqual(hold.chips.map((c) => [c.label, c.count]), [["境界付近", 1], ["判定保留", 1]]);
+  assert.match(hold.rows[1].reason, /判定保留の区域が9件あります。.*対象地域の境界付近/);
+  // a region boundary no source shows (SR-8): the API's state stays on the header, its reason on the card
+  const sr8 = flood({ status: "unknown", reasons: ["service_region_boundary"], searched_sources: ["s1"], sources: [S(1)] });
+  assert.deepEqual(sr8.chips.map((c) => [c.label, c.count]), [["境界付近", null], ["区域外", 1]]);
+  assert.deepEqual(sr8.reasons.map((r) => r.text), ["登録データの対象地域の境界付近です（隣接する地域を検索していない可能性があります）。"]);
+});
+
+test("no sources list: no counts, a single hazard chip", () => {
+  for (const [over, label] of [[{ status: "unknown", reasons: ["zone_boundary_contact"] }, "境界付近"],
+                               [{ status: "unknown", reasons: ["pending_geometry_zone"] }, "判定保留"],
+                               [{ status: "available", results: [{ source: src(1), original_class: { label: "a" } }] }, "区域内"],
+                               [{ status: "not_available" }, "利用できません"],
+                               [{ status: "error", error: { code: "timeout", message: "m" } }, "取得失敗"]]) {
+    assert.deepEqual(flood(over).chips, [{ state: V.hazardState(sec(over)), label, count: null }], label);
+  }
+  const bad = hz(base({ hazards: { ...base().hazards, flood: { status: "weird" } } }), "flood");
+  assert.deepEqual(bad.chips.map((c) => c.label), ["取得失敗"]);
+  assert.match(bad.reasons[0].text, /形式/);
+  assert.equal(V.screenView(base({ hazards: { ...base().hazards, flood: { status: "weird" } } })).sectionErrors, 1);
+});
+
+test("results are split by source without changing their order or number; no representative value", () => {
+  const results = [["s2", "x2"], ["s1", "x1"], ["s2", "y2"], ["s9", "z9"], ["s1", "y1"]].map(([id, label]) =>
+    ({ source: { ...src(Number(id.slice(1))), source_id: id }, original_class: { label } }));
+  const v = flood({ status: "available", results, searched_sources: ["s1", "s2"],
+    sources: [S(1, { zones: [{}, {}] }), S(2, { zones: [{}, {}] })] });
+  assert.deepEqual(v.rows.map((r) => r.zones.map((z) => z.value)), [["x1", "y1"], ["x2", "y2"], ["z9"]]);   // listed sources first
+  assert.equal(v.rows.flatMap((r) => r.zones).length, results.length);
+  assert.ok(!JSON.stringify(v).match(/最大|代表|最も/));
+});
+
+test("notes: the same sentence from several fields once; different sentences all kept", () => {
+  assert.deepEqual(V.uniqueNotes([{ text: "A文です。B文です。" }, { text: "B文です。" }, { text: "C文です。" }, { text: "" }, { text: null }])
+    .map((n) => n.text), ["A文です。B文です。", "C文です。"]);
+  const v = flood({ status: "no_match", results: [], searched_sources: ["s1"], sources: [S(1)],
+    notice: "検索したデータの区域に含まれませんでした。安全であることを意味しません。",
+    scope_notice: "登録されている浸水想定区域に該当しませんでした。浸水しないことを意味しません。",
+    data_use_notice: "公式データの利用条件は確認中です。" });
+  assert.equal(v.notes.length, 2);
+  assert.ok(!v.notes.some((n) => n.text.includes("利用条件")));   // data use: in the source's citation and the footer
+  assert.ok(v.details[0].cite.includes("公式データの利用条件は確認中です。"));
+  const doc = base({ hazards: { ...base().hazards, flood: sec({ status: "no_match", results: [], searched_sources: ["s1"], sources: [S(1)],
+    data_use_notice: "公式データの利用条件は確認中です。" }), tsunami: sec({ status: "no_match", results: [], searched_sources: ["s1"],
+    sources: [S(1)], data_use_notice: "公式データの利用条件は確認中です。" }) } });
+  assert.deepEqual(V.screenView(doc).footNotes, ["公式情報の提示です。", "公式データの利用条件は確認中です。"]);
 });

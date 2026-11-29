@@ -1,16 +1,19 @@
 /*
- * HereRisk UI (Phase UI-1): the result screen. Manual requests only (a button press): current position
+ * HereRisk UI (Phase UI-2): the result screen. Manual requests only (a button press): current position
  * (browser Geolocation, asked only on that press) or typed coordinates -> GET /api/v1/location on the same
- * origin (the UI server relays it to the Location API). Every text from the API is inserted with
- * textContent (never as HTML). A newer request makes older answers obsolete: they are dropped, never shown.
+ * origin (the UI server relays it to the Location API). The DOM is built with createElement(NS) and
+ * textContent only (never as HTML, no inline style: CSP default-src 'self'). A newer request makes older
+ * answers obsolete: they are dropped, never shown. Folded parts are never remembered: every answer starts closed.
  */
 (function () {
   "use strict";
   const V = window.HereRiskView;
   const $ = (id) => document.getElementById(id);
+  const SVG = "http://www.w3.org/2000/svg";
   let seq = 0;                // the newest request; an answer of an older one is ignored
   let controller = null;      // aborts the previous fetch
-  let last = null;            // last coordinates sent (for 再取得)
+  let last = null;            // last coordinates sent (for 再取得): {lat, lon, origin}
+  let busy = null;            // the button showing 取得中…
 
   function el(tag, cls, text) {
     const e = document.createElement(tag);
@@ -19,135 +22,217 @@
     return e;
   }
 
+  function chip(state, label, count, small) {
+    const text = count == null ? label : `${label} ${count}`;
+    const c = el("span", `hr-chip ${state}${small ? " sm" : ""}`, text);
+    if (count != null) c.setAttribute("aria-label", `${label}：公式データ${count}件`);
+    return c;
+  }
+
+  function icon(id) {
+    const svg = document.createElementNS(SVG, "svg");
+    svg.setAttribute("class", "hr-hz-icon");
+    svg.setAttribute("viewBox", "0 0 24 24");
+    svg.setAttribute("aria-hidden", "true");
+    svg.setAttribute("focusable", "false");
+    const use = document.createElementNS(SVG, "use");
+    use.setAttribute("href", "#" + id);
+    svg.append(use);
+    return svg;
+  }
+
+  function folded(summaryText, body, cls, openText) {
+    const d = el("details", cls || "hr-more");
+    const s = el("summary", null, summaryText);
+    d.append(s, body);
+    if (openText) d.addEventListener("toggle", () => { s.textContent = d.open ? openText : summaryText; });
+    return d;
+  }
+
+  function kvList(pairs) {
+    const dl = el("dl", "hr-kv");
+    for (const [k, v] of pairs) dl.append(el("dt", null, k), el("dd", null, v));
+    return dl;
+  }
+
+  function cite(lines) {
+    const c = el("div", "hr-cite");
+    for (const line of lines) c.append(el("div", null, line));
+    return c;
+  }
+
+  function setBusy(btn) {
+    if (busy && busy !== btn) { busy.textContent = busy.dataset.label; busy.disabled = false; }
+    busy = btn || null;
+    if (busy) {
+      if (!busy.dataset.label) busy.dataset.label = busy.textContent;
+      busy.textContent = "取得中…";
+      busy.disabled = true;
+    }
+  }
+
   function setState(kind, message) {
     // initial / locating / fetching / done / api_failed / position_failed
     const box = $("state");
     box.dataset.state = kind;
+    box.className = "hr-banner " + (kind === "api_failed" || kind === "position_failed" ? "err" : "info");
     box.textContent = message || "";
     box.hidden = !message;
+    if (kind !== "locating" && kind !== "fetching") setBusy(null);
     $("refresh").disabled = !last || kind === "locating" || kind === "fetching";
   }
 
   function clearResult() {
-    $("result").replaceChildren();
-    $("result").hidden = true;
+    for (const id of ["banners", "place", "hazards"]) { $(id).replaceChildren(); $(id).hidden = true; }
+    $("foot-notes").replaceChildren();
   }
 
-  function badge(text, cls) {
-    return el("span", "badge " + (cls || ""), text);
-  }
-
-  function renderPlace(view) {
-    const card = el("section", "card place");
-    card.append(el("h2", null, "現在地の情報"));
+  function renderPlace(view, origin) {
+    const card = el("section", "hr-card hr-loc");
+    card.setAttribute("aria-label", "地点の情報");
     const a = view.address;
-    const addr = el("div", "row");
-    addr.append(el("div", "label", "推定住所"));
-    const av = el("div", "value");
-    if (a) {
-      av.append(el("div", "main", a.title));
-      if (a.status === "available" && a.estimated) av.append(badge("推定（付近）", "muted"));
-      if (a.synthetic) av.append(badge("合成データ", "synthetic"));
-      for (const line of a.lines) av.append(el("div", "sub", line));
-      if (a.notice) av.append(el("div", "note", a.notice));
-      if (a.source) av.append(el("div", "source", "出典: " + a.source));
-    } else {
-      av.append(el("div", "main", "住所の情報がありません"));
+    const label = el("div", "hr-loc-label", `${origin === "current" ? "現在地" : "指定地点"}（推定住所）`);
+    if (a && a.tag) label.append(el("span", "hr-tag", a.tag));
+    if (a && a.chip) label.append(chip(a.chip, V.STATE_LABELS[a.chip], null, true));
+    if (a && a.synthetic) label.append(el("span", "hr-tag", "合成データ"));
+    card.append(label);
+    card.append(el("div", a && !a.muted ? "hr-addr" : "hr-addr muted", a ? a.title : "住所の情報がありません"));
+    if (a && a.candidates.length) {
+      const c = el("div", "hr-cands");
+      for (const name of a.candidates) c.append(chip("cand", name, null, true));
+      card.append(c);
     }
-    addr.append(av);
+    if (a) for (const n of a.notes) card.append(el("p", "hr-note tight", n));
+
+    const meta = el("div", "hr-loc-meta");
     const e = view.elevation;
-    const elev = el("div", "row");
-    elev.append(el("div", "label", "標高"));
-    const ev = el("div", "value");
-    if (e) {
-      ev.append(el("div", "main", e.title));
-      if (e.synthetic) ev.append(badge("合成データ", "synthetic"));
-      for (const line of e.lines) ev.append(el("div", "sub", line));
-      if (e.notice) ev.append(el("div", "note", e.notice));
-      if (e.source) ev.append(el("div", "source", "出典: " + e.source));
-    } else {
-      ev.append(el("div", "main", "取得できませんでした"));
+    const elev = el("div");
+    elev.append(el("span", "hr-k", "標高"));
+    elev.append(el("span", e && e.obtained ? "hr-v" : e && e.failed ? "hr-v err" : "hr-v muted", e ? e.title : "取得できませんでした"));
+    if (e && e.message) elev.append(el("span", "hr-v-note", e.message));
+    if (e && e.synthetic) elev.append(el("span", "hr-tag", "合成データ"));
+    const pos = el("div");
+    pos.append(el("span", "hr-k", "緯度・経度"), el("span", "hr-v mono", last ? `${last.lat}, ${last.lon}` : ""));
+    meta.append(elev, pos);
+    card.append(meta);
+    const time = V.formatTime(view.evaluatedAt);
+    if (time) card.append(el("div", "hr-time", "取得 " + time));
+
+    const kv = a ? [...a.kv] : [];
+    if (e && e.notice) kv.push(["標高について", e.notice]);
+    const lines = [];
+    if (a && a.source) lines.push("出典：" + a.source);
+    if (e && e.source) lines.push("標高の出典：" + e.source);
+    if (kv.length || lines.length) {
+      const body = el("div", "hr-more-body");
+      if (kv.length) body.append(kvList(kv));
+      if (lines.length) body.append(cite(lines));
+      card.append(folded("住所推定の方式・出典", body));
     }
-    elev.append(ev);
-    const pos = el("div", "row");
-    pos.append(el("div", "label", "緯度・経度"));
-    const loc = view.location || {};
-    pos.append(el("div", "value mono", `${loc.lat}, ${loc.lon}`));
-    const time = el("div", "row");
-    time.append(el("div", "label", "取得時刻"));
-    time.append(el("div", "value", V.formatTime(view.evaluatedAt) || "—"));
-    card.append(addr, elev, pos, time);
     return card;
   }
 
   function renderHazard(h) {
-    const card = el("article", "card hazard tone-" + h.tone);
-    const head = el("div", "hazard-head");
-    head.append(el("h3", null, h.name), el("span", "status tone-" + h.tone, h.label));
-    if (h.synthetic) head.append(badge("合成データ", "synthetic"));
+    const card = el("section", `hr-card hr-hz ${h.hz}${h.compact ? " compact" : ""}`);
+    card.dataset.kind = h.kind;
+    card.dataset.state = h.state;
+    const head = el("div", "hr-hz-head");
+    const title = el("h3", "hr-hz-name");
+    title.append(icon(h.icon), document.createTextNode(h.name));
+    head.append(title);
+    for (const c of h.chips) head.append(chip(c.state, c.label, c.count, false));
+    if (h.synthetic) head.append(el("span", "hr-tag", "合成データ"));
     card.append(head);
-    for (const d of h.details) card.append(el("p", "detail", d));
-    if (h.results.length) {
-      const list = el("ul", "results");
-      h.results.forEach((r, i) => {                       // one item per result: nothing merged
-        const li = el("li", "result");
-        li.append(el("div", "result-no", `結果 ${i + 1}`));
-        if (r.classLabel) li.append(el("div", "class", "原典の分類: " + r.classLabel + (r.classCode ? `（コード ${r.classCode}）` : "")));
-        for (const d of r.details) li.append(el("div", "sub", d));
-        if (r.source) li.append(el("div", "source", "出典: " + r.source));
-        list.append(li);
-      });
-      card.append(list);
-    }
-    if (h.searched && h.searched.length) {
-      card.append(el("div", "sub", "検索したデータ: " + h.searched.join(" / ")));
-    }
-    if (h.sources.length) {
-      const list = el("ul", "sources");
-      for (const s of h.sources) {
-        const li = el("li");
-        const parts = [s.text];
-        if (s.relation) parts.push(s.relation);
-        const counts = [];
-        if (s.zones) counts.push(`区域 ${s.zones}`);
-        if (s.boundaryContacts) counts.push(`境界線上 ${s.boundaryContacts}`);
-        if (s.unknowns) counts.push(`判定保留の区域 ${s.unknowns}`);
-        if (counts.length) parts.push("このソースの該当: " + counts.join("・"));
-        li.append(el("div", null, parts.filter(Boolean).join(" — ")));
-        if (s.attribution) li.append(el("div", "source", s.attribution));
-        list.append(li);
+
+    if (h.rows.length) {
+      const ul = el("ul", "hr-srcs");
+      for (const r of h.rows) {
+        const li = el("li", "hr-src");
+        if (r.states.length) {
+          const top = el("div", "hr-src-top");
+          const chips = el("span", "hr-src-chips");
+          for (const st of r.states) chips.append(chip(st, V.STATE_LABELS[st], null, true));
+          top.append(el("span", "hr-src-name", r.name), chips);
+          li.append(top);
+        } else {
+          li.append(el("span", "hr-src-name", r.name));
+        }
+        if (r.sub) li.append(el("div", "hr-zone-sub hr-src-sub", r.sub));
+        for (const z of r.zones) {
+          const zone = el("div", "hr-zone");
+          if (z.sub) zone.append(el("div", "hr-zone-sub", z.sub));
+          zone.append(el("div", "hr-val", z.value));
+          li.append(zone);
+        }
+        if (r.plain) { const zone = el("div", "hr-zone"); zone.append(el("div", "hr-val plain", r.plain)); li.append(zone); }
+        if (r.reason) li.append(el("div", "hr-reason", r.reason));
+        ul.append(li);
       }
-      card.append(el("div", "label small", "ソースごとの結果"), list);
+      card.append(ul);
     }
-    if (h.notice) card.append(el("p", "note", h.notice));
-    for (const c of h.cautions) card.append(el("p", "note", c));
+    // the reasons of one kind in one box (as the reference); every sentence kept
+    for (const err of [false, true]) {
+      const texts = h.reasons.filter((r) => r.err === err).map((r) => r.text);
+      if (texts.length) card.append(el("div", err ? "hr-reason err" : "hr-reason", texts.join("")));
+    }
+    if (h.summaryNote) card.append(el("p", "hr-note", h.summaryNote));
+    for (const n of h.notes) card.append(el("p", n.strong ? "hr-note strong" : "hr-note", n.text));
+    if (h.retry) {
+      const row = el("div", "hr-row-actions");
+      const b = el("button", "hr-btn hr-btn-sm", `${h.name}を再取得`);
+      b.type = "button";
+      b.addEventListener("click", (ev) => onRefresh(ev.currentTarget));
+      row.append(b);
+      card.append(row);
+    }
+    if (h.details.length) {
+      const body = el("div", "hr-more-body");
+      for (const d of h.details) {
+        const box = el("div", "hr-detail");
+        box.append(el("h4", null, d.heading));
+        if (d.kv.length) box.append(kvList(d.kv));
+        if (d.cite.length) box.append(folded("出典・データ情報", cite(d.cite), "hr-more nested"));
+        body.append(box);
+      }
+      card.append(folded("詳細・出典を見る", body, "hr-more", "詳細・出典を閉じる"));
+    }
     return card;
   }
 
-  function render(view) {
-    const out = $("result");
-    out.replaceChildren();
+  function render(view, origin) {
+    const banners = $("banners");
     if (view.sample || view.anySynthetic) {
-      out.append(el("div", "banner synthetic", view.sample
+      banners.append(el("div", "hr-banner sample", view.sample
         ? "合成データ（画面確認用）です。実在の地点の情報ではありません。"
         : "合成データを含みます（「合成データ」の表示がある項目）。"));
     }
-    if (view.sectionErrors) out.append(el("div", "banner warn", `${view.sectionErrors}件の項目を取得できませんでした（各カードに表示）。`));
-    out.append(renderPlace(view));
-    const hz = el("section", "hazards");
-    hz.append(el("h2", null, "公式の想定区域との関係"));
+    if (view.sectionErrors) {
+      const b = el("div", "hr-banner err hr-banner-row");
+      const again = el("button", "hr-btn hr-btn-sm", "すべて再取得");
+      again.type = "button";
+      again.addEventListener("click", (ev) => onRefresh(ev.currentTarget));
+      b.append(el("span", null, `${view.sectionErrors}件の項目を取得できませんでした（各カードに表示）。`), again);
+      banners.append(b);
+    }
+    banners.hidden = !banners.childElementCount;
+    $("place").append(renderPlace(view, origin));
+    $("place").hidden = false;
+    const hz = $("hazards");
+    const sec = el("div", "hr-sec first");
+    sec.append(el("h2", null, "公式の想定区域との関係"), el("p", null, "公式データごとの結果を、原典の表記のまま並べています。"));
+    hz.append(sec);
     for (const h of view.hazards) hz.append(renderHazard(h));
-    out.append(hz);
-    if (view.notice) out.append(el("p", "service-notice", view.notice));
-    out.hidden = false;
+    hz.hidden = false;
+    for (const n of view.footNotes) $("foot-notes").append(el("span", null, n));
   }
 
-  async function requestLocation(latText, lonText) {
+  async function requestLocation(latText, lonText, origin, button) {
     const mine = ++seq;
     if (controller) controller.abort();
     controller = new AbortController();
-    last = { lat: latText, lon: lonText };
+    last = { lat: latText, lon: lonText, origin: origin === "current" ? "current" : "typed" };
     clearResult();
+    setBusy(button || null);
     setState("fetching", "Location APIに問い合わせています…");
     let status, body;
     try {
@@ -166,19 +251,26 @@
     if (problem) { setState("api_failed", problem); return; }
     const view = V.screenView(body);
     if (!view.ok) { setState("api_failed", view.problem); return; }
-    render(view);
+    render(view, last.origin);
     setState("done", "");
+  }
+
+  function openCoordinates() {
+    $("coord-box").open = true;
+    $("lat").focus();
   }
 
   function onCoords(ev) {
     ev.preventDefault();
     const lat = $("lat").value, lon = $("lon").value;
     if (!V.validCoordinateText(lat, lon)) {
+      ++seq;
+      if (controller) controller.abort();
       clearResult();
       setState("api_failed", "緯度は -90〜90、経度は -180〜180 の十進数（小数は15桁まで、空白なし）で入力してください。");
       return;
     }
-    requestLocation(lat, lon);
+    requestLocation(lat, lon, "typed", $("coords-submit"));
   }
 
   function onLocate() {
@@ -187,31 +279,34 @@
     clearResult();
     if (!("geolocation" in navigator)) {
       setState("position_failed", "このブラウザでは位置情報を利用できません。緯度・経度を入力してください。");
+      openCoordinates();
       return;
     }
+    setBusy($("locate"));
     setState("locating", "現在地を取得しています…");
     navigator.geolocation.getCurrentPosition((pos) => {
       if (mine !== seq) return;
       const lat = V.coordinateText(pos.coords.latitude), lon = V.coordinateText(pos.coords.longitude);
-      if (lat === null || lon === null) { setState("position_failed", V.geolocationProblem(2)); return; }
+      if (lat === null || lon === null) { setState("position_failed", V.geolocationProblem(2)); openCoordinates(); return; }
       $("lat").value = lat;
       $("lon").value = lon;
-      requestLocation(lat, lon);
+      requestLocation(lat, lon, "current", $("locate"));
     }, (err) => {
       if (mine !== seq) return;
       setState("position_failed", V.geolocationProblem(err && err.code));
+      openCoordinates();
     }, { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 });
   }
 
-  function onRefresh() {
-    if (last) requestLocation(last.lat, last.lon);
+  function onRefresh(button) {
+    if (last) requestLocation(last.lat, last.lon, last.origin, button instanceof HTMLElement ? button : $("refresh"));
   }
 
   document.addEventListener("DOMContentLoaded", () => {
     $("locate").addEventListener("click", onLocate);
     $("coords").addEventListener("submit", onCoords);
-    $("refresh").addEventListener("click", onRefresh);
-    setState("initial", "「現在地を取得」を押すか、緯度・経度を入力してください。");
+    $("refresh").addEventListener("click", () => onRefresh($("refresh")));
+    setState("initial", "「現在地を取得」を押すか、「緯度・経度で指定」から地点を入力してください。");
   });
   window.HereRiskApp = { requestLocation };          // for the browser checks (tests/ui)
 })();

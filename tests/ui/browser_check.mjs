@@ -1,8 +1,9 @@
-// Phase UI-1 browser checks of the result screen: headless Chrome driven over the DevTools protocol (no extra
-// package), phone-sized viewport. Test only.
-//   node tests/ui/browser_check.mjs [--out DIR] [--chrome PATH]
+// Phase UI-1 / UI-2 browser checks of the result screen: headless Chrome driven over the DevTools protocol (no
+// extra package), at a phone width (390 px) and a desktop width (1280 px). Test only.
+//   node tests/ui/browser_check.mjs [--out DIR] [--chrome PATH] [--real-api http://127.0.0.1:PORT]
 // Starts: the Location API skeleton in sample mode, a fake Location API (tests/ui/fake_location_api.py), and
-// three UI servers (to the sample API, to the fake one, to a port where nothing listens). Exit 1 on a failure.
+// UI servers (to the sample API, to the fake one, to a port where nothing listens; with --real-api also one to
+// an already running real Location API, for screenshots only). Exit 1 on a failure.
 import { spawn } from "node:child_process";
 import { mkdtempSync, readFileSync, writeFileSync, existsSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -12,12 +13,15 @@ const args = process.argv.slice(2);
 const opt = (k, d) => { const i = args.indexOf(k); return i >= 0 ? args[i + 1] : d; };
 const OUT = resolve(opt("--out", join(tmpdir(), "hererisk-ui-check")));
 const CHROME = opt("--chrome", "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome");
+const REAL = opt("--real-api", null);
 const PY = process.env.PYTHON || resolve(".venv/bin/python");
 const ENV = { ...process.env, PYTHONPATH: resolve("src"), PYTHONDONTWRITEBYTECODE: "1" };
 mkdirSync(OUT, { recursive: true });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const port0 = 20000 + Math.floor(Math.random() * 20000);
-const P = { sample: port0, fake: port0 + 1, ui1: port0 + 2, ui2: port0 + 3, ui3: port0 + 4, dead: port0 + 5 };
+const P = { sample: port0, fake: port0 + 1, ui1: port0 + 2, ui2: port0 + 3, ui3: port0 + 4, dead: port0 + 5, ui4: port0 + 6 };
+const PHONE = { width: 390, height: 844, deviceScaleFactor: 2, mobile: true };
+const DESKTOP = { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false };
 const procs = [];
 const results = [];
 function check(name, ok, detail = "") { results.push({ name, ok: !!ok, detail }); console.log(`${ok ? "ok  " : "FAIL"} ${name}${detail ? " — " + detail : ""}`); }
@@ -30,6 +34,7 @@ async function waitHttp(port) {
 
 // --- a minimal DevTools client ---------------------------------------------------------------------------
 let ws, nextId = 0; const pending = new Map();
+const consoleErrors = [];
 function send(method, params = {}, sessionId) {
   const id = ++nextId;
   ws.send(JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) }));
@@ -45,14 +50,26 @@ async function launchChrome() {
   const [port, path] = readFileSync(f, "utf8").trim().split("\n");
   ws = new WebSocket(`ws://127.0.0.1:${port}${path}`);
   await new Promise((r) => (ws.onopen = r));
-  ws.onmessage = (e) => { const m = JSON.parse(e.data); if (m.id && pending.has(m.id)) { const { res, rej } = pending.get(m.id); pending.delete(m.id); m.error ? rej(new Error(m.error.message)) : res(m.result); } };
+  ws.onmessage = (e) => {
+    const m = JSON.parse(e.data);
+    if (m.id && pending.has(m.id)) { const { res, rej } = pending.get(m.id); pending.delete(m.id); m.error ? rej(new Error(m.error.message)) : res(m.result); return; }
+    // CSP reports and script errors (the page must cause none; a failed fetch to a stopped API is expected)
+    if (m.method === "Log.entryAdded") {
+      const t = m.params.entry.text || "";
+      if (/Content Security Policy|Refused to/i.test(t) || (m.params.entry.level === "error" && !/Failed to load resource|ERR_CONNECTION/.test(t))) consoleErrors.push(t);
+    }
+    if (m.method === "Runtime.exceptionThrown") consoleErrors.push(m.params.exceptionDetails.text);
+  };
 }
-async function newPage() {
+async function newPage(metrics = PHONE) {
   const { targetId } = await send("Target.createTarget", { url: "about:blank" });
   const { sessionId } = await send("Target.attachToTarget", { targetId, flatten: true });
   await send("Page.enable", {}, sessionId);
   await send("Runtime.enable", {}, sessionId);
-  await send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 2, mobile: true }, sessionId);
+  await send("Log.enable", {}, sessionId);
+  await send("Page.addScriptToEvaluateOnNewDocument", { source:
+    "window.__csp=[];document.addEventListener('securitypolicyviolation',e=>window.__csp.push(e.violatedDirective+' '+e.blockedURI));" }, sessionId);
+  await send("Emulation.setDeviceMetricsOverride", metrics, sessionId);
   return sessionId;
 }
 async function evaluate(s, expr) {
@@ -65,7 +82,7 @@ async function open(s, port) {
   for (let i = 0; i < 100; i++) { if (await evaluate(s, "document.readyState === 'complete' && !!window.HereRiskApp")) return; await sleep(50); }
   throw new Error("page did not load");
 }
-async function settled(s, timeout = 8000) {
+async function settled(s, timeout = 15000) {
   const t0 = Date.now();
   while (Date.now() - t0 < timeout) {
     const st = await evaluate(s, "document.getElementById('state').dataset.state");
@@ -74,17 +91,36 @@ async function settled(s, timeout = 8000) {
   }
   return "timeout";
 }
-async function shot(s, name) {
+async function shot(s, name, width) {
   const m = await send("Page.getLayoutMetrics", {}, s);
   const h = Math.ceil(m.cssContentSize.height);
   const r = await send("Page.captureScreenshot", { format: "png", captureBeyondViewport: true,
-    clip: { x: 0, y: 0, width: 390, height: Math.max(h, 844), scale: 1 } }, s);
+    clip: { x: 0, y: 0, width, height: Math.max(h, 600), scale: 1 } }, s);
   writeFileSync(join(OUT, name), Buffer.from(r.data, "base64"));
 }
-const text = (s) => evaluate(s, "document.getElementById('result').innerText");
+const RESULT_TEXT = "['banners','place','hazards','foot-notes'].map(id=>document.getElementById(id).innerText).join('\\n')";
+const text = (s) => evaluate(s, RESULT_TEXT);
+const cardText = (s, kind) => evaluate(s, `document.querySelector('.hr-hz[data-kind=${kind}]').innerText`);
+const chips = (s, kind) => evaluate(s, `[...document.querySelectorAll('.hr-hz[data-kind=${kind}] .hr-hz-head .hr-chip')].map(c=>c.className.replace('hr-chip ','')+':'+c.textContent)`);
 const stateText = (s) => evaluate(s, "document.getElementById('state').textContent");
-const submit = (s, lat, lon) => evaluate(s, `(()=>{document.getElementById('lat').value=${JSON.stringify(lat)};` +
-  `document.getElementById('lon').value=${JSON.stringify(lon)};document.querySelector('#coords button').click();})()`);
+const noResult = (s) => evaluate(s, "document.getElementById('place').hidden && document.getElementById('hazards').hidden");
+const ask = async (s, lat, lon) => { await evaluate(s, `window.HereRiskApp.requestLocation(${JSON.stringify(lat)},${JSON.stringify(lon)},'typed')`); return settled(s); };
+const submit = (s, lat, lon) => evaluate(s, `(()=>{document.getElementById('coord-box').open=true;document.getElementById('lat').value=${JSON.stringify(lat)};` +
+  `document.getElementById('lon').value=${JSON.stringify(lon)};document.getElementById('coords-submit').click();})()`);
+const noHScroll = (s) => evaluate(s, "document.documentElement.scrollWidth <= window.innerWidth");
+const allClosed = (s) => evaluate(s, "[...document.querySelectorAll('#place details, #hazards details')].every(d=>!d.open)");
+async function layout(s) {
+  return evaluate(s, `(()=>{const r=(q)=>document.querySelector(q).getBoundingClientRect();
+    const m=r('.hr-col-main .hr-ops'),h=r('#hazards .hr-hz'),p=r('#place .hr-loc'),f=r('#foot'),w=r('.hr-wrap');
+    return {twoCols: h.left >= m.right && h.top < p.bottom, footAfterHazards: f.top >= h.bottom,
+            hazardsBelowPlace: h.top >= p.bottom, wrap: Math.round(w.width), wrapLeft: Math.round(w.left)};})()`);
+}
+async function pressKey(s, key, code, vk) {
+  await send("Page.bringToFront", {}, s);
+  const text = key === "Enter" ? "\r" : key;
+  await send("Input.dispatchKeyEvent", { type: "keyDown", key, code, text, unmodifiedText: text, windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk }, s);
+  await send("Input.dispatchKeyEvent", { type: "keyUp", key, code, windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk }, s);
+}
 
 async function main() {
   start(PY, ["-m", "hererisk.location.server", "--port", String(P.sample), "--sample-data"]);
@@ -92,7 +128,8 @@ async function main() {
   start(PY, ["-m", "hererisk.ui.server", "--port", String(P.ui1), "--location-api", `http://127.0.0.1:${P.sample}`]);
   start(PY, ["-m", "hererisk.ui.server", "--port", String(P.ui2), "--location-api", `http://127.0.0.1:${P.fake}`]);
   start(PY, ["-m", "hererisk.ui.server", "--port", String(P.ui3), "--location-api", `http://127.0.0.1:${P.dead}`]);
-  for (const p of [P.ui1, P.ui2, P.ui3]) await waitHttp(p);
+  if (REAL) start(PY, ["-m", "hererisk.ui.server", "--port", String(P.ui4), "--location-api", REAL]);
+  for (const p of [P.ui1, P.ui2, P.ui3, ...(REAL ? [P.ui4] : [])]) await waitHttp(p);
   await waitHttp(P.sample).catch(() => {});
   await launchChrome();
   const origin1 = `http://127.0.0.1:${P.ui1}`;
@@ -101,19 +138,29 @@ async function main() {
   let s = await newPage();
   await open(s, P.ui1);
   check("initial state", (await evaluate(s, "document.getElementById('state').dataset.state")) === "initial" &&
-    (await evaluate(s, "document.getElementById('result').hidden")) && (await evaluate(s, "document.getElementById('refresh').disabled")));
-  await shot(s, "01-initial.png");
+    (await noResult(s)) && (await evaluate(s, "document.getElementById('refresh').disabled")) &&
+    !(await evaluate(s, "document.getElementById('coord-box').open")));
+  await shot(s, "01-initial-390.png", 390);
 
   // 1. typed coordinates -> the sample API (synthetic everywhere)
   await submit(s, "35.681236", "139.767125");
   check("typed coordinates: shown", (await settled(s)) === "done");
   let t = await text(s);
   check("sample: synthetic banner", t.includes("合成データ（画面確認用）"));
-  check("hazard order and labels", /洪水[\s\S]*区域内[\s\S]*津波[\s\S]*区域外[\s\S]*高潮[\s\S]*判定保留[\s\S]*土砂災害[\s\S]*情報を利用できません/.test(t));
-  check("no_match keeps the API notice (not safe)", t.includes("安全であることを意味しません"));
-  check("coordinates echoed unrounded", t.includes("35.681236, 139.767125"));
+  check("hazard order and states", JSON.stringify(await evaluate(s, "[...document.querySelectorAll('.hr-hz')].map(c=>c.dataset.kind+':'+c.dataset.state)")) ===
+    JSON.stringify(["flood:in", "tsunami:out", "storm_surge:hold", "landslide:na"]));
+  check("typed coordinates labelled 指定地点", t.includes("指定地点（推定住所）"));
+  check("no_match keeps the API notice (not safe), emphasised", await evaluate(s,
+    "[...document.querySelectorAll('.hr-hz[data-kind=tsunami] .hr-note.strong')].some(n=>n.textContent.includes('安全であることを意味しません'))"));
+  check("coordinates shown as typed", t.includes("35.681236, 139.767125"));
   check("refresh enabled after a result", !(await evaluate(s, "document.getElementById('refresh').disabled")));
-  await shot(s, "02-sample-result.png");
+  check("icons from the sprite (use href)", (await evaluate(s, "[...document.querySelectorAll('.hr-hz-icon use')].map(u=>u.getAttribute('href')).join()")) ===
+    "#icon-flood,#icon-tsunami,#icon-surge,#icon-land");
+  await shot(s, "10-synthetic-390.png", 390);
+  await send("Emulation.setDeviceMetricsOverride", DESKTOP, s);
+  await sleep(150);
+  await shot(s, "10-synthetic-1280.png", 1280);
+  await send("Emulation.setDeviceMetricsOverride", PHONE, s);
 
   // 2. current position (granted, overridden) and denied
   await send("Browser.grantPermissions", { origin: origin1, permissions: ["geolocation"] });
@@ -123,64 +170,146 @@ async function main() {
   t = await text(s);
   // the browser's own doubles, printed as JavaScript prints them (139.76712512345678 is the double 139.7671251234568)
   check("position sent without rounding", t.includes(`${35.68123612345678}, ${139.76712512345678}`), t.match(/[\d.]+, [\d.]+/)?.[0]);
+  check("current position labelled 現在地", t.includes("現在地（推定住所）"));
+  check("button label restored after the answer", (await evaluate(s, "document.getElementById('locate').textContent")) === "現在地を取得" &&
+    !(await evaluate(s, "document.getElementById('locate').disabled")));
   await send("Browser.setPermission", { permission: { name: "geolocation" }, setting: "denied", origin: origin1 });
-  await evaluate(s, "document.getElementById('locate').click()");
+  await evaluate(s, "document.getElementById('coord-box').open=false; document.getElementById('locate').click()");
   check("position denied: own message, no result", (await settled(s)) === "position_failed" &&
-    (await stateText(s)).includes("許可されていません") && (await evaluate(s, "document.getElementById('result').hidden")));
-  await shot(s, "03-position-denied.png");
+    (await stateText(s)).includes("許可されていません") && (await noResult(s)));
+  check("position denied: coordinates opened, focus in the latitude field",
+    await evaluate(s, "document.getElementById('coord-box').open && document.activeElement && document.activeElement.id === 'lat'"));
+  await shot(s, "03-position-denied-390.png", 390);
 
   // 3. invalid input: refused before the request; the API's 422 when sent anyway
   await submit(s, "91", "0");
   check("invalid input refused in the page", (await settled(s)) === "api_failed" && (await stateText(s)).includes("-90〜90"));
-  await evaluate(s, "window.HereRiskApp.requestLocation('91','0')");
+  await evaluate(s, "window.HereRiskApp.requestLocation('91','0','typed')");
   check("HTTP 422: the API's message", (await settled(s)) === "api_failed" && (await stateText(s)).includes("十進数で指定してください"));
 
-  // 4. the fake API: XSS, several sources, section failures, elevation 0 / negative, answer order
-  s = await newPage();
-  await open(s, P.ui2);
-  await evaluate(s, "window.HereRiskApp.requestLocation('1','0')");
-  await settled(s);
-  t = await text(s);
-  const imgs = await evaluate(s, "document.querySelectorAll('#result img, #result script').length");
-  const xss = await evaluate(s, "window.__xss === undefined");
-  check("XSS: payload shown as text, never run", imgs === 0 && xss && t.includes("<img src=x onerror="), `elements ${imgs}`);
-  await evaluate(s, "window.HereRiskApp.requestLocation('4','139.8')");
-  await settled(s);
-  const n = await evaluate(s, "document.querySelectorAll('.hazard')[0].querySelectorAll('li.result').length");
-  t = await text(s);
-  check("several results kept apart (3 flood results)", n === 3 && t.includes("隅田川") && t.includes("荒川") && t.includes("中川"));
-  check("tsunami result with the source caution", t.includes("5m以上 ～ 10m未満") && t.includes("大きい場合があります"));
-  check("per-source counts, not merged", t.includes("このソースの該当: 区域 2・判定保留の区域 1"));
-  await shot(s, "04-several-sources.png");
-  await evaluate(s, "window.HereRiskApp.requestLocation('5','139')");
-  await settled(s);
-  t = await text(s);
-  check("section failures shown per card", t.includes("2件の項目を取得できませんでした") && t.includes("取得失敗") &&
-    t.includes("住所を取得できませんでした") && t.includes("取得できませんでした"));
-  check("unknown with its reasons", t.includes("判定保留") && t.includes("境界線上"));
-  await shot(s, "05-section-failures.png");
-  await evaluate(s, "window.HereRiskApp.requestLocation('6','139')"); await settled(s);
-  check("elevation 0 m", (await text(s)).includes("0 m"));
-  await evaluate(s, "window.HereRiskApp.requestLocation('7','139')"); await settled(s);
-  check("elevation negative", (await text(s)).includes("-2.5 m"));
-  await evaluate(s, "window.HereRiskApp.requestLocation('2','0'); window.HereRiskApp.requestLocation('3','0'); true");
-  await sleep(2500);
-  t = await text(s);
-  check("an older answer never replaces a newer one", t.includes("新しい応答") && !t.includes("古い応答"));
+  // 4. the fake API: reference screens A-E, XSS, elevation, answer order -- at both widths
+  for (const [metrics, w] of [[PHONE, 390], [DESKTOP, 1280]]) {
+    s = await newPage(metrics);
+    await open(s, P.ui2);
+    // A: normal result
+    await ask(s, "8", "139.767125");
+    check(`[${w}] A: flood chips 区域内 2`, JSON.stringify(await chips(s, "flood")) === JSON.stringify(["in:区域内 2"]));
+    check(`[${w}] A: tsunami chips 区域外 1`, JSON.stringify(await chips(s, "tsunami")) === JSON.stringify(["out:区域外 1"]));
+    let f = await cardText(s, "flood");
+    check(`[${w}] A: classes visible with the details closed`, (await allClosed(s)) && f.includes("隅田川 · 想定最大規模") &&
+      f.includes("0.5m以上3.0m未満") && f.includes("荒川 · 想定最大規模") && f.includes("3.0m以上5.0m未満"));
+    check(`[${w}] A: the citation stays folded`, !f.includes("「国土数値情報"));
+    const ts = await cardText(s, "tsunami");
+    check(`[${w}] A: tsunami caution once`, ts.split("実際の津波はこの津波浸水想定よりも大きい場合があります。").length === 2);
+    check(`[${w}] A: data use notice in the footer, not on the cards`,
+      (await evaluate(s, "document.getElementById('foot-notes').innerText")).includes("利用条件は確認中") && !f.includes("利用条件は確認中"));
+    check(`[${w}] A: storm surge / landslide compact`, (await evaluate(s, "document.querySelectorAll('.hr-hz.compact').length")) === 2);
+    check(`[${w}] A: no horizontal scroll`, await noHScroll(s));
+    const lay = await layout(s);
+    if (w === 1280) check(`[${w}] two columns, centred (max 1040)`, lay.twoCols && lay.wrap <= 1040 && lay.wrapLeft > 0, JSON.stringify(lay));
+    else check(`[${w}] one column; the footer after the hazard cards`, !lay.twoCols && lay.hazardsBelowPlace && lay.footAfterHazards, JSON.stringify(lay));
+    await shot(s, `20-ref-A-${w}.png`, w);
+
+    // E: details opened with the keyboard (outer, then nested), summary text switches, closes again
+    await evaluate(s, "document.querySelector('.hr-hz[data-kind=flood] > details.hr-more > summary').focus()");
+    await pressKey(s, "Enter", "Enter", 13);
+    await sleep(50);
+    const opened = await evaluate(s, "(()=>{const d=document.querySelector('.hr-hz[data-kind=flood] > details.hr-more');return d.open && d.querySelector('summary').textContent})()");
+    check(`[${w}] E: 詳細・出典 opens with Enter; summary becomes 閉じる`, opened === "詳細・出典を閉じる", String(opened));
+    await evaluate(s, "document.querySelector('.hr-hz[data-kind=flood] details.nested > summary').focus()");
+    await pressKey(s, " ", "Space", 32);
+    await sleep(50);
+    f = await cardText(s, "flood");
+    check(`[${w}] E: 出典・データ情報 opens with Space`, (await evaluate(s, "document.querySelector('.hr-hz[data-kind=flood] details.nested').open")) &&
+      f.includes("「国土数値情報（洪水浸水想定区域データ）」") && f.includes("想定最大規模（maximum）") && f.includes("（コード 2）") && f.includes("区域 1件"));
+    await shot(s, `24-ref-E-${w}.png`, w);
+    await evaluate(s, "document.querySelector('.hr-hz[data-kind=flood] > details.hr-more > summary').focus()");
+    await pressKey(s, "Enter", "Enter", 13);
+    await sleep(50);
+    check(`[${w}] E: closes with Enter`, !(await evaluate(s, "document.querySelector('.hr-hz[data-kind=flood] > details.hr-more').open")));
+
+    // B: several states (sources with zones and pending zones)
+    await evaluate(s, "document.querySelector('.hr-hz[data-kind=flood] > details.hr-more').open = true");
+    await ask(s, "4", "139.8");
+    check(`[${w}] B: flood chips 区域内 2 / 判定保留 1`, JSON.stringify(await chips(s, "flood")) === JSON.stringify(["in:区域内 2", "hold:判定保留 1"]));
+    f = await cardText(s, "flood");
+    check(`[${w}] B: 3 zones kept apart`, (await evaluate(s, "document.querySelectorAll('.hr-hz[data-kind=flood] .hr-val:not(.plain)').length")) === 3 &&
+      f.includes("隅田川") && f.includes("荒川") && f.includes("中川"));
+    check(`[${w}] B: small chips per source and the pending reason`,
+      (await evaluate(s, "document.querySelectorAll('.hr-hz[data-kind=flood] .hr-src-chips .hr-chip').length")) === 3 && f.includes("判定保留の区域が1件あります。"));
+    const tb = await cardText(s, "tsunami");
+    check(`[${w}] B: tsunami result with the source caution`, tb.includes("5m以上 ～ 10m未満") && tb.includes("大きい場合があります"));
+    check(`[${w}] B: every fold closed again on a new answer`, await allClosed(s));
+    await shot(s, `21-ref-B-${w}.png`, w);
+
+    // C: boundary / pending
+    await ask(s, "9", "139.573312");
+    t = await text(s);
+    check(`[${w}] C: address on a municipality boundary with candidates`, t.includes("市区町村の境界付近のため、住所を特定できません") &&
+      t.includes("候補：東京都狛江市") && t.includes("候補：神奈川県川崎市多摩区"));
+    check(`[${w}] C: flood chips 境界付近 1 / 判定保留 1`, JSON.stringify(await chips(s, "flood")) === JSON.stringify(["edge:境界付近 1", "hold:判定保留 1"]));
+    check(`[${w}] C: tsunami chip 境界付近 1`, JSON.stringify(await chips(s, "tsunami")) === JSON.stringify(["edge:境界付近 1"]));
+    f = await cardText(s, "flood");
+    check(`[${w}] C: reasons visible`, f.includes("判定保留の区域が9件あります。") && f.includes("対象地域の境界付近"));
+    await shot(s, `22-ref-C-${w}.png`, w);
+
+    // D: section failures
+    await ask(s, "5", "139");
+    t = await text(s);
+    check(`[${w}] D: section failures per card, with the count banner`, t.includes("2件の項目を取得できませんでした") &&
+      t.includes("住所を取得できませんでした") && JSON.stringify(await chips(s, "flood")) === JSON.stringify(["err:取得失敗"]) &&
+      (await cardText(s, "flood")).includes("情報の取得が時間内に終わりませんでした。"));
+    check(`[${w}] D: tsunami 境界付近 from boundary-only reasons`, JSON.stringify(await chips(s, "tsunami")) === JSON.stringify(["edge:境界付近"]) &&
+      (await cardText(s, "tsunami")).includes("境界線上"));
+    check(`[${w}] D: retry buttons`, (await evaluate(s, "[...document.querySelectorAll('#banners button, #hazards .hr-row-actions button')].map(b=>b.textContent).join()")) ===
+      "すべて再取得,洪水を再取得");
+    check(`[${w}] D: no horizontal scroll`, await noHScroll(s));
+    await shot(s, `23-ref-D-${w}.png`, w);
+    await evaluate(s, "document.querySelector('#banners button').click()");
+    check(`[${w}] D: すべて再取得 asks again`, (await settled(s)) === "done" && (await text(s)).includes("2件の項目を取得できませんでした"));
+
+    if (w === 390) {
+      await ask(s, "1", "0");
+      t = await text(s);
+      const imgs = await evaluate(s, "document.querySelectorAll('#banners img, #place img, #hazards img, #place script, #hazards script').length");
+      const xss = await evaluate(s, "window.__xss === undefined");
+      check("XSS: payload shown as text, never run", imgs === 0 && xss && t.includes("<img src=x onerror="), `elements ${imgs}`);
+      await ask(s, "6", "139");
+      check("elevation 0 m", (await text(s)).includes("0 m"));
+      await ask(s, "7", "139");
+      check("elevation negative", (await text(s)).includes("-2.5 m"));
+      await evaluate(s, "window.HereRiskApp.requestLocation('2','0','typed'); window.HereRiskApp.requestLocation('3','0','typed'); true");
+      await sleep(2500);
+      t = await text(s);
+      check("an older answer never replaces a newer one", t.includes("新しい応答") && !t.includes("古い応答"));
+    }
+    check(`[${w}] no CSP violation on the page`, (await evaluate(s, "window.__csp.length")) === 0, await evaluate(s, "window.__csp.join(' | ')"));
+  }
 
   // 5. the Location API is down
   s = await newPage();
   await open(s, P.ui3);
   await submit(s, "35.6", "139.7");
-  check("API unreachable", (await settled(s)) === "api_failed" && (await stateText(s)).includes("接続できませんでした") &&
-    (await evaluate(s, "document.getElementById('result').hidden")));
-  await shot(s, "06-api-down.png");
+  check("API unreachable: banner only", (await settled(s)) === "api_failed" && (await stateText(s)).includes("接続できませんでした") && (await noResult(s)));
+  check("API unreachable: button label restored", (await evaluate(s, "document.getElementById('coords-submit').textContent")) === "この地点で調べる");
+  await shot(s, "06-api-down-390.png", 390);
 
-  // 6. desktop width: centred, not stretched
-  await send("Emulation.setDeviceMetricsOverride", { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false }, s);
-  const w = await evaluate(s, "document.querySelector('main').getBoundingClientRect().width");
-  check("desktop: centred column", w <= 560, `main width ${w}`);
+  // 6. a real Location API (screenshots for the owner's review; the same points as UI-1)
+  if (REAL) {
+    for (const [name, lat, lon] of [["30-real-tokyo-station", "35.681236", "139.767125"], ["31-real-komae-kawasaki-border", "35.623307", "139.573312"]]) {
+      for (const [metrics, w] of [[PHONE, 390], [DESKTOP, 1280]]) {
+        s = await newPage(metrics);
+        await open(s, P.ui4);
+        const st = await ask(s, lat, lon);
+        check(`real ${name} [${w}] shown`, st === "done", st);
+        check(`real ${name} [${w}] no horizontal scroll`, await noHScroll(s));
+        await shot(s, `${name}-${w}.png`, w);
+        writeFileSync(join(OUT, `${name}-${w}.txt`), await text(s));
+      }
+    }
+  }
 
+  check("no console error or CSP report in any page", consoleErrors.length === 0, consoleErrors.slice(0, 5).join(" | "));
   writeFileSync(join(OUT, "results.json"), JSON.stringify(results, null, 1));
   console.log(`screenshots: ${OUT}`);
 }

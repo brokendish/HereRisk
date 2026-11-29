@@ -1,0 +1,560 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>HereRisk UI-2 参照HTML（例示データ）</title>
+<link rel="stylesheet" href="./hererisk.css">
+<style>
+body{margin:0;background:#E9E8E3;font-family:system-ui,sans-serif}
+.ref-head{padding:24px;font-size:14px;color:#333}
+.ref-grid{display:flex;flex-wrap:wrap;gap:32px;padding:0 24px 40px;align-items:flex-start}
+.ref-title{font-size:14px;margin:0 0 8px;color:#333}
+.ref-phone{width:390px;border-radius:16px;overflow:hidden}
+.ref-desktop{padding:0 24px 40px}
+</style>
+</head>
+<body>
+<div class="ref-head"><b>HereRisk Phase UI-2 結果画面 参照HTML</b>（デザイン確認用の例示データ。実装の雛形ではなく見た目と構造の参照用。inline style は実装時にクラスへ移すこと）</div>
+<div class="ref-grid">
+<section class="ref-screen"><h2 class="ref-title">A 通常結果（スマホ幅 390px）</h2>
+<div class="hr-page ref-phone">
+<div class="hr-wrap">
+<header class="hr-header">
+<span class="hr-logo">HereRisk</span>
+<button class="hr-btn hr-btn-sm" type="button">再取得</button>
+</header>
+<section class="hr-card hr-ops">
+<button class="hr-btn hr-btn-primary" type="button">現在地を取得</button>
+<div class="hr-ops-sub">
+<details class="hr-coord"><summary>緯度・経度で指定</summary></details>
+<span>手動取得</span>
+</div>
+</section>
+<div class="hr-banner sample">デザイン確認用の例示データです。実在の地点の情報ではありません。</div>
+<section class="hr-card hr-loc">
+<div class="hr-loc-label">現在地（推定住所）<span class="hr-tag">推定・付近</span></div>
+<div class="hr-addr">東京都千代田区丸の内一丁目付近</div>
+<div class="hr-loc-meta">
+<div><span class="hr-k">標高</span><span class="hr-v">3.2 m</span></div>
+<div><span class="hr-k">緯度・経度</span><span class="hr-v mono">35.681236, 139.767125</span></div>
+</div>
+<div class="hr-time">取得 2026/11/29 18:28</div>
+<details class="hr-more"><summary>住所推定の方式・出典</summary></details>
+</section>
+<div class="hr-sec">
+<h2>公式の想定区域との関係</h2>
+<p>公式データごとの結果を、原典の表記のまま並べています。</p>
+</div>
+<section class="hr-card hr-hz hz-flood">
+<div class="hr-hz-head">
+<h3 class="hr-hz-name"><svg class="hr-hz-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4.5 11L12 5l7.5 6"></path><path d="M6.5 9.5V14"></path><path d="M17.5 9.5V14"></path><path d="M3 18c1.5 0 1.5-1 3-1s1.5 1 3 1 1.5-1 3-1 1.5 1 3 1 1.5-1 3-1 1.5 1 3 1"></path></svg>洪水</h3>
+<span class="hr-chip in">区域内 2</span>
+</div>
+<ul class="hr-srcs">
+<li class="hr-src">
+<span class="hr-src-name">東京都</span>
+<div class="hr-zone"><div class="hr-zone-sub">隅田川 · 想定最大規模</div><div class="hr-val">0.5m以上3.0m未満</div></div>
+</li>
+<li class="hr-src">
+<span class="hr-src-name">国土交通省 関東地方整備局</span>
+<div class="hr-zone"><div class="hr-zone-sub">荒川 · 想定最大規模</div><div class="hr-val">3.0m以上5.0m未満</div></div>
+</li>
+</ul>
+<p class="hr-note">対象河川や作成主体が異なるため、結果が複数あります。どちらも公式データの記載です。</p>
+<details class="hr-more"><summary>詳細・出典を見る</summary></details>
+</section>
+<section class="hr-card hr-hz hz-tsunami">
+<div class="hr-hz-head">
+<h3 class="hr-hz-name"><svg class="hr-hz-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 18c3 0 4.5-2 5.5-5 1.2-3.6 3.6-6 7-6 2.4 0 4 1.4 4 3.4 0 1.6-1.2 2.6-2.6 2.6-1.2 0-2-.8-2-2"></path><path d="M3 21h18"></path></svg>津波</h3>
+<span class="hr-chip out">区域外</span>
+</div>
+<ul class="hr-srcs">
+<li class="hr-src">
+<span class="hr-src-name">東京都 津波浸水想定（2023）</span>
+<div class="hr-zone"><div class="hr-val" style="font-size: 15px; font-weight: 500">検索した区域に含まれませんでした</div></div>
+</li>
+</ul>
+<p class="hr-note strong">安全であることは意味しません。原典は想定を行った範囲を示していません。</p>
+<p class="hr-note">実際の津波はこの津波浸水想定よりも大きい場合があります。</p>
+<details class="hr-more"><summary>詳細・出典を見る</summary></details>
+</section>
+<section class="hr-card hr-hz compact hz-surge">
+<div class="hr-hz-head"><h3 class="hr-hz-name"><svg class="hr-hz-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v7.5"></path><path d="M8.8 6.2L12 3l3.2 3.2"></path><path d="M3 15c1.5 0 1.5-1 3-1s1.5 1 3 1 1.5-1 3-1 1.5 1 3 1 1.5-1 3-1 1.5 1 3 1"></path><path d="M3 19.5c1.5 0 1.5-1 3-1s1.5 1 3 1 1.5-1 3-1 1.5 1 3 1 1.5-1 3-1 1.5 1 3 1"></path></svg>高潮</h3><span class="hr-chip na">利用できません</span></div>
+<p class="hr-note">このデータはまだ利用できません。安全・危険のどちらも示しません。</p>
+</section>
+<section class="hr-card hr-hz compact hz-land">
+<div class="hr-hz-head"><h3 class="hr-hz-name"><svg class="hr-hz-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5c4 1 6.5 4 8.5 8s5 6 9.5 7"></path><circle cx="8" cy="16.5" r="2"></circle><circle cx="13.2" cy="19" r="1.4"></circle><path d="M3 21h18"></path></svg>土砂災害</h3><span class="hr-chip na">利用できません</span></div>
+<p class="hr-note">このデータはまだ利用できません。安全・危険のどちらも示しません。</p>
+</section>
+<p class="hr-foot">公式情報の提示です。HereRiskは安全・危険を判定しません。最新の避難情報は自治体の発表を確認してください。<br>公式データの利用条件は確認中です。ローカルでの検証に限ります（一般公開の承認はありません）。</p>
+</div>
+</div>
+</section>
+<section class="ref-screen"><h2 class="ref-title">B 複数状態（スマホ幅 390px）</h2>
+<div class="hr-page ref-phone">
+<div class="hr-wrap">
+<header class="hr-header">
+<span class="hr-logo">HereRisk</span>
+<button class="hr-btn hr-btn-sm" type="button">再取得</button>
+</header>
+<section class="hr-card hr-ops">
+<button class="hr-btn hr-btn-primary" type="button">現在地を取得</button>
+<div class="hr-ops-sub">
+<details class="hr-coord"><summary>緯度・経度で指定</summary></details>
+<span>手動取得</span>
+</div>
+</section>
+<div class="hr-banner sample">デザイン確認用の例示データです。実在の地点の情報ではありません。</div>
+<section class="hr-card hr-loc">
+<div class="hr-loc-label">指定地点（推定住所）<span class="hr-tag">推定・付近</span></div>
+<div class="hr-addr">テスト県テスト市本町一丁目付近</div>
+<div class="hr-loc-meta">
+<div><span class="hr-k">標高</span><span class="hr-v">4.1 m</span></div>
+<div><span class="hr-k">緯度・経度</span><span class="hr-v mono">35.700000, 139.800000</span></div>
+</div>
+<div class="hr-time">取得 2026/11/29 19:00</div>
+<details class="hr-more"><summary>住所推定の方式・出典</summary></details>
+</section>
+<div class="hr-sec">
+<h2>公式の想定区域との関係</h2>
+<p>公式データごとの結果を、原典の表記のまま並べています。</p>
+</div>
+<section class="hr-card hr-hz hz-flood">
+<div class="hr-hz-head">
+<h3 class="hr-hz-name"><svg class="hr-hz-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4.5 11L12 5l7.5 6"></path><path d="M6.5 9.5V14"></path><path d="M17.5 9.5V14"></path><path d="M3 18c1.5 0 1.5-1 3-1s1.5 1 3 1 1.5-1 3-1 1.5 1 3 1 1.5-1 3-1 1.5 1 3 1"></path></svg>洪水</h3>
+<span class="hr-chip in">区域内 2</span>
+<span class="hr-chip hold">判定保留 1</span>
+</div>
+<ul class="hr-srcs">
+<li class="hr-src">
+<div class="hr-src-top"><span class="hr-src-name">東京都</span><span class="hr-src-chips"><span class="hr-chip in sm">区域内</span></span></div>
+<div class="hr-zone"><div class="hr-zone-sub">隅田川 · 想定最大規模</div><div class="hr-val">3.0m以上5.0m未満</div></div>
+</li>
+<li class="hr-src">
+<div class="hr-src-top"><span class="hr-src-name">国土交通省 関東地方整備局</span><span class="hr-src-chips"><span class="hr-chip in sm">区域内</span><span class="hr-chip hold sm">判定保留</span></span></div>
+<div class="hr-zone"><div class="hr-zone-sub">荒川 · 想定最大規模</div><div class="hr-val">0.5m以上3.0m未満</div></div>
+<div class="hr-zone"><div class="hr-zone-sub">中川 · 想定最大規模</div><div class="hr-val">5.0m以上10.0m未満</div></div>
+<div class="hr-reason">判定保留の区域が1件あります。形状を確認できない区域が含まれ、内外を判定できません。</div>
+</li>
+</ul>
+<p class="hr-note">対象河川や作成主体が異なるため、結果が複数あります。どれも公式データの記載です。</p>
+<details class="hr-more"><summary>詳細・出典を見る</summary></details>
+</section>
+<section class="hr-card hr-hz hz-tsunami">
+<div class="hr-hz-head">
+<h3 class="hr-hz-name"><svg class="hr-hz-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 18c3 0 4.5-2 5.5-5 1.2-3.6 3.6-6 7-6 2.4 0 4 1.4 4 3.4 0 1.6-1.2 2.6-2.6 2.6-1.2 0-2-.8-2-2"></path><path d="M3 21h18"></path></svg>津波</h3>
+<span class="hr-chip in">区域内 1</span>
+</div>
+<ul class="hr-srcs">
+<li class="hr-src">
+<span class="hr-src-name">東京都</span>
+<div class="hr-zone"><div class="hr-zone-sub">津波浸水想定（2025）</div><div class="hr-val">5m以上 〜 10m未満</div></div>
+</li>
+</ul>
+<p class="hr-note">実際の津波はこの津波浸水想定よりも大きい場合があります。</p>
+<details class="hr-more"><summary>詳細・出典を見る</summary></details>
+</section>
+<section class="hr-card hr-hz compact hz-surge">
+<div class="hr-hz-head"><h3 class="hr-hz-name"><svg class="hr-hz-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v7.5"></path><path d="M8.8 6.2L12 3l3.2 3.2"></path><path d="M3 15c1.5 0 1.5-1 3-1s1.5 1 3 1 1.5-1 3-1 1.5 1 3 1 1.5-1 3-1 1.5 1 3 1"></path><path d="M3 19.5c1.5 0 1.5-1 3-1s1.5 1 3 1 1.5-1 3-1 1.5 1 3 1 1.5-1 3-1 1.5 1 3 1"></path></svg>高潮</h3><span class="hr-chip na">利用できません</span></div>
+<p class="hr-note">このデータはまだ利用できません。安全・危険のどちらも示しません。</p>
+</section>
+<section class="hr-card hr-hz compact hz-land">
+<div class="hr-hz-head"><h3 class="hr-hz-name"><svg class="hr-hz-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5c4 1 6.5 4 8.5 8s5 6 9.5 7"></path><circle cx="8" cy="16.5" r="2"></circle><circle cx="13.2" cy="19" r="1.4"></circle><path d="M3 21h18"></path></svg>土砂災害</h3><span class="hr-chip na">利用できません</span></div>
+<p class="hr-note">このデータはまだ利用できません。安全・危険のどちらも示しません。</p>
+</section>
+<p class="hr-foot">公式情報の提示です。HereRiskは安全・危険を判定しません。最新の避難情報は自治体の発表を確認してください。<br>公式データの利用条件は確認中です。ローカルでの検証に限ります（一般公開の承認はありません）。</p>
+</div>
+</div>
+</section>
+<section class="ref-screen"><h2 class="ref-title">C 判定保留・境界付近（スマホ幅 390px）</h2>
+<div class="hr-page ref-phone">
+<div class="hr-wrap">
+<header class="hr-header">
+<span class="hr-logo">HereRisk</span>
+<button class="hr-btn hr-btn-sm" type="button">再取得</button>
+</header>
+<section class="hr-card hr-ops">
+<button class="hr-btn hr-btn-primary" type="button">現在地を取得</button>
+<div class="hr-ops-sub">
+<details class="hr-coord"><summary>緯度・経度で指定</summary></details>
+<span>手動取得</span>
+</div>
+</section>
+<div class="hr-banner sample">デザイン確認用の例示データです。実在の地点の情報ではありません。</div>
+<section class="hr-card hr-loc">
+<div class="hr-loc-label">指定地点（推定住所）<span class="hr-chip hold sm">判定保留</span></div>
+<div class="hr-addr muted">市区町村の境界付近のため、住所を特定できません</div>
+<div class="hr-cands"><span class="hr-chip cand sm">候補：東京都狛江市</span><span class="hr-chip cand sm">候補：神奈川県川崎市多摩区</span></div>
+<div class="hr-loc-meta">
+<div><span class="hr-k">標高</span><span class="hr-v">23.1 m</span></div>
+<div><span class="hr-k">緯度・経度</span><span class="hr-v mono">35.623307, 139.573312</span></div>
+</div>
+<div class="hr-time">取得 2026/11/29 18:28</div>
+<details class="hr-more"><summary>住所推定の方式・出典</summary></details>
+</section>
+<div class="hr-sec">
+<h2>公式の想定区域との関係</h2>
+<p>公式データごとの結果を、原典の表記のまま並べています。</p>
+</div>
+<section class="hr-card hr-hz hz-flood">
+<div class="hr-hz-head">
+<h3 class="hr-hz-name"><svg class="hr-hz-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4.5 11L12 5l7.5 6"></path><path d="M6.5 9.5V14"></path><path d="M17.5 9.5V14"></path><path d="M3 18c1.5 0 1.5-1 3-1s1.5 1 3 1 1.5-1 3-1 1.5 1 3 1 1.5-1 3-1 1.5 1 3 1"></path></svg>洪水</h3>
+<span class="hr-chip edge">境界付近 1</span>
+<span class="hr-chip hold">判定保留 1</span>
+</div>
+<ul class="hr-srcs">
+<li class="hr-src">
+<div class="hr-src-top"><span class="hr-src-name">東京都</span><span class="hr-src-chips"><span class="hr-chip edge sm">境界付近</span></span></div>
+<div class="hr-zone-sub" style="margin-top: 4px">想定最大規模</div>
+<div class="hr-reason">登録データの対象地域の境界付近です。隣接する地域を検索していない可能性があります。</div>
+</li>
+<li class="hr-src">
+<div class="hr-src-top"><span class="hr-src-name">国土交通省 関東地方整備局</span><span class="hr-src-chips"><span class="hr-chip hold sm">判定保留</span></span></div>
+<div class="hr-zone-sub" style="margin-top: 4px">想定最大規模</div>
+<div class="hr-reason">形状を確認できない区域（9件）が含まれ、内外を判定できません。対象地域の境界付近でもあります。</div>
+</li>
+</ul>
+<div class="hr-row-actions"><a class="hr-link" href="#">自治体のハザードマップで確認</a></div>
+<details class="hr-more"><summary>詳細・出典を見る</summary></details>
+</section>
+<section class="hr-card hr-hz hz-tsunami">
+<div class="hr-hz-head">
+<h3 class="hr-hz-name"><svg class="hr-hz-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 18c3 0 4.5-2 5.5-5 1.2-3.6 3.6-6 7-6 2.4 0 4 1.4 4 3.4 0 1.6-1.2 2.6-2.6 2.6-1.2 0-2-.8-2-2"></path><path d="M3 21h18"></path></svg>津波</h3>
+<span class="hr-chip edge">境界付近</span>
+</div>
+<ul class="hr-srcs">
+<li class="hr-src">
+<span class="hr-src-name">東京都 津波浸水想定（2023）</span>
+<div class="hr-reason">登録データの対象地域の境界付近です。隣接する地域を検索していない可能性があります。</div>
+</li>
+</ul>
+<p class="hr-note">実際の津波はこの津波浸水想定よりも大きい場合があります。</p>
+<details class="hr-more"><summary>詳細・出典を見る</summary></details>
+</section>
+<section class="hr-card hr-hz compact hz-surge">
+<div class="hr-hz-head"><h3 class="hr-hz-name"><svg class="hr-hz-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v7.5"></path><path d="M8.8 6.2L12 3l3.2 3.2"></path><path d="M3 15c1.5 0 1.5-1 3-1s1.5 1 3 1 1.5-1 3-1 1.5 1 3 1 1.5-1 3-1 1.5 1 3 1"></path><path d="M3 19.5c1.5 0 1.5-1 3-1s1.5 1 3 1 1.5-1 3-1 1.5 1 3 1 1.5-1 3-1 1.5 1 3 1"></path></svg>高潮</h3><span class="hr-chip na">利用できません</span></div>
+<p class="hr-note">このデータはまだ利用できません。安全・危険のどちらも示しません。</p>
+</section>
+<section class="hr-card hr-hz compact hz-land">
+<div class="hr-hz-head"><h3 class="hr-hz-name"><svg class="hr-hz-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5c4 1 6.5 4 8.5 8s5 6 9.5 7"></path><circle cx="8" cy="16.5" r="2"></circle><circle cx="13.2" cy="19" r="1.4"></circle><path d="M3 21h18"></path></svg>土砂災害</h3><span class="hr-chip na">利用できません</span></div>
+<p class="hr-note">このデータはまだ利用できません。安全・危険のどちらも示しません。</p>
+</section>
+<p class="hr-foot">「境界付近」は、APIの理由がすべて境界に関するものの場合だけ表示します。形状の問題を含む場合や理由が分からない場合は「判定保留」です。<br>公式情報の提示です。HereRiskは安全・危険を判定しません。</p>
+</div>
+</div>
+</section>
+<section class="ref-screen"><h2 class="ref-title">D 取得失敗（スマホ幅 390px）</h2>
+<div class="hr-page ref-phone">
+<div class="hr-wrap">
+<header class="hr-header">
+<span class="hr-logo">HereRisk</span>
+<button class="hr-btn hr-btn-sm" type="button">再取得</button>
+</header>
+<section class="hr-card hr-ops">
+<button class="hr-btn hr-btn-primary" type="button">現在地を取得</button>
+<div class="hr-ops-sub">
+<details class="hr-coord"><summary>緯度・経度で指定</summary></details>
+<span>手動取得</span>
+</div>
+</section>
+<div class="hr-banner sample">デザイン確認用の例示データです。実在の地点の情報ではありません。</div>
+<div class="hr-banner err" style="display: flex; justify-content: space-between; align-items: center; gap: 8px"><span>2件の項目を取得できませんでした（各カードに表示）。</span><button class="hr-btn hr-btn-sm" type="button">すべて再取得</button></div>
+<section class="hr-card hr-loc">
+<div class="hr-loc-label">現在地（推定住所）<span class="hr-chip err sm">取得失敗</span></div>
+<div class="hr-addr muted">住所を取得できませんでした</div>
+<p class="hr-note" style="margin-top: 2px">情報の取得処理に失敗しました。安全・危険のどちらも示しません。</p>
+<div class="hr-loc-meta">
+<div><span class="hr-k">標高</span><span class="hr-v">4.1 m</span></div>
+<div><span class="hr-k">緯度・経度</span><span class="hr-v mono">35.000000, 139.000000</span></div>
+</div>
+<div class="hr-time">取得 2026/11/29 19:00</div>
+</section>
+<div class="hr-sec">
+<h2>公式の想定区域との関係</h2>
+<p>公式データごとの結果を、原典の表記のまま並べています。</p>
+</div>
+<section class="hr-card hr-hz hz-flood">
+<div class="hr-hz-head">
+<h3 class="hr-hz-name"><svg class="hr-hz-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4.5 11L12 5l7.5 6"></path><path d="M6.5 9.5V14"></path><path d="M17.5 9.5V14"></path><path d="M3 18c1.5 0 1.5-1 3-1s1.5 1 3 1 1.5-1 3-1 1.5 1 3 1 1.5-1 3-1 1.5 1 3 1"></path></svg>洪水</h3>
+<span class="hr-chip err">取得失敗</span>
+</div>
+<div class="hr-reason err">情報の取得が時間内に終わりませんでした。</div>
+<p class="hr-note">情報を取得できませんでした。安全・危険のどちらも示しません。</p>
+<div class="hr-row-actions"><button class="hr-btn hr-btn-sm" type="button">洪水を再取得</button></div>
+</section>
+<section class="hr-card hr-hz hz-tsunami">
+<div class="hr-hz-head">
+<h3 class="hr-hz-name"><svg class="hr-hz-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 18c3 0 4.5-2 5.5-5 1.2-3.6 3.6-6 7-6 2.4 0 4 1.4 4 3.4 0 1.6-1.2 2.6-2.6 2.6-1.2 0-2-.8-2-2"></path><path d="M3 21h18"></path></svg>津波</h3>
+<span class="hr-chip edge">境界付近</span>
+</div>
+<ul class="hr-srcs">
+<li class="hr-src">
+<span class="hr-src-name">東京都 津波浸水想定（2023）</span>
+<div class="hr-reason">想定区域の境界線上にあります（区域内とは確定していません）。登録データの対象地域の境界付近でもあります。</div>
+</li>
+</ul>
+<p class="hr-note">実際の津波はこの津波浸水想定よりも大きい場合があります。</p>
+<details class="hr-more"><summary>詳細・出典を見る</summary></details>
+</section>
+<section class="hr-card hr-hz compact hz-surge">
+<div class="hr-hz-head"><h3 class="hr-hz-name"><svg class="hr-hz-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v7.5"></path><path d="M8.8 6.2L12 3l3.2 3.2"></path><path d="M3 15c1.5 0 1.5-1 3-1s1.5 1 3 1 1.5-1 3-1 1.5 1 3 1 1.5-1 3-1 1.5 1 3 1"></path><path d="M3 19.5c1.5 0 1.5-1 3-1s1.5 1 3 1 1.5-1 3-1 1.5 1 3 1 1.5-1 3-1 1.5 1 3 1"></path></svg>高潮</h3><span class="hr-chip na">利用できません</span></div>
+<p class="hr-note">このデータはまだ利用できません。安全・危険のどちらも示しません。</p>
+</section>
+<section class="hr-card hr-hz compact hz-land">
+<div class="hr-hz-head"><h3 class="hr-hz-name"><svg class="hr-hz-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5c4 1 6.5 4 8.5 8s5 6 9.5 7"></path><circle cx="8" cy="16.5" r="2"></circle><circle cx="13.2" cy="19" r="1.4"></circle><path d="M3 21h18"></path></svg>土砂災害</h3><span class="hr-chip na">利用できません</span></div>
+<p class="hr-note">このデータはまだ利用できません。安全・危険のどちらも示しません。</p>
+</section>
+<p class="hr-foot">公式情報の提示です。HereRiskは安全・危険を判定しません。最新の避難情報は自治体の発表を確認してください。</p>
+</div>
+</div>
+</section>
+<section class="ref-screen"><h2 class="ref-title">E 詳細展開（スマホ幅 390px）</h2>
+<div class="hr-page ref-phone">
+<div class="hr-wrap">
+<header class="hr-header">
+<span class="hr-logo">HereRisk</span>
+<button class="hr-btn hr-btn-sm" type="button">再取得</button>
+</header>
+<div class="hr-banner sample">デザイン確認用の例示データです。実在の地点の情報ではありません。</div>
+<section class="hr-card hr-loc">
+<div class="hr-loc-label">現在地（推定住所）<span class="hr-tag">推定・付近</span></div>
+<div class="hr-addr">東京都千代田区丸の内一丁目付近</div>
+<div class="hr-loc-meta">
+<div><span class="hr-k">標高</span><span class="hr-v">3.2 m</span></div>
+<div><span class="hr-k">緯度・経度</span><span class="hr-v mono">35.681236, 139.767125</span></div>
+</div>
+<details class="hr-more" open="">
+<summary>住所推定の方式・出典</summary>
+<div class="hr-more-body">
+<dl class="hr-kv">
+<dt>推定の方式</dt><dd>最寄りの代表点による推定です。正式な住所の確定ではありません。</dd>
+<dt>代表点との距離</dt><dd>約36.7m</dd>
+</dl>
+<div class="hr-cite">出典：国土交通省 大字・町丁目レベル位置参照情報（2025）</div>
+</div>
+</details>
+</section>
+<div class="hr-sec">
+<h2>公式の想定区域との関係</h2>
+<p>公式データごとの結果を、原典の表記のまま並べています。</p>
+</div>
+<section class="hr-card hr-hz hz-flood">
+<div class="hr-hz-head">
+<h3 class="hr-hz-name"><svg class="hr-hz-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4.5 11L12 5l7.5 6"></path><path d="M6.5 9.5V14"></path><path d="M17.5 9.5V14"></path><path d="M3 18c1.5 0 1.5-1 3-1s1.5 1 3 1 1.5-1 3-1 1.5 1 3 1 1.5-1 3-1 1.5 1 3 1"></path></svg>洪水</h3>
+<span class="hr-chip in">区域内 2</span>
+</div>
+<ul class="hr-srcs">
+<li class="hr-src">
+<span class="hr-src-name">東京都</span>
+<div class="hr-zone"><div class="hr-zone-sub">隅田川 · 想定最大規模</div><div class="hr-val">0.5m以上3.0m未満</div></div>
+</li>
+<li class="hr-src">
+<span class="hr-src-name">国土交通省 関東地方整備局</span>
+<div class="hr-zone"><div class="hr-zone-sub">荒川 · 想定最大規模</div><div class="hr-val">3.0m以上5.0m未満</div></div>
+</li>
+</ul>
+<p class="hr-note">対象河川や作成主体が異なるため、結果が複数あります。どちらも公式データの記載です。</p>
+<details class="hr-more" open="">
+<summary>詳細・出典を閉じる</summary>
+<div class="hr-more-body">
+<div class="hr-detail">
+<h4>東京都</h4>
+<dl class="hr-kv">
+<dt>河川（原典）</dt><dd>隅田川</dd>
+<dt>想定</dt><dd>想定最大規模（maximum）</dd>
+<dt>原典の分類</dt><dd>0.5m以上3.0m未満（コード 2）</dd>
+<dt>対象地域</dt><dd>対象地域内</dd>
+<dt>該当</dt><dd>区域 1件</dd>
+</dl>
+<details class="hr-more nested" open="">
+<summary>出典・データ情報</summary>
+<div class="hr-cite">東京都 洪水浸水想定区域（想定最大規模）東京都管理河川（2025）<br>「国土数値情報（洪水浸水想定区域データ）」（国土交通省）を加工して作成<br>公式データの利用条件は確認中です。ローカルでの検証に限ります（一般公開の承認はありません）。</div>
+</details>
+</div>
+<div class="hr-detail">
+<h4>国土交通省 関東地方整備局</h4>
+<dl class="hr-kv">
+<dt>河川（原典）</dt><dd>荒川</dd>
+<dt>想定</dt><dd>想定最大規模（maximum）</dd>
+<dt>原典の分類</dt><dd>3.0m以上5.0m未満（コード 3）</dd>
+<dt>対象地域</dt><dd>対象地域内</dd>
+<dt>該当</dt><dd>区域 1件</dd>
+</dl>
+<details class="hr-more nested">
+<summary>出典・データ情報</summary>
+</details>
+</div>
+</div>
+</details>
+</section>
+<section class="hr-card hr-hz hz-tsunami">
+<div class="hr-hz-head">
+<h3 class="hr-hz-name"><svg class="hr-hz-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 18c3 0 4.5-2 5.5-5 1.2-3.6 3.6-6 7-6 2.4 0 4 1.4 4 3.4 0 1.6-1.2 2.6-2.6 2.6-1.2 0-2-.8-2-2"></path><path d="M3 21h18"></path></svg>津波</h3>
+<span class="hr-chip out">区域外</span>
+</div>
+<ul class="hr-srcs">
+<li class="hr-src">
+<span class="hr-src-name">東京都 津波浸水想定（2023）</span>
+<div class="hr-zone"><div class="hr-val" style="font-size: 15px; font-weight: 500">検索した区域に含まれませんでした</div></div>
+</li>
+</ul>
+<p class="hr-note strong">安全であることは意味しません。原典は想定を行った範囲を示していません。</p>
+<p class="hr-note">実際の津波はこの津波浸水想定よりも大きい場合があります。</p>
+<details class="hr-more"><summary>詳細・出典を見る</summary></details>
+</section>
+<section class="hr-card hr-hz compact hz-surge">
+<div class="hr-hz-head"><h3 class="hr-hz-name"><svg class="hr-hz-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v7.5"></path><path d="M8.8 6.2L12 3l3.2 3.2"></path><path d="M3 15c1.5 0 1.5-1 3-1s1.5 1 3 1 1.5-1 3-1 1.5 1 3 1 1.5-1 3-1 1.5 1 3 1"></path><path d="M3 19.5c1.5 0 1.5-1 3-1s1.5 1 3 1 1.5-1 3-1 1.5 1 3 1 1.5-1 3-1 1.5 1 3 1"></path></svg>高潮</h3><span class="hr-chip na">利用できません</span></div>
+<p class="hr-note">このデータはまだ利用できません。安全・危険のどちらも示しません。</p>
+</section>
+<section class="hr-card hr-hz compact hz-land">
+<div class="hr-hz-head"><h3 class="hr-hz-name"><svg class="hr-hz-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5c4 1 6.5 4 8.5 8s5 6 9.5 7"></path><circle cx="8" cy="16.5" r="2"></circle><circle cx="13.2" cy="19" r="1.4"></circle><path d="M3 21h18"></path></svg>土砂災害</h3><span class="hr-chip na">利用できません</span></div>
+<p class="hr-note">このデータはまだ利用できません。安全・危険のどちらも示しません。</p>
+</section>
+<p class="hr-foot">公式情報の提示です。HereRiskは安全・危険を判定しません。最新の避難情報は自治体の発表を確認してください。</p>
+</div>
+</div>
+</section>
+</div>
+<div class="ref-desktop"><h2 class="ref-title">PC版（幅960px以上で2列。ウィンドウ幅を変えると切り替わる）</h2>
+<div class="hr-page" style="min-height: 100vh">
+<div class="hr-wrap hr-wide">
+<header class="hr-header">
+<span class="hr-logo">HereRisk<small>Know the risk where you are.</small></span>
+<button class="hr-btn hr-btn-sm" type="button">再取得</button>
+</header>
+<div class="hr-layout">
+<div class="hr-col">
+<section class="hr-card hr-ops">
+<button class="hr-btn hr-btn-primary" type="button">現在地を取得</button>
+<details class="hr-coord">
+<summary>緯度・経度で指定</summary>
+<div class="hr-coord-form">
+<label class="hr-field">緯度<input type="text" inputmode="decimal" value="35.681236"></label>
+<label class="hr-field">経度<input type="text" inputmode="decimal" value="139.767125"></label>
+<button class="hr-btn" type="button">この地点で調べる</button>
+</div>
+</details>
+</section>
+<div class="hr-banner sample">デザイン確認用の例示データです。実在の地点の情報ではありません。</div>
+<section class="hr-card hr-loc">
+<div class="hr-loc-label">現在地（推定住所）<span class="hr-tag">推定・付近</span></div>
+<div class="hr-addr">東京都千代田区丸の内一丁目付近</div>
+<div class="hr-loc-meta">
+<div><span class="hr-k">標高</span><span class="hr-v">3.2 m</span></div>
+<div><span class="hr-k">緯度・経度</span><span class="hr-v mono">35.681236, 139.767125</span></div>
+</div>
+<div class="hr-time">取得 2026/11/29 18:28</div>
+<details class="hr-more">
+<summary>住所推定の方式・出典</summary>
+<div class="hr-more-body">
+<dl class="hr-kv">
+<dt>推定の方式</dt><dd>最寄りの代表点による推定です。正式な住所の確定ではありません。</dd>
+<dt>代表点との距離</dt><dd>約36.7m</dd>
+</dl>
+<div class="hr-cite">出典：国土交通省 大字・町丁目レベル位置参照情報（2025）</div>
+</div>
+</details>
+</section>
+<p class="hr-foot" style="padding-bottom: 0">公式情報の提示です。HereRiskは安全・危険を判定しません。最新の避難情報は自治体の発表を確認してください。<br>公式データの利用条件は確認中です。ローカルでの検証に限ります（一般公開の承認はありません）。</p>
+</div>
+<div class="hr-col">
+<div class="hr-sec" style="margin-top: 0">
+<h2>公式の想定区域との関係</h2>
+<p>公式データごとの結果を、原典の表記のまま並べています。</p>
+</div>
+<section class="hr-card hr-hz hz-flood">
+<div class="hr-hz-head">
+<h3 class="hr-hz-name"><svg class="hr-hz-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4.5 11L12 5l7.5 6"></path><path d="M6.5 9.5V14"></path><path d="M17.5 9.5V14"></path><path d="M3 18c1.5 0 1.5-1 3-1s1.5 1 3 1 1.5-1 3-1 1.5 1 3 1 1.5-1 3-1 1.5 1 3 1"></path></svg>洪水</h3>
+<span class="hr-chip in">区域内 2</span>
+</div>
+<ul class="hr-srcs">
+<li class="hr-src">
+<span class="hr-src-name">東京都</span>
+<div class="hr-zone"><div class="hr-zone-sub">隅田川 · 想定最大規模</div><div class="hr-val">0.5m以上3.0m未満</div></div>
+</li>
+<li class="hr-src">
+<span class="hr-src-name">国土交通省 関東地方整備局</span>
+<div class="hr-zone"><div class="hr-zone-sub">荒川 · 想定最大規模</div><div class="hr-val">3.0m以上5.0m未満</div></div>
+</li>
+</ul>
+<p class="hr-note">対象河川や作成主体が異なるため、結果が複数あります。どちらも公式データの記載です。</p>
+<details class="hr-more">
+<summary>詳細・出典を見る</summary>
+<div class="hr-more-body">
+<div class="hr-detail">
+<h4>東京都</h4>
+<dl class="hr-kv">
+<dt>河川（原典）</dt><dd>隅田川</dd>
+<dt>想定</dt><dd>想定最大規模（maximum）</dd>
+<dt>原典の分類</dt><dd>0.5m以上3.0m未満（コード 2）</dd>
+<dt>対象地域</dt><dd>対象地域内</dd>
+<dt>該当</dt><dd>区域 1件</dd>
+</dl>
+<details class="hr-more nested">
+<summary>出典・データ情報</summary>
+<div class="hr-cite">東京都 洪水浸水想定区域（想定最大規模）東京都管理河川（2025）<br>「国土数値情報（洪水浸水想定区域データ）」（国土交通省）を加工して作成<br>公式データの利用条件は確認中です。ローカルでの検証に限ります（一般公開の承認はありません）。</div>
+</details>
+</div>
+<div class="hr-detail">
+<h4>国土交通省 関東地方整備局</h4>
+<dl class="hr-kv">
+<dt>河川（原典）</dt><dd>荒川</dd>
+<dt>想定</dt><dd>想定最大規模（maximum）</dd>
+<dt>原典の分類</dt><dd>3.0m以上5.0m未満（コード 3）</dd>
+<dt>対象地域</dt><dd>対象地域内</dd>
+<dt>該当</dt><dd>区域 1件</dd>
+</dl>
+<details class="hr-more nested">
+<summary>出典・データ情報</summary>
+<div class="hr-cite">国土交通省 関東地方整備局 洪水浸水想定区域（想定最大規模）関東地方整備局管理河川（2025）<br>「国土数値情報（洪水浸水想定区域データ）」（国土交通省）を加工して作成<br>公式データの利用条件は確認中です。ローカルでの検証に限ります（一般公開の承認はありません）。</div>
+</details>
+</div>
+</div>
+</details>
+</section>
+<section class="hr-card hr-hz hz-tsunami">
+<div class="hr-hz-head">
+<h3 class="hr-hz-name"><svg class="hr-hz-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 18c3 0 4.5-2 5.5-5 1.2-3.6 3.6-6 7-6 2.4 0 4 1.4 4 3.4 0 1.6-1.2 2.6-2.6 2.6-1.2 0-2-.8-2-2"></path><path d="M3 21h18"></path></svg>津波</h3>
+<span class="hr-chip out">区域外</span>
+</div>
+<ul class="hr-srcs">
+<li class="hr-src">
+<span class="hr-src-name">東京都 津波浸水想定（2023）</span>
+<div class="hr-zone"><div class="hr-val" style="font-size: 15px; font-weight: 500">検索した区域に含まれませんでした</div></div>
+</li>
+</ul>
+<p class="hr-note strong">安全であることは意味しません。原典は想定を行った範囲を示していません。</p>
+<p class="hr-note">実際の津波はこの津波浸水想定よりも大きい場合があります。</p>
+<details class="hr-more">
+<summary>詳細・出典を見る</summary>
+<div class="hr-more-body">
+<div class="hr-detail">
+<h4>東京都</h4>
+<dl class="hr-kv">
+<dt>検索結果</dt><dd>登録されている津波浸水想定の区域に該当しませんでした</dd>
+<dt>対象地域</dt><dd>対象地域内</dd>
+</dl>
+<details class="hr-more nested">
+<summary>出典・データ情報</summary>
+<div class="hr-cite">東京都 津波浸水想定（東京都）（2023）<br>「国土数値情報（津波浸水想定データ）」（国土交通省）を加工して作成<br>公式データの利用条件は確認中です。ローカルでの検証に限ります（一般公開の承認はありません）。</div>
+</details>
+</div>
+</div>
+</details>
+</section>
+<section class="hr-card hr-hz compact hz-surge">
+<div class="hr-hz-head"><h3 class="hr-hz-name"><svg class="hr-hz-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v7.5"></path><path d="M8.8 6.2L12 3l3.2 3.2"></path><path d="M3 15c1.5 0 1.5-1 3-1s1.5 1 3 1 1.5-1 3-1 1.5 1 3 1 1.5-1 3-1 1.5 1 3 1"></path><path d="M3 19.5c1.5 0 1.5-1 3-1s1.5 1 3 1 1.5-1 3-1 1.5 1 3 1 1.5-1 3-1 1.5 1 3 1"></path></svg>高潮</h3><span class="hr-chip na">利用できません</span></div>
+<p class="hr-note">このデータはまだ利用できません。安全・危険のどちらも示しません。</p>
+</section>
+<section class="hr-card hr-hz compact hz-land">
+<div class="hr-hz-head"><h3 class="hr-hz-name"><svg class="hr-hz-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5c4 1 6.5 4 8.5 8s5 6 9.5 7"></path><circle cx="8" cy="16.5" r="2"></circle><circle cx="13.2" cy="19" r="1.4"></circle><path d="M3 21h18"></path></svg>土砂災害</h3><span class="hr-chip na">利用できません</span></div>
+<p class="hr-note">このデータはまだ利用できません。安全・危険のどちらも示しません。</p>
+</section>
+</div>
+</div>
+</div>
+</div>
+</div>
+</body>
+</html>

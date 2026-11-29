@@ -1,9 +1,10 @@
 /*
- * HereRisk UI (Phase UI-1): the Location API JSON -> what the result screen shows. Pure functions: no DOM,
- * no network. Nothing here adds a fact the API did not return: a state label comes only from `status`
- * (and a more precise word only from a `reason` / `reasons` value the API defines); `no_match` is never
- * "safe"; a failure is never "outside"; every result and every source is kept as its own item.
- * Contract: docs/api/location-api-v0.1.md (location-v0.1), docs/ui/result-screen-v0.1.md.
+ * HereRisk UI (Phase UI-2): the Location API JSON -> what the result screen shows. Pure functions: no DOM,
+ * no network. Nothing here adds a fact the API did not return: a state comes only from `status`, `reasons`
+ * and the per-source lists (`zones` / `boundary_contacts` / `unknowns` / `service_region_relation` /
+ * `searched_sources`); `no_match` is never "safe"; a failure is never "outside"; every result and every
+ * source is kept as its own item (no representative value, no maximum, no comparison between sources).
+ * Contract: docs/api/location-api-v0.1.md (location-v0.1), docs/ui/result-screen-v0.2.md.
  */
 (function (root) {
   "use strict";
@@ -12,21 +13,18 @@
   // the API's input rule (src/hererisk/location/api.py): a plain decimal, at most 15 fraction digits
   const NUMBER = /^-?(?:0|[1-9][0-9]{0,2})(?:\.[0-9]{1,15})?$/;
 
+  // [API key, name, card colour class, icon symbol id]; the colour names the hazard type, never a severity
   const HAZARDS = [
-    ["flood", "洪水"],
-    ["tsunami", "津波"],
-    ["storm_surge", "高潮"],
-    ["landslide", "土砂災害"],
+    ["flood", "洪水", "hz-flood", "icon-flood"],
+    ["tsunami", "津波", "hz-tsunami", "icon-tsunami"],
+    ["storm_surge", "高潮", "hz-surge", "icon-surge"],
+    ["landslide", "土砂災害", "hz-land", "icon-land"],
   ];
 
-  // label per API status; `tone` only picks a quiet colour (it is not a safety rating)
-  const HAZARD_STATES = {
-    available: { label: "区域内", tone: "in" },
-    no_match: { label: "区域外", tone: "out" },
-    unknown: { label: "判定保留", tone: "hold" },
-    not_available: { label: "情報を利用できません", tone: "na" },
-    error: { label: "取得失敗", tone: "error" },
-  };
+  // chip states (CSS class -> label); the order of the counted ones on a card header
+  const STATE_LABELS = { in: "区域内", edge: "境界付近", hold: "判定保留", out: "区域外", na: "利用できません", err: "取得失敗" };
+  const COUNTED = ["in", "edge", "hold", "out"];
+  const BOUNDARY_REASONS = new Set(["zone_boundary_contact", "service_region_boundary"]);
 
   // reasons the providers define (flood / tsunami contracts); only these get words of their own
   const UNKNOWN_REASONS = {
@@ -38,6 +36,13 @@
     outside_service_region: "この地点は登録した公式データの対象地域の外です",
     out_of_coverage: "この地点は住所データの範囲外です",
   };
+  const RELATIONS = { inside: "対象地域内", boundary: "対象地域の境界付近" };
+  const NOT_IN_SEARCHED = "検索した区域に含まれませんでした";
+  const SEVERAL_RESULTS = "公式データの結果が複数あります。どれも原典の記載のままで、HereRiskは比較・統合していません。";
+
+  const str = (v) => (typeof v === "string" && v ? v : null);
+  const list = (v) => (Array.isArray(v) ? v : []);
+  const sentence = (s) => (/[。．]$/.test(s) ? s : s + "。");
 
   function validCoordinateText(lat, lon) {
     if (typeof lat !== "string" || typeof lon !== "string") return false;
@@ -62,39 +67,64 @@
   function sourceText(src) {
     if (src == null) return null;
     if (typeof src === "string") return src;                      // real providers list source ids
-    const parts = [src.organization, src.title].filter((v) => typeof v === "string" && v);
-    if (typeof src.data_version === "string" && src.data_version) parts.push(`（${src.data_version}）`);
-    if (typeof src.scenario_label === "string" && src.scenario_label) parts.push(src.scenario_label);
-    return parts.join(" ") || (typeof src.source_id === "string" ? src.source_id : null);
+    const parts = [src.organization, src.title].filter(str);
+    if (str(src.data_version)) parts.push(`（${src.data_version}）`);
+    if (str(src.scenario_label)) parts.push(src.scenario_label);
+    return parts.join(" ") || str(src.source_id);
   }
 
   function errorText(section) {
     const e = section && section.error;
-    return e && typeof e.message === "string" ? e.message : "情報を取得できませんでした。";
+    return e && str(e.message) ? e.message : "情報を取得できませんでした。";
+  }
+
+  /* Notes shown together: a sentence already shown (from another field) is shown once; others all stay. */
+  function uniqueNotes(items) {
+    const seen = new Set();
+    const out = [];
+    for (const it of items) {
+      if (!it || !str(it.text)) continue;
+      const kept = it.text.split(/(?<=[。．])/).map((s) => s.trim()).filter((s) => s && !seen.has(s));
+      kept.forEach((s) => seen.add(s));
+      if (kept.length) out.push({ ...it, text: kept.join("") });
+    }
+    return out;
   }
 
   function addressView(sec) {
-    const v = { status: sec.status, synthetic: sec.synthetic === true, notice: sec.notice || null, lines: [] };
+    const v = { status: sec.status, synthetic: sec.synthetic === true, title: null, muted: true, tag: null,
+                chip: null, candidates: [], notes: [], kv: [] };
     if (sec.status === "available" && sec.result) {
-      v.title = sec.result.display_name;
-      v.estimated = sec.result.is_confirmed_address !== true;
-      if (typeof sec.result.distance_m === "number") v.lines.push(`代表点からの距離 約${sec.result.distance_m}m`);
-    } else if (sec.status === "unknown") {
-      v.title = sec.reason === "municipality_boundary_ambiguous" ? "市区町村の境界付近のため、住所を特定できません" : "住所を特定できません";
-      for (const c of sec.candidates || []) {
-        const name = [c.prefecture, c.municipality].filter(Boolean).join("");
-        if (name) v.lines.push(`候補: ${name}`);
-      }
-    } else if (sec.status === "not_available") {
-      v.title = "住所の情報を利用できません";
-      if (NOT_AVAILABLE_REASONS[sec.reason]) v.lines.push(NOT_AVAILABLE_REASONS[sec.reason]);
-    } else if (sec.status === "error") {
-      v.title = "住所を取得できませんでした";
-      v.lines.push(errorText(sec));
+      v.title = str(sec.result.display_name) || "住所の表示名がありません";
+      v.muted = false;
+      if (sec.result.is_confirmed_address !== true) v.tag = "推定・付近";
+      if (str(sec.notice)) v.kv.push(["推定の方式", sec.notice]);
+      if (typeof sec.result.distance_m === "number") v.kv.push(["代表点との距離", `約${sec.result.distance_m}m`]);
     } else {
-      v.title = "住所を表示できません";
+      const notes = [];
+      if (sec.status === "unknown") {
+        v.title = sec.reason === "municipality_boundary_ambiguous" ? "市区町村の境界付近のため、住所を特定できません" : "住所を特定できません";
+        v.chip = "hold";
+        for (const c of list(sec.candidates)) {
+          const name = [c && c.prefecture, c && c.municipality].filter(str).join("");
+          if (name) v.candidates.push(`候補：${name}`);
+        }
+      } else if (sec.status === "not_available") {
+        v.title = "住所の情報を利用できません";
+        v.chip = "na";
+        if (NOT_AVAILABLE_REASONS[sec.reason]) notes.push(sentence(NOT_AVAILABLE_REASONS[sec.reason]));
+      } else if (sec.status === "error") {
+        v.title = "住所を取得できませんでした";
+        v.chip = "err";
+        notes.push(errorText(sec));
+      } else {
+        v.title = "住所を表示できません";
+        v.chip = "err";
+      }
+      notes.push(sec.notice);
+      v.notes = uniqueNotes(notes.map((text) => ({ text }))).map((n) => n.text);
     }
-    v.source = sourceText(sec.source) || [...new Set((sec.sources || []).map(sourceText).filter(Boolean))].join(" / ") || null;
+    v.source = sourceText(sec.source) || [...new Set(list(sec.sources).map(sourceText).filter(Boolean))].join(" / ") || null;
     return v;
   }
 
@@ -105,74 +135,182 @@
   }
 
   function elevationView(sec) {
-    const v = { status: sec.status, synthetic: sec.synthetic === true, notice: sec.notice || null, lines: [] };
     const value = sec.status === "available" && sec.result ? formatElevation(sec.result.elevation_m) : null;
-    if (value !== null) {
-      v.title = value;
+    return { status: sec.status, synthetic: sec.synthetic === true, title: value === null ? "取得できませんでした" : value,
+             obtained: value !== null, failed: sec.status === "error",
+             message: sec.status === "error" ? errorText(sec) : null,
+             notice: str(sec.notice), source: sourceText(sec.source) };
+  }
+
+  /* The hazard-level state: only from `status` (and, for `unknown`, from the API's `reasons`). */
+  function hazardState(sec) {
+    if (!sec || typeof sec !== "object") return "err";
+    switch (sec.status) {
+      case "available": return "in";
+      case "no_match": return "out";
+      case "not_available": return "na";
+      case "error": return "err";
+      case "unknown": {
+        const reasons = Array.isArray(sec.reasons) ? sec.reasons : str(sec.reason) ? [sec.reason] : [];
+        return reasons.length && reasons.every((r) => BOUNDARY_REASONS.has(r)) ? "edge" : "hold";
+      }
+      default: return "err";                                     // a malformed answer
+    }
+  }
+
+  /* The states of one source, each from its own lists only; a source can be in more than one. */
+  function sourceStates(s, searched) {
+    const zones = list(s.zones).length, unknowns = list(s.unknowns).length, contacts = list(s.boundary_contacts).length;
+    const states = [];
+    if (zones > 0) states.push("in");
+    if (unknowns === 0 && (contacts > 0 || s.service_region_relation === "boundary")) states.push("edge");
+    if (unknowns > 0) states.push("hold");
+    if (!states.length && searched.has(s.source_id)) states.push("out");
+    return states;
+  }
+
+  function sourceSub(s) {
+    if (!s || typeof s !== "object") return null;
+    if (str(s.scenario_label)) return s.scenario_label;
+    const t = str(s.title);
+    return t ? t + (str(s.data_version) ? `（${s.data_version}）` : "") : null;
+  }
+
+  function zoneItem(r, src) {
+    const cls = (r && r.original_class) || {};
+    const label = str(cls.label), code = cls.code != null ? String(cls.code) : null;
+    const scenario = sourceSub(src) || (r.source && str(r.source.scenario)) || sourceSub(r.source);
+    return { sub: [str(r.river_name_in_source), scenario].filter(Boolean).join(" · ") || null,
+             value: label || (code ? `コード ${code}` : "原典の分類の記載がありません"),
+             label, code, river: str(r.river_name_in_source), attribute: str(r.source_attribute) };
+  }
+
+  function rowReason(s) {
+    const unknowns = list(s.unknowns).length, contacts = list(s.boundary_contacts).length;
+    const parts = [];
+    if (unknowns) parts.push(`判定保留の区域が${unknowns}件あります。`, sentence(UNKNOWN_REASONS.pending_geometry_zone));
+    if (contacts) parts.push(`境界線上の区域が${contacts}件あります。`, sentence(UNKNOWN_REASONS.zone_boundary_contact));
+    if (s.service_region_relation === "boundary") parts.push(sentence(UNKNOWN_REASONS.service_region_boundary));
+    return parts.length ? parts.join("") : null;
+  }
+
+  function detailOf(row, src, sec) {
+    const kv = [];
+    for (const z of row.zones) {
+      if (z.river) kv.push(["河川（原典）", z.river]);
+      kv.push(["原典の分類", (z.label || "記載なし") + (z.code ? `（コード ${z.code}）` : "")]);
+      if (z.attribute) kv.push(["原典の属性", z.attribute]);
+    }
+    const scen = src && (str(src.scenario_label) && str(src.scenario) ? `${src.scenario_label}（${src.scenario}）`
+      : str(src.scenario_label) || str(src.scenario));
+    if (scen) kv.push(["想定", scen]);
+    if (src && RELATIONS[src.service_region_relation]) kv.push(["対象地域", RELATIONS[src.service_region_relation]]);
+    if (src && row.fromSources) {
+      const n = [["区域", list(src.zones).length], ["判定保留の区域", list(src.unknowns).length],
+                 ["境界線上の区域", list(src.boundary_contacts).length]].filter(([, c]) => c > 0);
+      kv.push(["該当", n.length ? n.map(([k, c]) => `${k} ${c}件`).join("・") : "該当する区域なし"]);
+    }
+    const cite = [];
+    if (src && typeof src === "object") {
+      const head = [src.organization, src.title, src.category_label].filter(str).join(" ");
+      if (head) cite.push(head + (str(src.data_version) ? `（${src.data_version}）` : ""));
+      if (src.attribution && str(src.attribution.text)) cite.push(src.attribution.text);
+    } else if (str(src)) {
+      cite.push(src);
+    }
+    if (str(sec.data_use_notice)) cite.push(sec.data_use_notice);
+    return { heading: row.name, kv, cite };
+  }
+
+  function hazardView(kind, name, sec, hz, icon) {
+    const state = hazardState(sec);
+    const v = { kind, name, hz, icon, status: sec ? sec.status : null, state, label: STATE_LABELS[state],
+                synthetic: !!(sec && sec.synthetic === true), compact: state === "na",
+                chips: [], multi: false, rows: [], reasons: [], notes: [], summaryNote: null, details: [], retry: state === "err" };
+    if (!sec || typeof sec !== "object") {
+      v.chips = [{ state, label: v.label, count: null }];
+      v.reasons = [{ text: "応答の形式を確認できませんでした。", err: true }];
+      return v;
+    }
+    const sources = list(sec.sources).filter((s) => s && typeof s === "object");
+    const results = state === "in" ? list(sec.results).filter((r) => r && typeof r === "object") : [];
+    const searchedRaw = list(sec.searched_sources);
+    const searched = new Set(searchedRaw.map((x) => (typeof x === "string" ? x : x && x.source_id)).filter(Boolean));
+    const byId = new Map();                                       // results -> their source, API order kept
+    for (const r of results) {
+      const id = r.source && typeof r.source === "object" ? r.source.source_id : undefined;
+      const key = typeof id === "string" ? id : Symbol("result");
+      if (!byId.has(key)) byId.set(key, []);
+      byId.get(key).push(r);
+    }
+    const rows = [];
+    for (const s of sources) {
+      const own = byId.get(s.source_id) || [];
+      byId.delete(s.source_id);
+      const states = sourceStates(s, searched);
+      rows.push({ name: str(s.organization) || str(s.title) || str(s.source_id) || "公式データ", sub: null, states,
+                  zones: own.map((r) => zoneItem(r, s)), plain: states.length === 1 && states[0] === "out" ? NOT_IN_SEARCHED : null,
+                  reason: rowReason(s), src: s, fromSources: true });
+    }
+    for (const own of byId.values()) {                            // results whose source is not listed
+      const src = own[0].source;
+      rows.push({ name: (src && (str(src.organization) || str(src.title) || str(src.source_id))) || "公式データ", sub: null,
+                  states: [], zones: own.map((r) => zoneItem(r, null)), plain: null, reason: null, src, fromSources: false });
+    }
+    if (state === "out" && !sources.length) {                     // searched sources given without the lists
+      for (const x of searchedRaw) {
+        rows.push({ name: (typeof x === "string" ? x : x && (str(x.organization) || str(x.title) || str(x.source_id))) || "公式データ",
+                    sub: null, states: [], zones: [], plain: NOT_IN_SEARCHED, reason: null, src: x, fromSources: false });
+      }
+    }
+    for (const r of rows) if (!r.zones.length) r.sub = sourceSub(r.src);
+
+    // header chips: per state, the number of sources in it (sources, never zones, are counted)
+    if (sources.length) {
+      for (const st of COUNTED) {
+        const n = rows.filter((r) => r.fromSources && r.states.includes(st)).length;
+        if (n) v.chips.push({ state: st, label: STATE_LABELS[st], count: n });
+      }
+      // the API's own state is always on the header, even when no source falls in it (e.g. a region boundary)
+      if (!v.chips.some((c) => c.state === state)) v.chips.unshift({ state, label: v.label, count: null });
     } else {
-      v.title = "取得できませんでした";
-      if (sec.status === "error") v.lines.push(errorText(sec));
+      v.chips = [{ state, label: v.label, count: null }];
     }
-    v.source = sourceText(sec.source);
+    v.multi = new Set(v.chips.map((c) => c.state)).size >= 2;
+    v.rows = rows.map(({ src, fromSources, ...r }) => ({ ...r, states: v.multi ? r.states : [] }));
+
+    // reasons the rows do not already explain
+    if (state === "edge" || state === "hold") {
+      const covered = new Set();
+      for (const s of sources) {
+        if (list(s.unknowns).length) covered.add("pending_geometry_zone");
+        if (list(s.boundary_contacts).length) covered.add("zone_boundary_contact");
+        if (s.service_region_relation === "boundary") covered.add("service_region_boundary");
+      }
+      const reasons = Array.isArray(sec.reasons) ? sec.reasons : str(sec.reason) ? [sec.reason] : [];
+      for (const r of reasons) if (UNKNOWN_REASONS[r] && !covered.has(r)) v.reasons.push({ text: sentence(UNKNOWN_REASONS[r]), err: false });
+    } else if (state === "err") {
+      v.reasons.push({ text: sec.status === "error" ? errorText(sec) : "応答の形式を確認できませんでした。", err: true });
+    }
+
+    const notes = [];
+    if (state === "na" && NOT_AVAILABLE_REASONS[sec.reason]) notes.push({ text: sentence(NOT_AVAILABLE_REASONS[sec.reason]) });
+    notes.push({ text: sec.notice, strong: state === "out" });
+    notes.push({ text: sec.scope_notice }, { text: sec.source_caution });
+    v.notes = uniqueNotes(notes);
+    if (results.length >= 2) v.summaryNote = SEVERAL_RESULTS;
+    v.details = rows.filter((r) => r.src != null).map((r) => detailOf(r, r.src, sec));
     return v;
   }
 
-  function resultItem(r) {
-    const cls = r.original_class || {};
-    const label = typeof cls.label === "string" ? cls.label : null;
-    const code = cls.code != null ? String(cls.code) : null;
-    const item = { source: sourceText(r.source), classLabel: label, classCode: code, details: [] };
-    if (typeof r.river_name_in_source === "string" && r.river_name_in_source) item.details.push(`河川: ${r.river_name_in_source}`);
-    if (r.source && typeof r.source.scenario === "string" && !(r.source.scenario_label)) item.details.push(`想定: ${r.source.scenario}`);
-    if (typeof r.source_attribute === "string") item.details.push(`原典の属性: ${r.source_attribute}`);
-    return item;
-  }
-
-  function hazardView(kind, name, sec) {
-    const state = HAZARD_STATES[sec && sec.status] || { label: "表示できない応答", tone: "error" };
-    const v = { kind, name, status: sec ? sec.status : null, label: state.label, tone: state.tone,
-                synthetic: !!(sec && sec.synthetic === true), notice: (sec && sec.notice) || null,
-                details: [], results: [], sources: [], cautions: [] };
-    if (!sec) return v;
-    if (sec.status === "available") {
-      v.results = (sec.results || []).map(resultItem);              // every result, never merged or ranked
-    } else if (sec.status === "unknown") {
-      for (const r of sec.reasons || []) if (UNKNOWN_REASONS[r]) v.details.push(UNKNOWN_REASONS[r]);
-    } else if (sec.status === "not_available") {
-      if (NOT_AVAILABLE_REASONS[sec.reason]) v.details.push(NOT_AVAILABLE_REASONS[sec.reason]);
-    } else if (sec.status === "error") {
-      v.details.push(errorText(sec));
-    }
-    if (sec.status === "no_match") {
-      // a source id is shown with its name when the same section lists that source; otherwise as it is
-      const byId = new Map((sec.sources || []).filter((x) => x && typeof x.source_id === "string").map((x) => [x.source_id, x]));
-      v.searched = (sec.searched_sources || []).map((x) => sourceText(typeof x === "string" && byId.has(x) ? byId.get(x) : x))
-        .filter(Boolean);
-    }
-    for (const s of sec.sources || []) {                           // per source: its own lists (not added up)
-      v.sources.push({
-        text: sourceText(s),
-        relation: s.service_region_relation === "boundary" ? "対象地域の境界付近" :
-          s.service_region_relation === "inside" ? "対象地域内" : null,
-        zones: Array.isArray(s.zones) ? s.zones.length : null,
-        boundaryContacts: Array.isArray(s.boundary_contacts) ? s.boundary_contacts.length : null,
-        unknowns: Array.isArray(s.unknowns) ? s.unknowns.length : null,
-        attribution: s.attribution && typeof s.attribution.text === "string" ? s.attribution.text : null,
-      });
-    }
-    for (const k of ["scope_notice", "source_caution", "data_use_notice"]) {
-      if (typeof sec[k] === "string" && sec[k] && !v.cautions.includes(sec[k])) v.cautions.push(sec[k]);
-    }
-    return v;
-  }
-
-  /* The whole response -> the screen. `problems`: what makes the answer unusable as a whole. */
+  /* The whole response -> the screen. */
   function screenView(doc) {
-    if (!doc || typeof doc !== "object" || doc.schema_version !== SCHEMA_VERSION || !doc.hazards) {
+    if (!doc || typeof doc !== "object" || doc.schema_version !== SCHEMA_VERSION || !doc.hazards || typeof doc.hazards !== "object") {
       return { ok: false, problem: "Location APIの応答の形式を確認できませんでした。" };
     }
-    const hazards = HAZARDS.map(([k, n]) => hazardView(k, n, doc.hazards[k]));
+    const hazards = HAZARDS.map(([k, n, hz, icon]) => hazardView(k, n, doc.hazards[k], hz, icon));
     const sections = [doc.address, doc.elevation, ...HAZARDS.map(([k]) => doc.hazards[k])];
+    const dataUse = [...new Set(HAZARDS.map(([k]) => doc.hazards[k] && str(doc.hazards[k].data_use_notice)).filter(Boolean))];
     return {
       ok: true,
       sample: doc.mode === "sample",
@@ -180,11 +318,12 @@
       mode: doc.mode,
       location: doc.location,
       evaluatedAt: doc.evaluated_at,
-      notice: doc.notice || null,
+      footNotes: uniqueNotes([doc.notice, ...dataUse].map((text) => ({ text }))).map((n) => n.text),
       address: doc.address ? addressView(doc.address) : null,
       elevation: doc.elevation ? elevationView(doc.elevation) : null,
       hazards,
-      sectionErrors: sections.filter((s) => s && s.status === "error").length,
+      sectionErrors: [doc.address, doc.elevation].filter((s) => s && s.status === "error").length +
+        hazards.filter((h) => h.state === "err").length,
     };
   }
 
@@ -212,8 +351,9 @@
                                        minute: "2-digit", second: "2-digit" });
   }
 
-  const api = { SCHEMA_VERSION, HAZARDS, HAZARD_STATES, validCoordinateText, coordinateText, screenView,
-                hazardView, addressView, elevationView, httpProblem, geolocationProblem, formatTime, formatElevation };
+  const api = { SCHEMA_VERSION, HAZARDS, STATE_LABELS, validCoordinateText, coordinateText, screenView, hazardView,
+                hazardState, sourceStates, addressView, elevationView, uniqueNotes, httpProblem, geolocationProblem,
+                formatTime, formatElevation };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.HereRiskView = api;
 })(typeof window !== "undefined" ? window : globalThis);
