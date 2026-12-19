@@ -1,0 +1,217 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>HereRisk 結果画面 UI-3C プロトタイプ</title>
+<script src="./_runtime/react.js"></script>
+<script src="./_runtime/react-dom.js"></script>
+<script src="./_runtime/support.js"></script>
+<link rel="stylesheet" href="./hererisk.css">
+<link rel="stylesheet" href="./ui3c.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400;500;700&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+</style>
+</helmet>
+<div class="hr-page" style="min-height: 100vh">
+<div class="u3-wrap">
+<header class="hr-header">
+<span class="hr-logo">HereRisk<small>Know the risk where you are.</small></span>
+</header>
+<div class="u3-grid">
+<div class="u3-col">
+<section class="hr-card u3-sel" aria-labelledby="u3-sel-title">
+<h2 class="u3-sel-title" id="u3-sel-title">地点を選ぶ</h2>
+<button class="hr-btn hr-btn-primary" type="button"><svg class="u3-ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3.2"></circle><circle cx="12" cy="12" r="8"></circle><path d="M12 1.5v3"></path><path d="M12 19.5v3"></path><path d="M1.5 12h3"></path><path d="M19.5 12h3"></path></svg>現在地を調べる</button>
+<div class="u3-sel-row">
+<button class="u3-btn2" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4L3 6.5v13.5L9 17.5l6 2.5 6-2.5V4l-6 2.5z"></path><path d="M9 4v13.5"></path><path d="M15 6.5V20"></path></svg>地図から選ぶ</button>
+<button class="u3-btn2" type="button" aria-expanded="{{coordExpanded}}" aria-controls="u3-coord" onClick="{{toggleCoord}}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h16"></path><path d="M4 16h16"></path><path d="M9 3L7 21"></path><path d="M17 3l-2 18"></path></svg>座標で指定</button>
+</div>
+<sc-if value="{{coordOpen}}" hint-placeholder-val="{{ false }}">
+<form class="hr-coord-form" id="u3-coord" style="padding-top: 0">
+<label class="hr-field">緯度<input type="text" inputmode="decimal" placeholder="35.681236"></label>
+<label class="hr-field">経度<input type="text" inputmode="decimal" placeholder="139.767125"></label>
+<button class="hr-btn" type="button">この地点で調べる</button>
+</form>
+</sc-if>
+<div class="u3-places">
+<div class="u3-places-head"><h3 class="u3-sel-title">よく確認する場所</h3><span class="u3-count">{{countText}}</span></div>
+<ul class="u3-plist" aria-label="よく確認する場所">
+<sc-for list="{{places}}" as="p" hint-placeholder-count="5">
+<li class="{{p.rowClass}}">
+<button class="u3-place-pick" type="button" title="{{p.name}}" onClick="{{p.pick}}"><span class="u3-place-name">{{p.name}}</span></button>
+<button class="u3-more" type="button" aria-label="{{p.moreLabel}}" aria-expanded="{{p.menuOpen}}" onClick="{{p.more}}"><svg class="u3-ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.3"></circle><circle cx="12" cy="12" r="1.3"></circle><circle cx="19" cy="12" r="1.3"></circle></svg></button>
+</li>
+</sc-for>
+</ul>
+<sc-if value="{{menuMain}}" hint-placeholder-val="{{ false }}">
+<div class="u3-pmenu"><p>「{{menuName}}」</p><div class="u3-pmenu-actions"><button class="hr-btn hr-btn-sm" type="button" onClick="{{startRename}}">名前を変更</button><button class="hr-btn hr-btn-sm u3-danger" type="button" onClick="{{askDelete}}">削除</button><button class="hr-btn hr-btn-sm" type="button" onClick="{{closeMenu}}">閉じる</button></div></div>
+</sc-if>
+<sc-if value="{{menuRename}}" hint-placeholder-val="{{ false }}">
+<div class="u3-pmenu"><label class="hr-field">新しい名前<input type="text" maxlength="40" value="{{draft}}" onChange="{{onDraft}}"></label><div class="u3-pmenu-actions"><button class="hr-btn hr-btn-sm hr-btn-strong" type="button" onClick="{{saveRename}}">保存</button><button class="hr-btn hr-btn-sm" type="button" onClick="{{closeMenu}}">やめる</button></div></div>
+</sc-if>
+<sc-if value="{{menuDelete}}" hint-placeholder-val="{{ false }}">
+<div class="u3-pmenu"><p>「{{menuName}}」を削除しますか？</p><div class="u3-pmenu-actions"><button class="hr-btn hr-btn-sm u3-danger" type="button" onClick="{{doDelete}}">削除する</button><button class="hr-btn hr-btn-sm" type="button" onClick="{{closeMenu}}">やめる</button></div></div>
+</sc-if>
+<p class="u3-note">{{scrollNote}}</p>
+<p class="u3-note">登録した場所は、このブラウザの中だけに保存します（サーバーには送りません）。共有の端末では、ほかの人に見られることがあります。場所を選ぶと、その座標をLocation APIへ送って調べます。</p>
+</div>
+</section>
+</div>
+<div class="u3-col">
+<div class="hr-banner sample">合成データ（画面確認用）です。実在の地点の情報ではありません。地図の区域も合成データです。</div>
+<dc-import name="UI3C_Map" h="{{mapH}}" start-collapsed="{{startCollapsed}}" hint-size="100%,340px"></dc-import>
+<section class="hr-card hr-loc" aria-labelledby="u3-pt-title">
+<div class="hr-loc-label" style="flex-wrap: wrap"><span class="u3-idtag">{{pointTag}}</span><span id="u3-pt-title">{{pointLabel}}</span><span class="hr-tag">推定・付近</span><span class="hr-tag">合成データ</span></div>
+<div class="u3-point-body">
+<div>
+<div class="hr-addr">サンプル県架空市見本町1丁目（合成データ）</div>
+<div class="hr-loc-meta">
+<div><span class="hr-k">標高</span><span class="hr-v">3.2 m</span></div>
+<div><span class="hr-k">緯度・経度</span><span class="hr-v mono">35.63280488125437, 139.58864812070198</span></div>
+</div>
+<div class="u3-times"><span>判定取得 2026/12/19 09:26:37（この画面で取得した時刻）</span></div>
+</div>
+<div class="u3-point-actions">
+<button class="hr-btn" type="button"><svg class="u3-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.7"></path><path d="M20 5v6h-6"></path></svg>再取得</button>
+<button class="hr-btn" type="button" aria-expanded="{{regExpanded}}" onClick="{{toggleReg}}"><svg class="u3-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h12v18l-6-4-6 4z"></path></svg>この地点を登録</button>
+</div>
+</div>
+<sc-if value="{{regOpen}}" hint-placeholder-val="{{ false }}">
+<div class="u3-reg"><label class="hr-field">登録する名前（住所を確認してから保存）<input type="text" maxlength="40" value="{{regDraft}}" onChange="{{onRegDraft}}"></label><div class="u3-reg-actions"><button class="hr-btn hr-btn-sm hr-btn-strong" type="button" onClick="{{saveReg}}">保存</button><button class="hr-btn hr-btn-sm" type="button" onClick="{{toggleReg}}">やめる</button></div></div>
+</sc-if>
+<sc-if value="{{savedMsg}}" hint-placeholder-val="{{ false }}"><p class="hr-note" role="status">{{savedMsg}}</p></sc-if>
+<details class="hr-more"><summary>住所推定の方式・出典</summary><div class="hr-more-body"><dl class="hr-kv"><dt>推定の方式</dt><dd>【合成データ】最寄りの代表点による推定です。正式な住所の確定ではありません。</dd></dl><div class="hr-cite">出典：サンプル機関（架空）サンプルデータ0（架空）（sample）</div></div></details>
+</section>
+<section aria-labelledby="u3-rel" style="display: flex; flex-direction: column; gap: 10px">
+<div class="hr-sec" style="margin: 4px 0 0"><h2 id="u3-rel">公式の想定区域との関係</h2><p>押すと各ハザードの詳細へ移動します。原典ごとの結果と分類は詳細で確認できます。</p></div>
+<nav class="u3-navgrid" aria-label="ハザードの詳細へ移動">
+<a class="u3-nav st-in hz-flood" href="#hz-flood" onClick="{{goFlood}}"><svg class="hr-hz-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4.5 11L12 5l7.5 6"></path><path d="M6.5 9.5V14"></path><path d="M17.5 9.5V14"></path><path d="M3 18c1.5 0 1.5-1 3-1s1.5 1 3 1 1.5-1 3-1 1.5 1 3 1 1.5-1 3-1 1.5 1 3 1"></path></svg><span class="u3-nav-nm">洪水</span><span class="u3-nav-st">区域内 2<small>原典2件</small></span><span class="u3-nav-ar" aria-hidden="true"></span></a>
+<a class="u3-nav st-out hz-tsunami" href="#hz-tsunami" onClick="{{goTsunami}}"><svg class="hr-hz-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 18c3 0 4.5-2 5.5-5 1.2-3.6 3.6-6 7-6 2.4 0 4 1.4 4 3.4 0 1.6-1.2 2.6-2.6 2.6-1.2 0-2-.8-2-2"></path><path d="M3 21h18"></path></svg><span class="u3-nav-nm">津波</span><span class="u3-nav-st">区域外<small>安全の意味ではありません</small></span><span class="u3-nav-ar" aria-hidden="true"></span></a>
+<a class="u3-nav st-hold hz-surge" href="#hz-surge" onClick="{{goSurge}}"><svg class="hr-hz-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v7.5"></path><path d="M8.8 6.2L12 3l3.2 3.2"></path><path d="M3 15c1.5 0 1.5-1 3-1s1.5 1 3 1 1.5-1 3-1 1.5 1 3 1 1.5-1 3-1 1.5 1 3 1"></path><path d="M3 19.5c1.5 0 1.5-1 3-1s1.5 1 3 1 1.5-1 3-1 1.5 1 3 1 1.5-1 3-1 1.5 1 3 1"></path></svg><span class="u3-nav-nm">高潮</span><span class="u3-nav-st">判定保留<small>理由を確認</small></span><span class="u3-nav-ar" aria-hidden="true"></span></a>
+<a class="u3-nav st-na hz-land" href="#hz-land" onClick="{{goLand}}"><svg class="hr-hz-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5c4 1 6.5 4 8.5 8s5 6 9.5 7"></path><circle cx="8" cy="16.5" r="2"></circle><circle cx="13.2" cy="19" r="1.4"></circle><path d="M3 21h18"></path></svg><span class="u3-nav-nm">土砂災害</span><span class="u3-nav-st">利用不可<small>データ未接続</small></span><span class="u3-nav-ar" aria-hidden="true"></span></a>
+</nav>
+</section>
+<div class="u3-details">
+<section class="{{flCls}}" id="hz-flood">
+<div class="hr-hz-head"><h3 class="hr-hz-name"><svg class="hr-hz-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4.5 11L12 5l7.5 6"></path><path d="M6.5 9.5V14"></path><path d="M17.5 9.5V14"></path><path d="M3 18c1.5 0 1.5-1 3-1s1.5 1 3 1 1.5-1 3-1 1.5 1 3 1 1.5-1 3-1 1.5 1 3 1"></path></svg>洪水</h3><span class="hr-chip in">区域内 2</span><span class="hr-tag">合成データ</span></div>
+<ul class="hr-srcs">
+<li class="hr-src"><span class="hr-src-name">サンプル機関（架空）</span><div class="hr-zone"><div class="hr-zone-sub">サンプルデータ1（架空）（sample）</div><div class="hr-val">3.0m以上5.0m未満（架空）</div></div></li>
+<li class="hr-src"><span class="hr-src-name">サンプル機関（架空）</span><div class="hr-zone"><div class="hr-zone-sub">サンプルデータ2（架空）（sample）</div><div class="hr-val">0.5m以上3.0m未満（架空）</div></div></li>
+</ul>
+<p class="hr-note">公式データの結果が複数あります。どれも原典の記載のままで、HereRiskは比較・統合していません。</p>
+<p class="hr-note">【合成データ】公式データの情報があります。分類は原典の表記のままです。</p>
+<details class="hr-more"><summary>詳細・出典を見る</summary><div class="hr-more-body"><div class="hr-detail"><h4>サンプルデータ1（架空）</h4><dl class="hr-kv"><dt>原典の分類</dt><dd>3.0m以上5.0m未満（架空）（コード 3）</dd><dt>対象地域</dt><dd>対象地域内</dd></dl><details class="hr-more nested"><summary>出典・データ情報</summary><div class="hr-cite">サンプル機関（架空）サンプルデータ1（架空）（sample）<br>データの公開日・更新日：APIから取得できないため表示していません</div></details></div></div></details>
+<a class="u3-back" href="#u3-rel">状態の一覧に戻る</a>
+</section>
+<section class="{{tsCls}}" id="hz-tsunami">
+<div class="hr-hz-head"><h3 class="hr-hz-name"><svg class="hr-hz-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 18c3 0 4.5-2 5.5-5 1.2-3.6 3.6-6 7-6 2.4 0 4 1.4 4 3.4 0 1.6-1.2 2.6-2.6 2.6-1.2 0-2-.8-2-2"></path><path d="M3 21h18"></path></svg>津波</h3><span class="hr-chip out">区域外</span><span class="hr-tag">合成データ</span></div>
+<ul class="hr-srcs"><li class="hr-src"><span class="hr-src-name">サンプル機関（架空）</span><div class="hr-zone"><div class="hr-zone-sub">サンプルデータ3（架空）（sample）</div><div class="hr-val" style="font-size: 15px; font-weight: 500">検索した区域に含まれませんでした</div></div></li></ul>
+<p class="hr-note strong">【合成データ】検索したデータの区域に含まれませんでした。安全であることを意味しません。</p>
+<details class="hr-more"><summary>詳細・出典を見る</summary><div class="hr-more-body"><div class="hr-cite">サンプル機関（架空）サンプルデータ3（架空）（sample）<br>データの公開日・更新日：APIから取得できないため表示していません</div></div></details>
+<a class="u3-back" href="#u3-rel">状態の一覧に戻る</a>
+</section>
+<section class="{{suCls}}" id="hz-surge">
+<div class="hr-hz-head"><h3 class="hr-hz-name"><svg class="hr-hz-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v7.5"></path><path d="M8.8 6.2L12 3l3.2 3.2"></path><path d="M3 15c1.5 0 1.5-1 3-1s1.5 1 3 1 1.5-1 3-1 1.5 1 3 1 1.5-1 3-1 1.5 1 3 1"></path><path d="M3 19.5c1.5 0 1.5-1 3-1s1.5 1 3 1 1.5-1 3-1 1.5 1 3 1 1.5-1 3-1 1.5 1 3 1"></path></svg>高潮</h3><span class="hr-chip hold">判定保留</span><span class="hr-tag">合成データ</span></div>
+<div class="hr-reason">【合成データ】判定に必要な情報が不足しているため、結果を確定できません。</div>
+<details class="hr-more"><summary>詳細・出典を見る</summary><div class="hr-more-body"><dl class="hr-kv"><dt>判定保留の理由</dt><dd>形状を確認できない区域が含まれます（合成データ）</dd></dl></div></details>
+<a class="u3-back" href="#u3-rel">状態の一覧に戻る</a>
+</section>
+<section class="{{laCls}}" id="hz-land">
+<div class="hr-hz-head"><h3 class="hr-hz-name"><svg class="hr-hz-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5c4 1 6.5 4 8.5 8s5 6 9.5 7"></path><circle cx="8" cy="16.5" r="2"></circle><circle cx="13.2" cy="19" r="1.4"></circle><path d="M3 21h18"></path></svg>土砂災害</h3><span class="hr-chip na">利用できません</span></div>
+<p class="hr-note">このデータはまだ利用できません。安全・危険のどちらも示しません。</p>
+<a class="u3-back" href="#u3-rel">状態の一覧に戻る</a>
+</section>
+</div>
+<p class="hr-foot">公式情報の提示です。HereRiskは安全・危険を判定しません。<br>ローカル検証用の画面です。</p>
+</div>
+</div>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"startCollapsed":{"editor":null},"$preview":{"width":1280,"height":1960}}'>
+class Component extends DCLogic {
+constructor(props) {
+super(props);
+const names = ['自宅', '実家（サンプル県架空市）', '職場', '子どもの学校', '駅前の駐輪場'];
+this.state = {
+places: names.map((n, i) => ({ id: 'p' + i, name: n })),
+menuId: null, mode: null, draft: '',
+coordOpen: false, regOpen: false, regDraft: 'サンプル県架空市見本町1丁目', savedMsg: '',
+pointTag: '現在地', pointLabel: '推定住所', curId: null, hl: null, w: 1280
+};
+}
+componentDidMount() {
+this._rs = () => this.setState({ w: window.innerWidth });
+window.addEventListener('resize', this._rs);
+this._rs();
+}
+componentWillUnmount() { window.removeEventListener('resize', this._rs); clearTimeout(this._hlt); }
+go(id) {
+this.setState({ hl: null });
+clearTimeout(this._hlt);
+setTimeout(() => this.setState({ hl: id }), 30);
+this._hlt = setTimeout(() => this.setState({ hl: null }), 2000);
+}
+renderVals() {
+const s = this.state;
+const menuPlace = s.places.find((p) => p.id === s.menuId);
+const places = s.places.map((p) => ({
+name: p.name,
+rowClass: 'u3-place' + (s.curId === p.id ? ' cur' : ''),
+moreLabel: '「' + p.name + '」の操作（名前を変更・削除）',
+menuOpen: s.menuId === p.id ? 'true' : 'false',
+pick: () => this.setState({ curId: p.id, pointTag: '登録地点', pointLabel: p.name, menuId: null, mode: null, savedMsg: '' }),
+more: () => this.setState(s.menuId === p.id ? { menuId: null, mode: null } : { menuId: p.id, mode: 'menu', draft: p.name })
+}));
+const n = s.places.length;
+const card = (k, hz) => 'hr-card hr-hz ' + hz + (s.hl === k ? ' u3-hl' : '');
+return {
+places,
+countText: n + '件 / 30件',
+scrollNote: n > 3 ? '全' + n + '件。リストの中をスクロールして選べます。' : '',
+menuMain: !!menuPlace && s.mode === 'menu',
+menuRename: !!menuPlace && s.mode === 'rename',
+menuDelete: !!menuPlace && s.mode === 'delete',
+menuName: menuPlace ? menuPlace.name : '',
+draft: s.draft,
+onDraft: (e) => this.setState({ draft: e.target.value }),
+startRename: () => this.setState({ mode: 'rename' }),
+askDelete: () => this.setState({ mode: 'delete' }),
+closeMenu: () => this.setState({ menuId: null, mode: null }),
+saveRename: () => {
+const v = (s.draft || '').trim();
+if (!v) return;
+this.setState({ places: s.places.map((p) => p.id === s.menuId ? { id: p.id, name: v } : p), menuId: null, mode: null, pointLabel: s.curId === s.menuId ? v : s.pointLabel });
+},
+doDelete: () => this.setState({ places: s.places.filter((p) => p.id !== s.menuId), menuId: null, mode: null }),
+coordOpen: s.coordOpen, coordExpanded: s.coordOpen ? 'true' : 'false',
+toggleCoord: () => this.setState({ coordOpen: !s.coordOpen }),
+regOpen: s.regOpen, regExpanded: s.regOpen ? 'true' : 'false', regDraft: s.regDraft,
+onRegDraft: (e) => this.setState({ regDraft: e.target.value }),
+toggleReg: () => this.setState({ regOpen: !s.regOpen, savedMsg: '' }),
+saveReg: () => {
+const v = (s.regDraft || '').trim();
+if (!v || n >= 30) return;
+const id = 'p' + Date.now();
+this.setState({ places: s.places.concat([{ id, name: v }]), regOpen: false, curId: id, pointTag: '登録地点', pointLabel: v, savedMsg: '「' + v + '」を「よく確認する場所」に登録しました（' + (n + 1) + '件 / 30件）。' });
+},
+savedMsg: s.savedMsg,
+pointTag: s.pointTag, pointLabel: s.pointLabel,
+mapH: s.w >= 960 ? 380 : 210,
+startCollapsed: this.props.startCollapsed,
+flCls: card('flood', 'hz-flood'), tsCls: card('tsunami', 'hz-tsunami'),
+suCls: card('surge', 'hz-surge'), laCls: card('land', 'hz-land compact'),
+goFlood: () => this.go('flood'), goTsunami: () => this.go('tsunami'),
+goSurge: () => this.go('surge'), goLand: () => this.go('land')
+};
+}
+}
+</script>
+</body>
+</html>

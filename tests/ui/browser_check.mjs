@@ -1,6 +1,7 @@
 // Phase UI-1 / UI-2 browser checks of the result screen: headless Chrome driven over the DevTools protocol (no
 // extra package), at a phone width (390 px) and a desktop width (1280 px). Test only.
 //   node tests/ui/browser_check.mjs [--out DIR] [--chrome PATH] [--real-api http://127.0.0.1:PORT]
+//       [--part screen|places|list|map|around]   (one part only: parts are independent and can run side by side)
 // Starts: the Location API skeleton in sample mode, a fake Location API (tests/ui/fake_location_api.py), and
 // UI servers (to the sample API, to the fake one, to a port where nothing listens; with --real-api also one to
 // an already running real Location API, for screenshots only). Exit 1 on a failure.
@@ -15,6 +16,8 @@ const opt = (k, d) => { const i = args.indexOf(k); return i >= 0 ? args[i + 1] :
 const OUT = resolve(opt("--out", join(tmpdir(), "hererisk-ui-check")));
 const CHROME = opt("--chrome", "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome");
 const REAL = opt("--real-api", null);
+const PART = opt("--part", null);
+const part = (name) => PART === null || PART === name;
 const PY = process.env.PYTHON || resolve(".venv/bin/python");
 const ENV = { ...process.env, PYTHONPATH: resolve("src"), PYTHONDONTWRITEBYTECODE: "1" };
 mkdirSync(OUT, { recursive: true });
@@ -120,22 +123,23 @@ async function shot(s, name, width) {
     clip: { x: 0, y: 0, width, height: Math.max(h, 600), scale: 1 } }, s);
   writeFileSync(join(OUT, name), Buffer.from(r.data, "base64"));
 }
-const RESULT_TEXT = "['banners','place','hazards','foot-notes'].map(id=>document.getElementById(id).innerText).join('\\n')";
+const RESULT_TEXT = "['banners','place','relation','hazards','foot-notes'].map(id=>document.getElementById(id).innerText).join('\\n')";
 const text = (s) => evaluate(s, RESULT_TEXT);
 const cardText = (s, kind) => evaluate(s, `document.querySelector('.hr-hz[data-kind=${kind}]').innerText`);
 const chips = (s, kind) => evaluate(s, `[...document.querySelectorAll('.hr-hz[data-kind=${kind}] .hr-hz-head .hr-chip')].map(c=>c.className.replace('hr-chip ','')+':'+c.textContent)`);
 const stateText = (s) => evaluate(s, "document.getElementById('state').textContent");
 const noResult = (s) => evaluate(s, "document.getElementById('place').hidden && document.getElementById('hazards').hidden");
 const ask = async (s, lat, lon) => { await evaluate(s, `window.HereRiskApp.requestLocation(${JSON.stringify(lat)},${JSON.stringify(lon)},'typed')`); return settled(s); };
-const submit = (s, lat, lon) => evaluate(s, `(()=>{document.getElementById('coord-box').open=true;document.getElementById('lat').value=${JSON.stringify(lat)};` +
+const submit = (s, lat, lon) => evaluate(s, `(()=>{document.getElementById('lat').value=${JSON.stringify(lat)};` +
   `document.getElementById('lon').value=${JSON.stringify(lon)};document.getElementById('coords-submit').click();})()`);
 const noHScroll = (s) => evaluate(s, "document.documentElement.scrollWidth <= window.innerWidth");
 const allClosed = (s) => evaluate(s, "[...document.querySelectorAll('#place details, #hazards details')].every(d=>!d.open)");
 async function layout(s) {
   return evaluate(s, `(()=>{const r=(q)=>document.querySelector(q).getBoundingClientRect();
-    const m=r('.hr-col-main .hr-ops'),h=r('#hazards .hr-hz'),p=r('#place .hr-loc'),f=r('#foot'),w=r('.hr-wrap');
-    return {twoCols: h.left >= m.right && h.top < p.bottom, footAfterHazards: f.top >= h.bottom,
-            hazardsBelowPlace: h.top >= p.bottom, wrap: Math.round(w.width), wrapLeft: Math.round(w.left)};})()`);
+    const m=r('.u3-sel'),h=r('#hazards'),a=r('#around'),n=r('#relation'),b=r('#hazards .hr-hz:nth-child(2)'),c=r('#hazards .hr-hz'),p=r('#place .hr-loc'),f=r('#foot'),w=r('.u3-wrap');
+    const nav=[...document.querySelectorAll('.u3-nav')].map(x=>Math.round(x.getBoundingClientRect().top));
+    return {twoCols: p.left >= m.right && a.top < m.bottom, order: a.bottom <= p.top && p.bottom <= n.top && n.bottom <= h.top && h.bottom <= f.top,
+            oneCol: m.bottom <= a.top, navRows: new Set(nav).size, cards2: b.left >= c.right, wrap: Math.round(w.width), wrapLeft: Math.round(w.left)};})()`);
 }
 async function pressKey(s, key, code, vk) {
   await send("Page.bringToFront", {}, s);
@@ -156,27 +160,32 @@ async function main() {
   await launchChrome();
   const origin1 = `http://127.0.0.1:${P.ui1}`;
 
+  let s, t;
+  if (part("screen")) {
   // 0. initial screen
-  let s = await newPage();
+  s = await newPage();
   await open(s, P.ui1);
   check("initial state", (await evaluate(s, "document.getElementById('state').dataset.state")) === "initial" &&
-    (await noResult(s)) && (await evaluate(s, "document.getElementById('refresh').disabled")) &&
-    !(await evaluate(s, "document.getElementById('coord-box').open")));
+    (await noResult(s)) && (await evaluate(s, "document.getElementById('around').hidden && document.getElementById('relation').hidden && document.getElementById('coords').hidden")));
   await shot(s, "01-initial-390.png", 390);
 
   // 1. typed coordinates -> the sample API (synthetic everywhere)
   await submit(s, "35.681236", "139.767125");
   check("typed coordinates: shown", (await settled(s)) === "done");
-  let t = await text(s);
+  t = await text(s);
   check("sample: synthetic banner", t.includes("合成データ（画面確認用）"));
   check("hazard order and states", JSON.stringify(await evaluate(s, "[...document.querySelectorAll('.hr-hz')].map(c=>c.dataset.kind+':'+c.dataset.state)")) ===
     JSON.stringify(["flood:in", "tsunami:out", "storm_surge:hold", "landslide:na"]));
-  check("typed coordinates labelled 指定地点", t.includes("指定地点（推定住所）"));
+  check("typed coordinates labelled 指定地点", /^指定地点\s*推定住所/m.test(t));
   check("no_match keeps the API notice (not safe), emphasised", await evaluate(s,
     "[...document.querySelectorAll('.hr-hz[data-kind=tsunami] .hr-note.strong')].some(n=>n.textContent.includes('安全であることを意味しません'))"));
   check("coordinates shown as typed", t.includes("35.681236, 139.767125"));
-  check("refresh enabled after a result", !(await evaluate(s, "document.getElementById('refresh').disabled")));
-  check("icons from the sprite (use href)", (await evaluate(s, "[...document.querySelectorAll('.hr-hz-icon use')].map(u=>u.getAttribute('href')).join()")) ===
+  check("the time of the answer, as fetched by this screen", /判定取得 \d{4}\/\d{2}\/\d{2} \d{2}:\d{2}:\d{2}（この画面で取得した時刻）/.test(t));
+  await evaluate(s, "window.__old=document.getElementById('refresh');document.getElementById('refresh').focus();document.getElementById('refresh').click()");
+  check("再取得 on the location card asks again at the same point; the focus goes on from the new one", (await settled(s)) === "done" &&
+    (await evaluate(s, "performance.getEntriesByType('resource').filter(e=>e.name.includes('/api/v1/location')).map(e=>new URL(e.name).search).join()")) ===
+    "?lat=35.681236&lon=139.767125,?lat=35.681236&lon=139.767125" && (await evaluate(s, "new Promise(r=>setTimeout(()=>r(document.activeElement===document.getElementById('refresh')&&document.activeElement!==window.__old),50))")));
+  check("icons from the sprite (use href)", (await evaluate(s, "[...document.querySelectorAll('#hazards .hr-hz-icon use')].map(u=>u.getAttribute('href')).join()")) ===
     "#icon-flood,#icon-tsunami,#icon-surge,#icon-land");
   await shot(s, "10-synthetic-390.png", 390);
   await send("Emulation.setDeviceMetricsOverride", DESKTOP, s);
@@ -192,15 +201,15 @@ async function main() {
   t = await text(s);
   // the browser's own doubles, printed as JavaScript prints them (139.76712512345678 is the double 139.7671251234568)
   check("position sent without rounding", t.includes(`${35.68123612345678}, ${139.76712512345678}`), t.match(/[\d.]+, [\d.]+/)?.[0]);
-  check("current position labelled 現在地", t.includes("現在地（推定住所）"));
-  check("button label restored after the answer", (await evaluate(s, "document.getElementById('locate').textContent")) === "現在地を取得" &&
+  check("current position labelled 現在地", /^現在地\s*推定住所/m.test(t));
+  check("button label restored after the answer", (await evaluate(s, "document.getElementById('locate').textContent")) === "現在地を調べる" &&
     !(await evaluate(s, "document.getElementById('locate').disabled")));
   await send("Browser.setPermission", { permission: { name: "geolocation" }, setting: "denied", origin: origin1 });
-  await evaluate(s, "document.getElementById('coord-box').open=false; document.getElementById('locate').click()");
+  await evaluate(s, "document.getElementById('coord-toggle').click(); document.getElementById('locate').click()");
   check("position denied: own message, no result", (await settled(s)) === "position_failed" &&
     (await stateText(s)).includes("許可されていません") && (await noResult(s)));
   check("position denied: coordinates opened, focus in the latitude field",
-    await evaluate(s, "document.getElementById('coord-box').open && document.activeElement && document.activeElement.id === 'lat'"));
+    await evaluate(s, "!document.getElementById('coords').hidden && document.getElementById('coord-toggle').getAttribute('aria-expanded')==='true' && document.activeElement && document.activeElement.id === 'lat'"));
   await shot(s, "03-position-denied-390.png", 390);
 
   // 3. invalid input: refused before the request; the API's 422 when sent anyway
@@ -228,8 +237,8 @@ async function main() {
     check(`[${w}] A: storm surge / landslide compact`, (await evaluate(s, "document.querySelectorAll('.hr-hz.compact').length")) === 2);
     check(`[${w}] A: no horizontal scroll`, await noHScroll(s));
     const lay = await layout(s);
-    if (w === 1280) check(`[${w}] two columns, centred (max 1040)`, lay.twoCols && lay.wrap <= 1040 && lay.wrapLeft > 0, JSON.stringify(lay));
-    else check(`[${w}] one column; the footer after the hazard cards`, !lay.twoCols && lay.hazardsBelowPlace && lay.footAfterHazards, JSON.stringify(lay));
+    if (w === 1280) check(`[${w}] two columns (max 1200), map - place - buttons in a row - cards in two columns`, lay.twoCols && lay.order && lay.wrap === 1200 && lay.wrapLeft > 0 && lay.navRows === 1 && lay.cards2, JSON.stringify(lay));
+    else check(`[${w}] one column, the same order, buttons 2 x 2`, lay.oneCol && lay.order && lay.navRows === 2 && !lay.cards2, JSON.stringify(lay));
     await shot(s, `20-ref-A-${w}.png`, w);
 
     // E: details opened with the keyboard (outer, then nested), summary text switches, closes again
@@ -308,15 +317,21 @@ async function main() {
     check(`[${w}] no CSP violation on the page`, (await evaluate(s, "window.__csp.length")) === 0, await evaluate(s, "window.__csp.join(' | ')"));
   }
 
+  }
+
+  if (part("places")) {
   // 4b. saved places (Phase UI-3A): register, reload, choose, rapid switching, rename, delete, broken / failing storage
   let savedDoc = null;        // the list registered at 390 px, given again at 1280 px (same origin, same storage)
   for (const [metrics, w] of [[PHONE, 390], [DESKTOP, 1280]]) {
     s = await newPage(metrics);
     await open(s, P.ui2);
-    const names = () => evaluate(s, "[...document.querySelectorAll('#places-list .hr-place-pick')].map(b=>b.textContent)");
+    const names = () => evaluate(s, "[...document.querySelectorAll('#places-list .u3-place-pick')].map(b=>b.textContent)");
     const msg = () => evaluate(s, "document.getElementById('places-msg').hidden ? '' : document.getElementById('places-msg').textContent");
-    const rowButton = (name, label) => evaluate(s, `(()=>{const li=[...document.querySelectorAll('#places-list li')].find(l=>l.querySelector('.hr-place-pick')&&l.querySelector('.hr-place-pick').textContent===${JSON.stringify(name)});` +
-      `const b=[...li.querySelectorAll('button')].find(b=>b.textContent===${JSON.stringify(label)});b.click();return true})()`);
+    const saveMsg = () => evaluate(s, "document.getElementById('save-msg').textContent");
+    // a row: the name chooses it; 「…」 opens the menu below the list, where the label is pressed
+    const rowButton = (name, label) => evaluate(s, `(()=>{const li=[...document.querySelectorAll('#places-list li')].find(l=>l.querySelector('.u3-place-pick').textContent===${JSON.stringify(name)});` +
+      (name === label ? "li.querySelector('.u3-place-pick').click();" :
+        `li.querySelector('.u3-more').click();[...document.querySelectorAll('#place-menu button')].find(b=>b.textContent===${JSON.stringify(label)}).click();`) + "return true})()");
     const lastUrl = () => evaluate(s, "(()=>{const e=performance.getEntriesByType('resource').filter(e=>e.name.includes('/api/v1/location'));return e.length?new URL(e[e.length-1].name).search:''})()");
     const register = async (name) => {
       await evaluate(s, "document.getElementById('save-place').click()");
@@ -327,14 +342,17 @@ async function main() {
     const reload = async () => { await open(s, P.ui2); };
 
     if (w === 390) {
-      check("places: empty state shown, register hidden before a result", (await evaluate(s, "!document.getElementById('places-empty').hidden && document.getElementById('save-box').hidden")) &&
-        (await evaluate(s, "document.querySelector('.hr-places-note').textContent")).includes("このブラウザの中だけに保存"));
+      check("places: empty state shown, register hidden before a result", (await evaluate(s, "!document.getElementById('places-empty').hidden && !document.getElementById('save-place')")) &&
+        (await evaluate(s, "document.getElementById('places-note').textContent")).includes("このブラウザの中だけに保存"));
       await shot(s, "40-places-empty-390.png", 390);
       await ask(s, "8", "139.767125");
-      check("places: register offered after a result", !(await evaluate(s, "document.getElementById('save-box').hidden")));
+      check("places: register offered after a result", await evaluate(s, "!!document.getElementById('save-place')"));
       const suggested = await register("自宅");
       check("places: the estimated address is suggested as the name (editable)", suggested === "テスト県テスト市本町一丁目付近", suggested);
-      check("places: registered", JSON.stringify(await names()) === JSON.stringify(["自宅"]) && (await msg()).includes("「自宅」を登録しました"));
+      check("places: registered", JSON.stringify(await names()) === JSON.stringify(["自宅"]) && (await saveMsg()) === "「自宅」を「よく確認する場所」に登録しました（1件 / 30件）。" &&
+        (await evaluate(s, "document.getElementById('places-total').textContent")) === "1件 / 30件", await saveMsg());
+      check("places: the answer on screen is the saved place now, register gone", /^登録地点\s*自宅/m.test(await text(s)) && !(await evaluate(s, "document.getElementById('save-place')")) &&
+        (await evaluate(s, "document.querySelector('#places-list li.cur').textContent")) === "自宅");
       await ask(s, "4", "139.8"); await register("職場");
       await ask(s, "2", "0"); await register("遅い場所");
       await ask(s, "3", "0"); await register("速い場所");
@@ -361,12 +379,12 @@ async function main() {
     await rowButton("自宅", "自宅");
     check(`[${w}] places: choosing asks the API with the stored coordinates`, (await settled(s)) === "done" && (await lastUrl()) === "?lat=8&lon=139.767125", await lastUrl());
     t = await text(s);
-    check(`[${w}] places: heading is the saved name`, t.includes("自宅（推定住所）") && !t.includes("指定地点（推定住所）"));
+    check(`[${w}] places: heading is the saved name`, /^登録地点\s*自宅/m.test(t) && !t.includes("指定地点"));
     check(`[${w}] places: the UI-2 result screen (chips, classes)`, JSON.stringify(await chips(s, "flood")) === JSON.stringify(["in:区域内 2"]) &&
       (await cardText(s, "flood")).includes("隅田川 · 想定最大規模"));
     check(`[${w}] places: no GPS started, register not offered for a saved place`, (await evaluate(s, "window.__geo")) === 0 &&
-      (await evaluate(s, "document.getElementById('save-box').hidden")) &&
-      (await evaluate(s, "document.querySelector('#places-list li.selected .hr-place-pick').getAttribute('aria-current')")) === "true");
+      (await evaluate(s, "!document.getElementById('save-place')")) &&
+      (await evaluate(s, "document.querySelector('#places-list li.cur .u3-place-pick').getAttribute('aria-current')")) === "true");
     check(`[${w}] places: no horizontal scroll`, await noHScroll(s));
     await shot(s, `42-place-result-${w}.png`, w);
 
@@ -375,25 +393,25 @@ async function main() {
     await rowButton("速い場所", "速い場所");
     await sleep(2500);
     t = await text(s);
-    check(`[${w}] places: rapid switching shows only the newest`, t.includes("新しい応答") && !t.includes("古い応答") && t.includes("速い場所（推定住所）"));
+    check(`[${w}] places: rapid switching shows only the newest`, t.includes("新しい応答") && !t.includes("古い応答") && /^登録地点\s*速い場所/m.test(t));
 
     if (w === 390) {
       // rename (the shown heading follows), cancel and confirm a delete, reload
       await rowButton("速い場所", "名前を変更");
-      check("places: rename form opens with the current name", (await evaluate(s, "document.querySelector('#place-edit .hr-place-input').value")) === "速い場所");
+      check("places: rename form opens with the current name", (await evaluate(s, "document.querySelector('#place-menu input').value")) === "速い場所");
       await shot(s, "43-place-rename-390.png", 390);
-      await evaluate(s, "document.querySelector('#place-edit .hr-place-input').value='  '; document.querySelector('#place-edit form button[type=submit]').click()");
+      await evaluate(s, "document.querySelector('#place-menu input').value='  '; document.querySelector('#place-menu form button[type=submit]').click()");
       check("places: an empty name is refused", (await msg()).includes("1〜40文字"));
-      await evaluate(s, "document.querySelector('#place-edit .hr-place-input').value='駅前'; document.querySelector('#place-edit form button[type=submit]').click()");
+      await evaluate(s, "document.querySelector('#place-menu input').value='駅前'; document.querySelector('#place-menu form button[type=submit]').click()");
       check("places: renamed by id; the heading follows", JSON.stringify((await names()).slice(2, 4)) === JSON.stringify(["遅い場所", "駅前"]) &&
-        (await text(s)).includes("駅前（推定住所）"));
+        /^登録地点\s*駅前/m.test(await text(s)));
       await rowButton("職場", "削除");
-      check("places: delete asks first", (await evaluate(s, "document.querySelector('.hr-place-confirm-text').textContent")) === "「職場」を削除しますか？");
+      check("places: delete asks first", (await evaluate(s, "document.querySelector('#place-menu p').textContent")) === "「職場」を削除しますか？");
       await shot(s, "44-place-delete-confirm-390.png", 390);
-      await evaluate(s, "[...document.querySelectorAll('.hr-place-confirm button')].find(b=>b.textContent==='やめる').click()");
+      await evaluate(s, "[...document.querySelectorAll('#place-menu button')].find(b=>b.textContent==='やめる').click()");
       check("places: cancel keeps it", (await names()).includes("職場"));
       await rowButton("職場", "削除");
-      await evaluate(s, "[...document.querySelectorAll('.hr-place-confirm button')].find(b=>b.textContent==='削除する').click()");
+      await evaluate(s, "[...document.querySelectorAll('#place-menu button')].find(b=>b.textContent==='削除する').click()");
       check("places: deleted", !(await names()).includes("職場") && (await msg()).includes("「職場」を削除しました"));
       await reload();
       check("places: rename and delete kept after a reload", JSON.stringify(await names()) ===
@@ -403,9 +421,9 @@ async function main() {
       await ask(s, "6", "139");
       await evaluate(s, "Storage.prototype.setItem=function(){throw new DOMException('full','QuotaExceededError')}; true");
       await register("保存できない場所");
-      check("places: save failure reported, list unchanged", (await msg()).includes("保存できませんでした") && (await names()).length === 4);
+      check("places: save failure reported, list unchanged", (await saveMsg()).includes("保存できませんでした") && (await names()).length === 4);
       await rowButton("自宅", "名前を変更");
-      await evaluate(s, "document.querySelector('#place-edit .hr-place-input').value='新しい名前'; document.querySelector('#place-edit form button[type=submit]').click()");
+      await evaluate(s, "document.querySelector('#place-menu input').value='新しい名前'; document.querySelector('#place-menu form button[type=submit]').click()");
       check("places: rename failure reported, the old name kept", (await msg()).includes("保存できませんでした"));
       await shot(s, "45-place-save-failed-390.png", 390);
       await reload();
@@ -427,6 +445,9 @@ async function main() {
     check(`[${w}] places: no CSP violation`, (await evaluate(s, "window.__csp.length")) === 0);
   }
 
+  }
+
+  if (part("list")) {
   // 4c. the saved-places list (Phase UI-3A.1): 1-3 rows use their own height; 4-30 keep 3 rows and scroll inside
   for (const [metrics, w] of [[PHONE, 390], [DESKTOP, 1280]]) {
     s = await newPage(metrics);
@@ -449,7 +470,7 @@ async function main() {
       if ([1, 4, 30].includes(n) || w === 390) await shot(s, `50-places-${n}-${w}.png`, w);
     }
     const row = heights[1].h;
-    check(`[${w}] list rows: one height for every row`, [1, 2, 3, 4, 30].every((n) => heights[n].rows.slice(1).every((h) => h === 52)) && heights[1].rows[0] === 51,
+    check(`[${w}] list rows: one height for every row`, [1, 2, 3, 4, 30].every((n) => heights[n].rows.slice(1).every((h) => h === 52)) && heights[1].rows[0] === 52,
       JSON.stringify(heights[30].rows.slice(0, 4)));
     check(`[${w}] list 1-3: only the height needed`, heights[2].h > heights[1].h && heights[3].h > heights[2].h && heights[3].h - heights[2].h === heights[2].h - heights[1].h &&
       heights[3].scroll <= heights[3].client, JSON.stringify([heights[1].h, heights[2].h, heights[3].h]));
@@ -462,33 +483,41 @@ async function main() {
     check(`[${w}] list 30: the last place reached by scrolling`, lastVisible);
     const longName = "とても長い名前の場所（駅の東口を出て右側にある公園の入口付近）";
     check(`[${w}] list: a long name is cut on the row, the full name kept (title)`, await evaluate(s,
-      `(()=>{const b=document.getElementById('places-list').lastElementChild.querySelector('.hr-place-pick');const sp=b.querySelector('.hr-place-label');return b.title===${JSON.stringify(longName)}&&sp.textContent===${JSON.stringify(longName)}&&sp.scrollWidth>sp.clientWidth})()`));
-    await evaluate(s, "document.getElementById('places-list').lastElementChild.querySelector('.hr-place-pick').click()");
+      `(()=>{const b=document.getElementById('places-list').lastElementChild.querySelector('.u3-place-pick');const sp=b.querySelector('.u3-place-name');return b.title===${JSON.stringify(longName)}&&sp.textContent===${JSON.stringify(longName)}&&sp.scrollWidth>sp.clientWidth})()`));
+    await evaluate(s, "document.getElementById('places-list').lastElementChild.querySelector('.u3-place-pick').click()");
     check(`[${w}] list 30: choosing the last place asks the API and shows its full name`, (await settled(s)) === "done" &&
       (await evaluate(s, "document.getElementById('loc-name').textContent")) === longName);
     check(`[${w}] list 30: no horizontal scroll`, await noHScroll(s));
     // keyboard: focus moves the list to the focused row; Enter chooses it
-    await evaluate(s, "document.getElementById('places-list').scrollTop = 0; document.getElementById('places-list').children[20].querySelector('.hr-place-pick').focus(); true");
+    await evaluate(s, "document.getElementById('places-list').scrollTop = 0; document.getElementById('places-list').children[20].querySelector('.u3-place-pick').focus(); true");
     check(`[${w}] keyboard: a focused row is scrolled into view`, (await evaluate(s, "document.getElementById('places-list').scrollTop")) > 0);
     await pressKey(s, "Enter", "Enter", 13);
     check(`[${w}] keyboard: Enter chooses the focused place`, (await settled(s)) === "done" && (await evaluate(s, "document.getElementById('loc-name').textContent")) === "場所21");
     // rename / delete of a row deep in the list: the form is below the list, whole, usable
-    await evaluate(s, "document.getElementById('places-list').children[25].querySelector('.hr-place-actions button').click(); true");
+    await evaluate(s, "document.getElementById('places-list').children[25].querySelector('.u3-more').click(); true");
     await sleep(50);
-    const edit = await evaluate(s, `(()=>{const e=document.getElementById('place-edit'),l=document.getElementById('places-list');const r=e.getBoundingClientRect();
+    check(`[${w}] 「…」: its menu below the list, focused, the row kept in view`, await evaluate(s, `(()=>{const l=document.getElementById('places-list');const m=l.children[25].querySelector('.u3-more');
+      return m.getAttribute('aria-expanded')==='true' && m.getAttribute('aria-label')==='「場所26」の操作（名前を変更・削除）' && l.scrollTop>0 &&
+        [...document.querySelectorAll('#place-menu button')].map(b=>b.textContent).join()==='名前を変更,削除,閉じる' && document.activeElement.textContent==='名前を変更'})()`));
+    await shot(s, `53-places-menu-${w}.png`, w);
+    await evaluate(s, "document.querySelectorAll('#place-menu button')[2].click(); true");
+    check(`[${w}] 「…」: 閉じる puts the focus back on the row`, await evaluate(s, "document.getElementById('place-menu').hidden && document.activeElement===document.getElementById('places-list').children[25].querySelector('.u3-more')"));
+    await evaluate(s, "document.getElementById('places-list').children[25].querySelector('.u3-more').click(); document.querySelector('#place-menu button').click(); true");
+    await sleep(50);
+    const edit = await evaluate(s, `(()=>{const e=document.getElementById('place-menu'),l=document.getElementById('places-list');const r=e.getBoundingClientRect();
       return {shown:!e.hidden, outside:!l.contains(e), below:r.top>=l.getBoundingClientRect().bottom, h:Math.round(r.height), focus:document.activeElement===e.querySelector('input'),
               value:e.querySelector('input')&&e.querySelector('input').value, listH:Math.round(l.getBoundingClientRect().height)}})()`);
     check(`[${w}] rename: the form below the list, whole, focused`, edit.shown && edit.outside && edit.below && edit.h > 100 && edit.focus && edit.value === "場所26" &&
       edit.listH === heights[3].h, JSON.stringify(edit));
     await shot(s, `51-places-rename-${w}.png`, w);
-    await evaluate(s, "document.querySelector('#place-edit .hr-place-input').value='名前を変えた場所'");
+    await evaluate(s, "document.querySelector('#place-menu input').value='名前を変えた場所'");
     await pressKey(s, "Enter", "Enter", 13);
-    check(`[${w}] rename with the keyboard (Enter)`, (await evaluate(s, "[...document.querySelectorAll('#places-list .hr-place-pick')][25].textContent")) === "名前を変えた場所" &&
-      (await evaluate(s, "document.getElementById('place-edit').hidden")));
-    await evaluate(s, "[...document.getElementById('places-list').children[29].querySelectorAll('.hr-place-actions button')][1].click(); true");
+    check(`[${w}] rename with the keyboard (Enter)`, (await evaluate(s, "[...document.querySelectorAll('#places-list .u3-place-pick')][25].textContent")) === "名前を変えた場所" &&
+      (await evaluate(s, "document.getElementById('place-menu').hidden")));
+    await evaluate(s, "document.getElementById('places-list').children[29].querySelector('.u3-more').click(); document.querySelectorAll('#place-menu button')[1].click(); true");
     await sleep(50);
     check(`[${w}] delete: the confirmation below the list, focused on 削除する`, await evaluate(s,
-      "!document.getElementById('place-edit').hidden && document.activeElement.textContent==='削除する' && document.querySelector('.hr-place-confirm-text').textContent.startsWith('「とても長い名前')"));
+      "!document.getElementById('place-menu').hidden && document.activeElement.textContent==='削除する' && document.querySelector('#place-menu p').textContent.startsWith('「とても長い名前')"));
     await shot(s, `52-places-delete-${w}.png`, w);
     await pressKey(s, "Enter", "Enter", 13);
     check(`[${w}] delete with the keyboard: 29 left, still 3 rows`, (await evaluate(s, "document.getElementById('places-list').children.length")) === 29 &&
@@ -496,9 +525,11 @@ async function main() {
     check(`[${w}] list: no horizontal scroll`, await noHScroll(s));
   }
 
+  }
+
   // 4d. map selection (Phase UI-3B): open, tiles, drag / zoom (no selection, no request), tap -> marker, confirm
   // -> the Location API with exactly the selected text, register, cancel keeps the result, keyboard, tile failure
-  {
+  if (part("map")) {
     tiles.mode = "ok";
     s = await newPage(PHONE);
     await open(s, P.ui1);
@@ -581,7 +612,7 @@ async function main() {
       !(await evaluate(s, "document.getElementById('map-dialog').open")) && (await apiCalls()) === calls0 + 1 &&
       (await lastUrl()) === `?lat=${want2.lat}&lon=${want2.lon}`, await lastUrl());
     t = await text(s);
-    check("map: heading 選択した地点; coordinates as sent; the result screen", t.includes("選択した地点（推定住所）") && t.includes(`${want2.lat}, ${want2.lon}`) &&
+    check("map: heading 地図で選んだ地点; coordinates as sent; the result screen", /^地図で選んだ地点\s*推定住所/m.test(t) && t.includes(`${want2.lat}, ${want2.lon}`) &&
       JSON.stringify(await evaluate(s, "[...document.querySelectorAll('.hr-hz')].map(c=>c.dataset.state)")) === JSON.stringify(["in", "out", "hold", "na"]));
     check("map: focus back on 地図から選ぶ", await evaluate(s, "document.activeElement===document.getElementById('map-open')"));
     await shot(s, "61-map-result-390.png", 390);
@@ -678,18 +709,234 @@ async function main() {
     check("[1280] map: the dialog centred, not full width", await evaluate(s, "(()=>{const r=document.getElementById('map-dialog').getBoundingClientRect();return r.width<=920&&r.left>100})()"));
     await shotView("63-map-selected-1280.png");
     await evaluate(s, "document.getElementById('map-confirm').click()");
-    check("[1280] map: confirm -> the result", (await settled(s)) === "done" && (await text(s)).includes("選択した地点（推定住所）"));
+    check("[1280] map: confirm -> the result", (await settled(s)) === "done" && /^地図で選んだ地点\s*推定住所/m.test(await text(s)));
     await shot(s, "64-map-result-1280.png", 1280);
     check("[1280] map: no CSP violation", (await evaluate(s, "window.__csp.length")) === 0, await evaluate(s, "window.__csp.join(' | ')"));
   }
 
+  // 4e. Phase UI-3C: the surroundings map (folded, nothing loaded; layers; full screen; touch), the buttons to the cards
+  if (part("around")) for (const [metrics, w] of [[PHONE, 390], [DESKTOP, 1280]]) {
+    const A = (name, ok, detail) => check(`[${w}] ${name}`, ok, detail);
+    const st = () => evaluate(s, "(()=>{const x=window.HereRiskMap.around.state();return {...x,center:x.center&&[x.center.lat,x.center.lng]}})()");
+    const ready = async () => { for (let i = 0; i < 200; i++) { const x = await st(); if (x.loaded && ["ok", "partial", "failed"].includes(x.tileState)) return x; await sleep(50); } return st(); };
+    const js = (e) => evaluate(s, e);
+    const click = (id) => js(`document.getElementById('${id}').click()`);
+    const shown = (id) => js(`(()=>{const e=document.getElementById('${id}');return !!e&&e.getClientRects().length>0})()`);
+    const calls = () => js("performance.getEntriesByType('resource').filter(e=>e.name.includes('/api/v1/location')).length");
+    const view = (x) => JSON.stringify([x.center, x.zoom, x.layers]);
+    // the same view: zoom and layers equal, the centre within 1.5 px (Leaflet keeps it on whole pixels)
+    const px = (a, b) => Math.hypot(a.center[0] - b.center[0], (a.center[1] - b.center[1]) * Math.cos(a.center[0] * Math.PI / 180)) * 111320 /
+      (156543 * Math.cos(a.center[0] * Math.PI / 180) / 2 ** a.zoom);
+    const same = (a, b) => a.zoom === b.zoom && JSON.stringify(a.layers) === JSON.stringify(b.layers) && px(a, b) < 1.5;
+    const shotView = async (name) => { const r = await send("Page.captureScreenshot", { format: "png" }, s); writeFileSync(join(OUT, name), Buffer.from(r.data, "base64")); };
+    const centre = () => js("(()=>{const r=document.getElementById('around-map').getBoundingClientRect();return [r.left+r.width/2,r.top+r.height/2]})()");
+    const touch = (type, pts) => send("Input.dispatchTouchEvent", { type, touchPoints: pts.map(([x, y], id) => ({ x, y, id })) }, s);
+    const mouse = (type, x, y, more = {}) => send("Input.dispatchMouseEvent", { type, x, y, button: "left", buttons: type === "mouseReleased" ? 0 : 1, clickCount: 1, ...more }, s);
+    const drag = async (x, y, dx, dy) => {
+      if (w === 390) {
+        await touch("touchStart", [[x, y]]);
+        for (let i = 1; i <= 8; i++) { await touch("touchMove", [[x + dx * i / 8, y + dy * i / 8]]); await sleep(16); }
+        await touch("touchEnd", []);
+      } else {
+        await mouse("mouseMoved", x, y, { buttons: 0, button: "none" });
+        await mouse("mousePressed", x, y);
+        for (let i = 1; i <= 8; i++) { await mouse("mouseMoved", x + dx * i / 8, y + dy * i / 8); await sleep(16); }
+        await mouse("mouseReleased", x + dx, y + dy);
+      }
+      await sleep(700);
+    };
+    tiles.mode = "ok"; tiles.requests = 0;
+    s = await newPage(metrics);
+    await open(s, P.ui1);
+    await js("localStorage.clear()");
+    if (w === 390) await send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 }, s);
+    await ask(s, "35.681236", "139.767125");
+    await sleep(300);
+    A("around: folded after an answer; no Leaflet, no tile requested", !(await shown("around-body")) && (await shown("around-toggle")) && tiles.requests === 0 &&
+      (await js("!window.L && performance.getEntriesByType('resource').every(e=>!/leaflet|cyberjapandata/.test(e.name)) && document.getElementById('around-toggle').getAttribute('aria-expanded')==='false'")));
+    await shot(s, `70-ui3c-initial-${w}.png`, w);
+
+    await click("around-toggle");
+    let x0 = await ready();
+    A("around: 表示する loads the map at the point, zoom 16, all four layers", x0.tileState === "ok" && tiles.requests > 0 && x0.zoom === 16 && x0.center[0] === 35.681236 && x0.center[1] === 139.767125 &&
+      x0.layers.length === 4 && (await js("document.getElementById('around-toggle').textContent.trim()")) === "折りたたむ", JSON.stringify(x0));
+    A("around: the marker at the centre with its label; attribution; the map's height", await js(`(()=>{const f=document.querySelector('#around .u3-map').getBoundingClientRect(),p=document.querySelector('#around .hr-map-pin-selected').getBoundingClientRect();
+      return Math.abs(p.left+p.width/2-f.left-f.width/2)<3&&Math.abs(p.bottom-f.top-f.height/2)<3&&Math.round(f.height)===${w === 390 ? 210 : 380}&&document.querySelector('.u3-pin-label').textContent==='判定地点'&&
+        document.querySelector('#around .leaflet-control-attribution').textContent.includes('地理院タイル')})()`));
+    A("around: five sources drawn apart, the order of the panes fixed, marked as synthetic", (await js("['storm_surge','tsunami','flood','landslide'].map(h=>{const p=document.querySelector('.leaflet-u3-'+h+'-pane');return getComputedStyle(p).zIndex+':'+p.querySelectorAll('path').length}).join()")) ===
+      "410:1,420:1,430:2,440:2" && (await shown("around-badge")) && (await shown("around-layers")) && !(await shown("around-none")));
+    A("around: the patterns and broken lines", (await js("['tsunami','storm_surge','flood'].flatMap(h=>[...document.querySelectorAll('.leaflet-u3-'+h+'-pane path')]).map(p=>p.getAttribute('fill')+'/'+p.getAttribute('stroke-dasharray')).join()")) ===
+      "url(#u3-pt-tsunami)/null,url(#u3-pt-surge)/2 3,rgba(79,169,214,0.30)/null,rgba(79,169,214,0.22)/7 4" && (await js("document.querySelectorAll('#around-map pattern').length")) === 2);
+    await click("around-legend-btn");
+    A("around: the legend, one row per source", (await shown("around-legend")) && (await js("document.querySelectorAll('#around-legend .u3-lg svg rect').length")) === 5);
+    await shot(s, `71-ui3c-map-open-${w}.png`, w);
+    await click("around-legend-btn");
+
+    if (w === 1280) {                                  // the narrowest two-column width: four buttons still in a row
+      await send("Emulation.setDeviceMetricsOverride", { ...DESKTOP, width: 960 }, s); await sleep(300);
+      const n = await js("(()=>{const a=[...document.querySelectorAll('.u3-nav')];return {rows:new Set(a.map(x=>Math.round(x.getBoundingClientRect().top))).size,cut:a.some(x=>x.scrollWidth>x.clientWidth),name:Math.max(...a.map(x=>x.querySelector('.u3-nav-nm').getBoundingClientRect().height))}})()");
+      check("[960] nav: four in a row, nothing cut, names on one line, no horizontal scroll", n.rows === 1 && !n.cut && n.name < 24 && (await noHScroll(s)), JSON.stringify(n));
+      await shot(s, "76-ui3c-960.png", 960);
+      await send("Emulation.setDeviceMetricsOverride", metrics, s); await sleep(300);
+    }
+
+    // layers: each on its own; not tied to the buttons below
+    await js("document.querySelector('.u3-ly[data-hazard=tsunami]').click()");
+    A("around: one layer off, the others stay", JSON.stringify((await st()).layers.sort()) === JSON.stringify(["flood", "landslide", "storm_surge"]) &&
+      (await js("document.querySelector('.leaflet-u3-tsunami-pane').querySelectorAll('path').length===0&&document.querySelector('.u3-ly[data-hazard=tsunami]').getAttribute('aria-pressed')==='false'")));
+    const n0 = await calls();
+
+    // moving: no result changes, nothing asked; 「判定地点に戻る」
+    const before = await js("document.getElementById('place').innerText");
+    await js("document.getElementById('around').scrollIntoView({block:'center',behavior:'instant'})");
+    A("around: no 判定地点に戻る while the point is in the centre", !(await shown("around-recenter")));
+    let [cx, cy] = await centre();
+    if (w === 1280) {
+      await drag(cx - 100, cy + 60, 120, 40);
+      A("around: the mouse drags the map", (await st()).center[1] < x0.center[1]);
+      const z = (await st()).zoom, y = await js("window.scrollY");
+      await send("Input.dispatchMouseEvent", { type: "mouseWheel", x: cx, y: cy, deltaX: 0, deltaY: 120 }, s);
+      await sleep(600);
+      A("around: the wheel scrolls the page, not the map", (await st()).zoom === z && (await js("window.scrollY")) > y);
+    } else {
+      const y = await js("window.scrollY");
+      await touch("touchStart", [[cx - 60, cy]]);
+      await sleep(50);
+      const hint = await shown("around-hint");
+      for (let i = 1; i <= 8; i++) { await touch("touchMove", [[cx - 60, cy - i * 10]]); await sleep(16); }
+      await touch("touchEnd", []);
+      await sleep(500);
+      const x1 = await st();
+      A("around: one finger scrolls the page, not the map, and says how to move it", hint && (await js("window.scrollY")) > y + 20 && same({ ...x1, layers: [] }, { ...x0, layers: [] }), `hint ${hint}, scroll ${y} -> ${await js("window.scrollY")}, ${view(x1)}`);
+      await sleep(1400);
+      A("around: the hint goes away", !(await shown("around-hint")));
+      await js("document.getElementById('around').scrollIntoView({block:'center',behavior:'instant'})");
+      await sleep(100);
+      [cx, cy] = await centre();
+      const y2 = await js("window.scrollY");
+      await touch("touchStart", [[cx - 60, cy], [cx + 20, cy]]);
+      for (let i = 1; i <= 8; i++) { await touch("touchMove", [[cx - 60 + i * 8, cy + i * 5], [cx + 20 + i * 8, cy + i * 5]]); await sleep(16); }
+      await touch("touchEnd", []);
+      await sleep(700);
+      const x2 = await st();
+      A("around: two fingers move the map, the page stays", x2.center[1] < x0.center[1] && x2.center[0] > x0.center[0] && x2.zoom === 16 && (await js("window.scrollY")) === y2 && !(await shown("around-hint")), JSON.stringify(x2.center));
+    }
+    A("around: moving asks nothing, the result stays", (await calls()) === n0 && (await js("document.getElementById('place').innerText")) === before);
+    A("around: 判定地点に戻る appears", await shown("around-recenter"));
+
+    // folded and shown again, full screen and back: the same view
+    await js("document.querySelector('#around .leaflet-control-zoom-out').click()");
+    await sleep(600);
+    const v = await st();
+    await click("around-toggle"); await sleep(100);
+    A("around: folded", !(await shown("around-body")));
+    await click("around-toggle"); await sleep(300);
+    A("around: shown again with the same centre, zoom and layers", same(await st(), v) && v.zoom === 15, view(v));
+    const scroll = await js("window.scrollY");
+    await js("document.getElementById('around-full').focus();document.getElementById('around-full').click()");
+    await sleep(400);
+    const f = await js(`(()=>{const e=document.getElementById('around'),r=e.getBoundingClientRect(),side=document.querySelector('.u3-fsside').getBoundingClientRect(),m=document.querySelector('#around .u3-map').getBoundingClientRect();
+      return {all:r.left===0&&r.top===0&&r.width===innerWidth&&r.height===innerHeight,role:e.getAttribute('role')+e.getAttribute('aria-modal'),focus:document.activeElement.id,
+        inert:document.querySelector('.u3-sel').closest('[inert]')!==null&&document.getElementById('place').inert&&document.querySelector('header').inert&&!e.closest('[inert]'),
+        lock:getComputedStyle(document.documentElement).overflowY,side:Math.round(side.width),right:side.left>=m.right,below:side.top>=m.bottom,map:Math.round(m.height)}})()`);
+    A("around: full screen: whole window, a modal dialog, focus on 閉じる, the rest inert", f.all && f.role === "dialogtrue" && f.focus === "around-close" && f.inert && f.lock === "hidden" &&
+      (w === 1280 ? f.side === 320 && f.right : f.below) && f.map > 300, JSON.stringify(f));
+    A("around: full screen keeps the view", same(await st(), v), view(await st()));
+    await click("around-legend-btn"); await sleep(300);
+    await shotView(`72-ui3c-full-${w}.png`);
+    await click("around-legend-btn"); await sleep(200);
+    [cx, cy] = await centre();
+    const pageY = await js("window.scrollY");
+    await drag(cx, cy, 80, 30);
+    const v2 = await st();
+    A("around: full screen: one finger / the mouse moves the map, the page does not scroll", v2.center[1] < v.center[1] && (await js("window.scrollY")) === pageY && !(await shown("around-hint")));
+    if (w === 1280) {
+      await send("Input.dispatchMouseEvent", { type: "mouseWheel", x: cx, y: cy, deltaX: 0, deltaY: -240 }, s);
+      await sleep(900);
+      A("around: full screen: the wheel zooms", (await st()).zoom > v2.zoom);
+    }
+    const v3 = await st();
+    await pressKey(s, "Escape", "Escape", 27);
+    await sleep(300);
+    A("around: Escape closes; focus on the full-screen button; the page where it was; the view kept", !(await st()).full && (await js("document.activeElement.id")) === "around-full" &&
+      (await js("window.scrollY")) === scroll && same(await st(), v3) && (await js("document.querySelectorAll('[inert]').length===0&&!document.getElementById('around').hasAttribute('role')")), `${scroll} ${await js("window.scrollY")}`);
+    await click("around-recenter"); await sleep(200);
+    const v4 = await st();
+    A("around: 判定地点に戻る puts the point in the centre and goes away", px(v4, x0) < 1.5 && v4.zoom === v3.zoom && !(await shown("around-recenter")));
+
+    // a new answer: still open, the same map at the new point; layers as chosen
+    await ask(s, "35.69", "139.75");
+    await sleep(300);
+    const v5 = await st();
+    A("around: a new answer keeps it open and moves the map and the marker", (await shown("around-body")) && v5.center[0] === 35.69 && v5.center[1] === 139.75 && v5.layers.length === 3 &&
+      (await js("document.querySelectorAll('#around .hr-map-pin-selected').length")) === 1);
+
+    // the buttons: words as the chips, the card reached, highlighted, focused; the way back
+    A("nav: states as on the cards", (await js("[...document.querySelectorAll('.u3-nav')].map(a=>a.className.split(' ')[1]+' '+[...a.querySelectorAll('.u3-st,small')].map(x=>x.textContent).join(' ')).join('|')")) ===
+      "st-in 区域内 原典2件|st-out 区域外 安全の意味ではありません|st-hold 判定保留 理由を確認|st-na 利用不可 詳細を確認");
+    for (const [i, id] of ["hz-flood", "hz-tsunami", "hz-surge", "hz-land"].entries()) {
+      const key = i % 2 === 1;
+      await js(`window.scrollTo({top:0,behavior:'instant'});document.querySelectorAll('.u3-nav')[${i}].focus({preventScroll:true})`);
+      if (key) await pressKey(s, "Enter", "Enter", 13); else await js(`document.querySelectorAll('.u3-nav')[${i}].click()`);
+      const lit = await js(`document.querySelectorAll('.u3-hl').length===1&&document.getElementById('${id}').classList.contains('u3-hl')&&document.activeElement.id==='${id}'`);
+      await sleep(900);
+      const at = await js(`(()=>{const r=document.getElementById('${id}').getBoundingClientRect();return {top:Math.round(r.top),end:Math.abs(innerHeight+scrollY-document.documentElement.scrollHeight)<2}})()`);
+      A(`nav: ${id} (${key ? "Enter" : "click"}): the card 12px below the top, highlighted, focused`, lit && (at.top === 12 || (at.end && at.top > 0)), JSON.stringify([lit, at]));
+      if (i === 0) await shotView(`73-ui3c-nav-flood-${w}.png`);
+    }
+    await sleep(1200);
+    A("nav: the highlight ends", (await js("document.querySelectorAll('.u3-hl').length")) === 0);
+    await js("document.querySelector('#hz-land .u3-back').click()"); await sleep(900);
+    A("nav: 状態の一覧に戻る", (await js("document.activeElement.id")) === "rel-title" && (await js("document.getElementById('rel-title').getBoundingClientRect().top")) >= 0);
+    await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] }, s);
+    await js("window.scrollTo(0,0);document.querySelector('.u3-nav').click()");
+    A("nav: reduced motion: at once, a still frame", (await js("(()=>{const c=document.getElementById('hz-flood'),g=getComputedStyle(c);const top=Math.round(c.getBoundingClientRect().top),end=Math.abs(innerHeight+scrollY-document.documentElement.scrollHeight)<2;return (top===12||end&&top>0)+g.animationName+(g.boxShadow!=='none')})()")) === "truenonetrue");
+    await send("Emulation.setEmulatedMedia", { features: [] }, s);
+
+    // the saved list is full: told on the card, the button stays
+    await js(`localStorage.setItem('hererisk.places', JSON.stringify({format:'hererisk-places',version:1,places:Array.from({length:30},(_,i)=>({id:'p-'+String(i).padStart(8,'0'),name:'場所'+i,lat:'35',lon:'139'}))}))`);
+    await open(s, P.ui1);
+    await ask(s, "35.69", "139.75");
+    await js("document.getElementById('save-place').click()");
+    A("register: with 30 places the button can be pressed and tells the limit", (await js("document.getElementById('save-msg').textContent")).includes("30件まで") && !(await shown("save-form")) && !(await js("document.getElementById('save-place').disabled")));
+    // the place on screen is deleted: only a point from then on
+    await js("document.querySelector('.u3-place-pick').click()"); await settled(s);
+    await js("document.querySelector('.u3-more').click();document.querySelectorAll('#place-menu button')[1].click();document.querySelector('#place-menu button').click()");
+    A("places: deleting the place on screen leaves a point that can be registered", (await js("document.getElementById('loc-origin').textContent")) === "指定地点" && (await shown("save-place")) && (await js("document.getElementById('places-total').textContent")) === "29件 / 30件");
+    A("around: folded again after a reload", !(await shown("around-body")));
+    A("around: no horizontal scroll, no CSP violation", (await noHScroll(s)) && (await js("window.__csp.length")) === 0, await js("window.__csp.join(' | ')"));
+
+    // a real answer: no zone, no layer control; section failures; the tiles fail
+    tiles.mode = "fail";
+    s = await newPage(metrics);
+    await open(s, P.ui2);
+    await ask(s, "8", "139.767125");
+    await click("around-toggle");
+    const r = await ready();
+    A("around: real data: the point only, 準備中 told, no badge, no layer control", r.layers.length === 0 && (await js("document.querySelectorAll('#around-map path').length")) === 0 && (await js("document.getElementById('around-none').textContent")) ===
+      "ハザードの区域の表示は準備中です。地図には判定地点だけを表示しています。" && (await shown("around-none")) && !(await shown("around-layers")) && !(await shown("around-legend")) && !(await shown("around-badge")));
+    A("around: a tile failure is told inside the map's part", r.tileState === "failed" && (await js("document.getElementById('around-msg').textContent")).includes("背景地図を読み込めませんでした"));
+    await shot(s, `74-ui3c-real-tiles-failed-${w}.png`, w);
+    tiles.mode = "ok";
+    await ask(s, "4", "139.8");
+    A("nav: several states on one button, with counts", (await js("[...document.querySelectorAll('.u3-nav')[0].querySelectorAll('.u3-st,small')].map(x=>x.textContent).join()")) === "区域内 2,判定保留 1");
+    await ask(s, "5", "139");
+    A("nav: a failure and 境界付近; the failed card can be reached", (await js("[...document.querySelectorAll('.u3-nav')].slice(0,2).map(a=>a.querySelector('.u3-nav-st').innerText.replace(/\\s+/g,' ')).join('|')")) === "取得失敗 再取得できます|境界付近 区域の境界付近");
+    await click("around-toggle");
+    await shot(s, `75-ui3c-failures-${w}.png`, w);
+    A("around: no horizontal scroll, no CSP violation (real data)", (await noHScroll(s)) && (await js("window.__csp.length")) === 0);
+  }
+
+  if (part("screen")) {
   // 5. the Location API is down
   s = await newPage();
   await open(s, P.ui3);
   await submit(s, "35.6", "139.7");
   check("API unreachable: banner only", (await settled(s)) === "api_failed" && (await stateText(s)).includes("接続できませんでした") && (await noResult(s)));
   check("API unreachable: button label restored", (await evaluate(s, "document.getElementById('coords-submit').textContent")) === "この地点で調べる");
+  check("API unreachable: 再取得 next to the message asks again", await evaluate(s, "(()=>{document.getElementById('retry').click();return document.getElementById('state').dataset.state==='fetching'})()") && (await settled(s)) === "api_failed");
   await shot(s, "06-api-down-390.png", 390);
+  }
 
   // 6. a real Location API (screenshots for the owner's review; the same points as UI-1)
   if (REAL) {

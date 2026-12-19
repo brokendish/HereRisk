@@ -2,6 +2,7 @@
 
 - 状態: UI-2デザインの実装。**一般公開・本番接続の承認ではない。**
 - 作成: 2026-11-29（Claude）。基準コミット `acc0a47`（UI-1）
+- 次版: [結果画面 v0.3](result-screen-v0.3.md)（UI-3C。画面の並び・地点カードを置き換え。第2章の状態の規則は引き続き有効）
 - 前版: [結果画面 v0.1](result-screen-v0.1.md)（UI-1。構成・中継・取得の流れは本書でも同じ）
 - 上位: [Location API v0.1](../api/location-api-v0.1.md)（`location-v0.1`）、[Design Principles](../architecture/design-principles-v1.0.md)
 - 見た目の正本: [ui2-reference/hererisk.css](ui2-reference/hererisk.css)、[ui2-reference/ui2-reference.html](ui2-reference/ui2-reference.html)（例示データ。配信しない）

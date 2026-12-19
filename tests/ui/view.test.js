@@ -3,6 +3,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const V = require("../../src/hererisk/ui/static/view.js");
+const M = require("../../src/hererisk/ui/static/map.js");
 
 const src = (n) => ({ source_id: `s${n}`, organization: `機関${n}`, title: `データ${n}`, data_version: "2025" });
 const base = (over = {}) => ({
@@ -420,5 +421,65 @@ test("map: 6 fraction digits, exactly the text shown and sent; longitude wrapped
   for (const [a, b] of [[35.1, 139.1], [-33.86881, 151.20929], [26.2123456789, 127.6798765], [45.5, -179.9999999]]) {
     const c = V.mapCoordinate(a, b);
     assert.ok(V.validCoordinateText(c.lat, c.lon), `${a},${b}`);
+  }
+});
+
+// ---- Phase UI-3C: the buttons of 「公式の想定区域との関係」 and the synthetic zones ----
+const navOf = (sec) => hz(base({ hazards: { ...base().hazards, flood: sec } }), "flood");
+const words = (h) => h.nav.items.map((i) => (i.count == null ? i.label : `${i.label} ${i.count}`));
+const listed = (n, over) => ({ ...src(n), service_region_relation: "inside", zones: [], boundary_contacts: [], unknowns: [], ...over });
+const result = (n) => ({ source: src(n), original_class: { label: "x" } });
+
+test("nav: every status, with and without a reason, and a malformed answer", () => {
+  const rows = [
+    [{ status: "available", results: [result(1), result(2)] }, "in", ["区域内"], "原典2件"],
+    [{ status: "available", results: [result(1), result(1)] }, "in", ["区域内"], "原典1件"],
+    [{ status: "available", results: [{ original_class: { label: "x" } }] }, "in", ["区域内"], null],
+    [{ status: "available", results: [result(1), result(2)], sources: [listed(1, { zones: [{}] }), listed(2, { zones: [{}] })] }, "in", ["区域内 2"], "原典2件"],
+    [{ status: "no_match", results: [], searched_sources: ["s1"] }, "out", ["区域外"], "安全の意味ではありません"],
+    [{ status: "unknown", reasons: ["zone_boundary_contact"] }, "edge", ["境界付近"], "区域の境界付近"],
+    [{ status: "unknown", reasons: ["pending_geometry_zone"] }, "hold", ["判定保留"], "理由を確認"],
+    [{ status: "unknown" }, "hold", ["判定保留"], "理由を確認"],
+    [{ status: "not_available", reason: "outside_service_region" }, "na", ["利用不可"], "対象地域の外"],
+    [{ status: "not_available", reason: "out_of_coverage" }, "na", ["利用不可"], "住所データの範囲外"],
+    [{ status: "not_available" }, "na", ["利用不可"], "詳細を確認"],
+    [{ status: "not_available", reason: "something_else" }, "na", ["利用不可"], "詳細を確認"],
+    [{ status: "error", error: { message: "x" } }, "err", ["取得失敗"], "再取得できます"],
+    [{ status: "nonsense" }, "err", ["取得失敗"], "再取得できます"],
+    [undefined, "err", ["取得失敗"], "再取得できます"],
+  ];
+  for (const [sec, state, label, note] of rows) {
+    const h = navOf(sec);
+    assert.deepEqual([h.nav.state, words(h), h.nav.note], [state, label, note], JSON.stringify(sec));
+  }
+});
+
+test("nav: several states are all shown with their counts, no help line", () => {
+  const h = navOf({ status: "available", results: [result(1)], searched_sources: ["s1", "s2"],
+                    sources: [listed(1, { zones: [{}] }), listed(2, { unknowns: [{}] })] });
+  assert.deepEqual([h.nav.state, words(h), h.nav.note], ["in", ["区域内 1", "判定保留 1"], null]);
+});
+
+test("nav: the same states and counts as the card's chips", () => {
+  for (const sec of [
+    { status: "available", results: [result(1)], searched_sources: ["s1", "s2"], sources: [listed(1, { zones: [{}], unknowns: [{}] }), listed(2)] },
+    { status: "unknown", reasons: ["service_region_boundary"], searched_sources: ["s1"], sources: [listed(1)] },
+    { status: "no_match", results: [], searched_sources: ["s1"], sources: [listed(1)] },
+    { status: "not_available" }, { status: "error" }, undefined]) {
+    const h = navOf(sec);
+    assert.deepEqual(h.nav.items.map((i) => [i.state, i.count]), h.chips.map((c) => [c.state, c.count]));
+    for (const [i, c] of h.chips.entries()) assert.equal(h.nav.items[i].label, c.state === "na" ? "利用不可" : c.label);
+  }
+});
+
+test("synthetic zones: only for a sample answer, every feature says so, one entry per source", () => {
+  for (const mode of ["local", "production", undefined, null]) assert.deepEqual(M.syntheticZones(mode, 35.6, 139.7), []);
+  const zones = M.syntheticZones("sample", 35.6, 139.7);
+  assert.deepEqual(zones.map((z) => [z.hazard, z.order]), [["flood", 0], ["flood", 1], ["tsunami", 0], ["storm_surge", 0], ["landslide", 0]]);
+  for (const f of zones.flatMap((z) => z.data.features)) {
+    assert.equal(f.properties.synthetic, true);
+    const ring = f.geometry.coordinates[0];
+    assert.deepEqual(ring[0], ring.at(-1));
+    for (const [lon, lat] of ring) assert.ok(Math.abs(lon - 139.7) < 0.01 && Math.abs(lat - 35.6) < 0.01);
   }
 });

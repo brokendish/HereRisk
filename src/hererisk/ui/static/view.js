@@ -1,10 +1,10 @@
 /*
- * HereRisk UI (Phase UI-2): the Location API JSON -> what the result screen shows. Pure functions: no DOM,
+ * HereRisk UI: the Location API JSON -> what the result screen shows. Pure functions: no DOM,
  * no network. Nothing here adds a fact the API did not return: a state comes only from `status`, `reasons`
  * and the per-source lists (`zones` / `boundary_contacts` / `unknowns` / `service_region_relation` /
  * `searched_sources`); `no_match` is never "safe"; a failure is never "outside"; every result and every
  * source is kept as its own item (no representative value, no maximum, no comparison between sources).
- * Contract: docs/api/location-api-v0.1.md (location-v0.1), docs/ui/result-screen-v0.2.md.
+ * Contract: docs/api/location-api-v0.1.md (location-v0.1), docs/ui/result-screen-v0.3.md.
  */
 (function (root) {
   "use strict";
@@ -42,6 +42,9 @@
 
   const str = (v) => (typeof v === "string" && v ? v : null);
   const list = (v) => (Array.isArray(v) ? v : []);
+  // the buttons of 「公式の想定区域との関係」 (Phase UI-3C): the card's own chips, with one short line of help
+  const NAV_NOTES = { edge: "区域の境界付近", hold: "理由を確認", out: "安全の意味ではありません", err: "再取得できます" };
+  const NAV_NOT_AVAILABLE = { outside_service_region: "対象地域の外", out_of_coverage: "住所データの範囲外" };
   const sentence = (s) => (/[。．]$/.test(s) ? s : s + "。");
 
   function validCoordinateText(lat, lon) {
@@ -222,6 +225,19 @@
     return { heading: row.name, kv, cite };
   }
 
+  /* A card's chips -> its button: the same states and counts. Several states: all of them, no help line.
+   * `sources`: the number of sources the results name (null when a result names none). */
+  function navView(chips, state, reason, sources) {
+    const items = chips.map((c) => ({ state: c.state, label: c.state === "na" ? "利用不可" : c.label, count: c.count }));
+    let note = null;
+    if (items.length === 1) {
+      const inside = items[0].count == null ? sources : items[0].count;
+      note = state === "in" ? (inside ? `原典${inside}件` : null)
+        : state === "na" ? NAV_NOT_AVAILABLE[reason] || "詳細を確認" : NAV_NOTES[state];
+    }
+    return { state, items, note };
+  }
+
   function hazardView(kind, name, sec, hz, icon) {
     const state = hazardState(sec);
     const v = { kind, name, hz, icon, status: sec ? sec.status : null, state, label: STATE_LABELS[state],
@@ -230,6 +246,7 @@
     if (!sec || typeof sec !== "object") {
       v.chips = [{ state, label: v.label, count: null }];
       v.reasons = [{ text: "応答の形式を確認できませんでした。", err: true }];
+      v.nav = navView(v.chips, state, null, null);
       return v;
     }
     const sources = list(sec.sources).filter((s) => s && typeof s === "object");
@@ -276,6 +293,8 @@
     } else {
       v.chips = [{ state, label: v.label, count: null }];
     }
+    const named = rows.length && rows.every((r) => r.src && str(r.src.source_id)) ? rows.length : null;
+    v.nav = navView(v.chips, state, sec.reason, named);
     v.multi = new Set(v.chips.map((c) => c.state)).size >= 2;
     v.rows = rows.map(({ src, fromSources, ...r }) => ({ ...r, states: v.multi ? r.states : [] }));
 
