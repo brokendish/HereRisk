@@ -1,0 +1,52 @@
+# HereRisk UI + fixture elevation API on one host name - template for the OWNER (Phase UI-3C-VPS).
+# This is NOT a complete Caddyfile. Merge the two parts into the VPS's /etc/caddy/Caddyfile and keep
+# every other site as it is. Procedure: docs/operations/ui-sample-vps-runbook-v0.1.md
+# Written for Caddy 2.6.2 (Debian): the directive is "basicauth" there ("basic_auth" from 2.8).
+# Never commit the real password hash or the e-mail address.
+
+# Part 1 - add "log hererisk_error" to the EXISTING global block (keep its "email" line; a second
+# global block is an error). When a relay fails, Caddy writes the request URI to its error log even
+# without an access log; this removes lat / lon from it, for the HereRisk host only. The default log
+# keeps its format and output for every other site.
+# "log3": Caddy 2.6.2 numbers the sites that have a "log" directive from 0 in file order. The HereRisk
+# site is the 4th (after brokendish.org, ohg and api). check_caddy_logs.py verifies the number; run it
+# after every change of the Caddyfile.
+{
+	email <KEEP_THE_EXISTING_VALUE>
+	log hererisk_error {
+		include http.log.error.log3
+		format filter {
+			wrap json
+			fields {
+				request>uri query {
+					delete lat
+					delete lon
+				}
+			}
+		}
+	}
+}
+
+# Part 2 - replace the EXISTING hererisk.brokendish.org block. Keep it the LAST block of the file.
+# Do not use "handle_errors" here: in 2.6.2 it would silence the error log of the other sites too.
+hererisk.brokendish.org {
+	# gives this host its own logger name; "discard" keeps the access log off, as it is today
+	log {
+		output discard
+	}
+
+	# fixture elevation API: unchanged, with its own Bearer token and no Basic authentication
+	handle /api/v1/elevation* {
+		reverse_proxy 127.0.0.1:18080
+	}
+
+	# everything else, /api/v1/location included: the synthetic-data UI behind Basic authentication
+	handle {
+		basicauth {
+			tester <BCRYPT_HASH>
+		}
+		reverse_proxy 127.0.0.1:8020 {
+			header_up -Authorization
+		}
+	}
+}

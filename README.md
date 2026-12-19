@@ -680,6 +680,8 @@ docker compose --profile ui-sample up -d ui-sample    # http://127.0.0.1:8020/�
 docker compose --profile ui-sample stop ui-sample location-api-sample
 ```
 
+VPSでHTTPSとBasic認証を付けて合成データの画面を出す構成は、`deploy/ui-sample-vps/` と[手順書](docs/operations/ui-sample-vps-runbook-v0.1.md)に用意しています（VPSへは未適用）。
+
 ### 住所Providerの市区町村判定の共通化（Phase 4-N.7）
 
 `--address-regions` の住所Providerは、市区町村の判定を共通のLocation Resolver（N03の管理索引。洪水・津波と同じ1組）で行います。`--admin-index` が必要です。住所セクションの形と規則は変えていません（実データ65,905地点で旧方式と一致）。N03の多角形を常駐させないため、住所Providerの常駐は約174MB → 57MBになりました。判定できない地点（混雑・資源の上限）は、住所を推定せず `error` にします。
