@@ -680,7 +680,7 @@ docker compose --profile ui-sample up -d ui-sample    # http://127.0.0.1:8020/�
 docker compose --profile ui-sample stop ui-sample location-api-sample
 ```
 
-VPSでHTTPSとBasic認証を付けて合成データの画面を出す構成は、`deploy/ui-sample-vps/` と[手順書](docs/operations/ui-sample-vps-runbook-v0.1.md)に用意しています（VPSへは未適用）。
+VPSでHTTPSとBasic認証を付けて合成データの画面を出す構成は、`deploy/ui-sample-vps/` と[手順書](docs/operations/ui-sample-vps-runbook-v0.1.md)にあります（2026-12-19にVPSへ適用。[受入記録](reviews/ui/phase-ui3c-vps-owner-acceptance.md)）。Basic認証付きの検証環境で、一般公開のサービスではありません。
 
 ### 住所Providerの市区町村判定の共通化（Phase 4-N.7）
 

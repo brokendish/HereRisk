@@ -1,9 +1,9 @@
 # UI（合成データ）VPS構築 Runbook v0.1（Phase UI-3C-VPS）
 
-- 状態: **案。VPSでは未実施**。実行にはOWNERの承認（Step C）が必要。
+- 状態: 2026-12-19にVPSへ適用し、OWNERが受け入れた（[受入記録](../../reviews/ui/phase-ui3c-vps-owner-acceptance.md)）。再適用や変更にはOWNERの承認が必要。
 - 目的: HereRiskの画面を、iPhoneからHTTPSで確認できるようにする。表示するのは**合成データだけ**で、実際のハザード情報ではない。
 - 使うファイル: `deploy/ui-sample-vps/compose.yaml`、`deploy/ui-sample-vps/Caddyfile.example`、`deploy/ui-sample-vps/check_caddy_logs.py`
-- `sudo` が必要な操作（Caddy）はOWNERが行う。
+- `sudo` が必要な操作（Caddy）は、OWNERが行うか、OWNERの承認を得て行う。
 - 変更しないもの: fixture標高API（`hererisk-fixture`）、OnHighGround2、WordPress、ほかのCaddyサイト、DNS、ファイアウォール、Dockerの設定。Dockerの再起動もしない。
 
 ## 0. 構成
@@ -109,8 +109,10 @@ docker build --platform linux/amd64 --provenance=false -f deploy/app/Dockerfile 
 docker image inspect "hererisk-ui-sample:$SHA" --format '{{.Os}}/{{.Architecture}}'   # linux/amd64
 docker save "hererisk-ui-sample:$SHA" | gzip > "/tmp/hererisk-ui-sample-$SHA.tar.gz"
 shasum -a 256 "/tmp/hererisk-ui-sample-$SHA.tar.gz"
-scp "/tmp/hererisk-ui-sample-$SHA.tar.gz" <owner>@<vps>:/tmp/
+scp "/tmp/hererisk-ui-sample-$SHA.tar.gz" <owner>@<vps>:            # VPSのホームディレクトリへ
 ```
+
+VPSの `/tmp` はメモリ上の領域（tmpfs）で、イメージを置くとその分の空きメモリが減る。転送先には使わない。
 
 ## 3. VPS: 事前確認と起動
 
@@ -145,8 +147,8 @@ fixture APIのコンテナは再作成しない（動いているイメージは
 ### 3.3 イメージの読み込みと起動
 
 ```sh
-sha256sum "/tmp/hererisk-ui-sample-$SHA.tar.gz"     # 第2章の値と同じ
-gunzip -c "/tmp/hererisk-ui-sample-$SHA.tar.gz" | docker load
+sha256sum "$HOME/hererisk-ui-sample-$SHA.tar.gz"     # 第2章の値と同じ
+gunzip -c "$HOME/hererisk-ui-sample-$SHA.tar.gz" | docker load
 docker tag "hererisk-ui-sample:$SHA" hererisk-ui-sample:current
 grep MemAvailable /proc/meminfo
 docker compose -f deploy/ui-sample-vps/compose.yaml up -d
@@ -167,8 +169,28 @@ docker network inspect hererisk-ui-sample-backend --format '{{.Internal}}'     #
 
 ```sh
 sudo cp -p /etc/caddy/Caddyfile /etc/caddy/Caddyfile.before-ui
-sudo cp -p /etc/caddy/Caddyfile /etc/caddy/Caddyfile.ui-candidate
+sudo install -o root -g caddy -m 0640 /etc/caddy/Caddyfile /etc/caddy/Caddyfile.ui-candidate
 systemctl is-active caddy
+```
+
+`Caddyfile.before-ui` は、UIを追加する前の設定（ハッシュなし）の控え。既にある場合は上書きしない。
+
+#### ファイルの権限
+
+Basic認証のハッシュを含むファイルは、所有者 `root`、グループ `caddy`、モード `0640` にする。rootとCaddy以外からハッシュを読めなくするためで、この権限を維持する。
+
+| ファイル（`/etc/caddy/`） | ハッシュ | 権限 |
+|---|---|---|
+| `Caddyfile`（稼働中） | あり | `root:caddy` `0640`（2026-12-19に `root:root` `0644` から変更） |
+| `Caddyfile.ui-candidate` | あり | `root:caddy` `0640` |
+| `Caddyfile.before-ui` | なし | `root:root` `0644`（元のまま） |
+| UIの適用後に作るバックアップ | あり | `root:caddy` `0640` |
+
+適用後のバックアップは次で作り、権限を確認する。
+
+```sh
+sudo install -o root -g caddy -m 0640 /etc/caddy/Caddyfile "/etc/caddy/Caddyfile.bak-$(date +%Y%m%d-%H%M%S)"
+sudo stat -c '%U:%G %a %n' /etc/caddy/Caddyfile*
 ```
 
 ### 4.2 パスワードのハッシュを作る
@@ -191,17 +213,15 @@ caddy hash-password
 sudo diff /etc/caddy/Caddyfile.before-ui /etc/caddy/Caddyfile.ui-candidate
 sudo -H -u caddy caddy validate --config /etc/caddy/Caddyfile.ui-candidate --adapter caddyfile
 python3 /home/debian/Development/GitHub/HereRisk/deploy/ui-sample-vps/check_caddy_logs.py \
-  <(caddy adapt --config /etc/caddy/Caddyfile.before-ui --adapter caddyfile) \
-  <(caddy adapt --config /etc/caddy/Caddyfile.ui-candidate --adapter caddyfile)
+  <(sudo -H -u caddy caddy adapt --config /etc/caddy/Caddyfile.before-ui --adapter caddyfile) \
+  <(sudo -H -u caddy caddy adapt --config /etc/caddy/Caddyfile.ui-candidate --adapter caddyfile)
 ```
 
 差分が上の2か所だけで、`Valid configuration` と `OK: only the HereRisk host's logging changes` が出ること。`validate` はログファイルを開くため、rootではなく `caddy` ユーザーで実行する（rootで実行すると、root所有のログファイルができることがある）。
 
-`/etc/caddy/Caddyfile` は現在、VPS上の全ユーザーが読める権限になっている。ハッシュも読めるため、4.2の長さのパスワードを守る。
-
 #### ログ対策の範囲と残るリスク
 
-Caddy 2.6.2のソースを読んで決めた設定で、**実動作は未確認**（5.3で確認する）。
+Caddy 2.6.2のソースを読んで決めた設定。2026-12-19に5.3の試験を行い、エラーログに試験座標が残らないことを確認した。
 
 | ログ | この設定での扱い |
 |---|---|
@@ -210,7 +230,7 @@ Caddy 2.6.2のソースを読んで決めた設定で、**実動作は未確認*
 | OnHighGround2・WordPressなど、ほかのサイトのログ | 変わらない |
 | fixture標高APIのエラーログ | 出力先とJSON形式は同じ。同じホスト名のため、ログ名だけが `http.log.error` から `http.log.error.log3` に変わる。座標はPOSTの本文にあり、Caddyは本文を記録しない |
 
-- **番号のずれ:** `log3` は、`log` を持つサイトをファイルの先頭から0、1、2…と数えた番号。HereRiskより前で `log` を持つサイトを増減するとずれ、HereRiskのエラーログに座標が残りうる。Caddyfileを変えるたびに上の `check_caddy_logs.py` を実行する。
+- **番号のずれ:** `log3` は、`log` を持つサイトをファイルの先頭から0、1、2…と数えた番号。HereRiskより前で `log` を持つサイトを増減するとずれ、HereRiskのエラーログに座標が残りうる。Caddyfileを変えるたびに、適用の前に4.3の `check_caddy_logs.py` を実行する。比較元は `Caddyfile.before-ui` のままにする。ほかのサイトのログ設定を意図して変えたときは `the log settings of another site differ` と出るが、`hererisk_error` に関するNGが出たら適用しない。
 - **ホスト名の大文字:** `HereRisk.…` のように大文字を含むHostヘッダーを直接送ると、専用のログ名が付かず、中継の失敗時に座標が既定ログへ残りうる。ブラウザは小文字にして送るため、通常の利用では起きない。
 - **デバッグログ:** Caddyの `debug` オプションを有効にしている間は、ほかのログにURLが出うる。HereRiskの公開中は有効にしない。
 - **`handle_errors` は使わない:** 2.6.2では、同じサーバーにあるほかのサイトのエラーログまで出なくなる。
@@ -219,13 +239,41 @@ Caddy 2.6.2のソースを読んで決めた設定で、**実動作は未確認*
 ### 4.4 適用
 
 ```sh
-sudo cp /etc/caddy/Caddyfile.ui-candidate /etc/caddy/Caddyfile
+sudo install -o root -g caddy -m 0640 /etc/caddy/Caddyfile.ui-candidate /etc/caddy/Caddyfile
 sudo systemctl reload caddy
 systemctl is-active caddy
 sudo journalctl -u caddy --since '2 min ago' --no-pager | tail -20
 ```
 
 `restart` ではなく `reload` を使う。`reload` は設定に問題があれば失敗し、動いている設定が残る。
+
+### 4.5 Basic認証のパスワードを設定・変更する（OWNER）
+
+Macのターミナルで実行する。
+
+```sh
+ssh -t kagoya-brokendish ./hererisk-ui-set-password.sh
+```
+
+- ユーザーIDと新しいパスワードを入力する。ユーザーは1人だけで、新しいIDを設定すると前のIDでは入れなくなる。
+- **パスワードは20文字以上**にする（パスワード管理アプリで生成した無作為なもの）。スクリプトは10文字以上なら受け付けるため、長さはOWNERが守る。
+- パスワードもハッシュも、チャット、Git、ログ、報告書に記録しない。
+- スクリプトは、構文の確認が通った場合だけ設定を置き換えて `reload` する。最後に `Done.` の行が出たときだけ、変更完了とする。それ以外で終わったら完了ではない。`reload` で失敗した場合は、ファイルだけが新しくなっていることがあるため、`systemctl status caddy` を確認する。
+- 今のパスワードをすぐ無効にしたいときは、同じ場所の `hererisk-ui-reset-password.sh` を使う。
+
+この2つのスクリプトは、**VPSのホームディレクトリだけにあり、Gitの管理対象外**。新しい環境や、スクリプトを失ったときは、次の手順で同じことができる（VPSで実行する）。
+
+```sh
+sudo install -o root -g caddy -m 0640 /etc/caddy/Caddyfile /etc/caddy/Caddyfile.ui-candidate
+caddy hash-password                                  # 入力を求められる。引数にパスワードを書かない
+sudoedit /etc/caddy/Caddyfile.ui-candidate           # basicauth の中の「ユーザーID ハッシュ」の行だけを変える
+sudo -H -u caddy caddy validate --config /etc/caddy/Caddyfile.ui-candidate --adapter caddyfile
+sudo install -o root -g caddy -m 0640 /etc/caddy/Caddyfile.ui-candidate /etc/caddy/Caddyfile
+sudo systemctl reload caddy && echo reloaded
+sudo stat -c '%U:%G %a' /etc/caddy/Caddyfile         # root:caddy 640
+```
+
+`Valid configuration` と出なければ、`install` 以降へ進まない。スクリプトを作り直すときも、この順序を守り、パスワードやハッシュをコマンドの引数に書かない（`sudo` の引数はログに残る）。作ったスクリプトの権限は `0700` にする。
 
 # B. 検証手順
 
@@ -244,7 +292,7 @@ curl -sS -o /dev/null -w 'HTTP %{http_code}\n' -X POST -H 'Authorization: Bearer
 
 ### 5.2 UIの認証
 
-Macで実行する。`-u tester` はパスワードの入力を求める。
+Macで実行する。`tester` は設定したユーザーIDに読み替える。`-u` はパスワードの入力を求める。
 
 ```sh
 B=https://hererisk.brokendish.org
@@ -258,7 +306,7 @@ curl -sS -m 5 http://<VPSのIP>:8020/ ; curl -sS -m 5 http://<VPSのIP>:8001/   
 
 ### 5.3 ログに位置情報が残らないこと（利用を始める前に必ず行う）
 
-この設定は、構文の変換だけを確認した段階で、**実際のログ出力では未確認**。実在の利用者と関係のない試験座標を使い、UIを一時的に止めて中継エラーを起こす。
+2026-12-19の適用時にPASS。Caddyのログ設定を変えたときは、もう一度行う。実在の利用者と関係のない試験座標を使い、UIを一時的に止めて中継エラーを起こす。
 
 ```sh
 cd /home/debian/Development/GitHub/HereRisk
@@ -351,7 +399,7 @@ docker ps --format '{{.Names}}\t{{.Status}}' | sort
 ### 7.2 Caddyを戻す（OWNER）
 
 ```sh
-sudo cp /etc/caddy/Caddyfile.before-ui /etc/caddy/Caddyfile
+sudo cp -p /etc/caddy/Caddyfile.before-ui /etc/caddy/Caddyfile     # 権限も元の root:root 0644 に戻る
 sudo -H -u caddy caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
 sudo systemctl reload caddy
 systemctl is-active caddy
@@ -364,7 +412,7 @@ systemctl is-active caddy
 ```sh
 docker image ls hererisk-ui-sample
 docker image rm hererisk-ui-sample:current "hererisk-ui-sample:<SHA>"
-rm "/tmp/hererisk-ui-sample-<SHA>.tar.gz"
+rm "$HOME/hererisk-ui-sample-<SHA>.tar.gz"
 sudo rm /etc/caddy/Caddyfile.ui-candidate       # パスワードのハッシュを含む
 ```
 
