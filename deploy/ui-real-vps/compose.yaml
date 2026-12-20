@@ -1,0 +1,71 @@
+# HereRisk UI with the OFFICIAL flood and tsunami zones of Tokyo - VPS, for the OWNER's check on a real phone.
+# Independent project: always run with
+#   docker compose -f deploy/ui-real-vps/compose.yaml ...
+# NOT open to the public: only the host's Caddy relays to the loopback port, behind Basic authentication
+# (unchanged from deploy/ui-sample-vps). It takes the port of hererisk-ui-sample, which is stopped meanwhile:
+#   back: docker compose -f deploy/ui-real-vps/compose.yaml down
+#         docker compose -f deploy/ui-sample-vps/compose.yaml start
+# The image is built outside the VPS and loaded; nothing is built or pulled here. The registered originals and the
+# indexes are copied from the Mac (${HERERISK_REAL_DIR}), mounted read only and never in Git.
+name: hererisk-ui-real
+
+x-hardening: &hardening
+  image: hererisk-ui-sample:${HERERISK_IMAGE_TAG:?the commit of the image}
+  pull_policy: never
+  user: "10001:10001"
+  read_only: true
+  tmpfs: ["/tmp:size=16m,mode=1777"]
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  pids_limit: 64
+  oom_score_adj: 500          # under host memory pressure these end before the other services
+  restart: unless-stopped
+  environment: {MALLOC_ARENA_MAX: "2"}
+  logging: {driver: json-file, options: {max-size: "5m", max-file: "2"}}
+
+x-data: &data
+  volumes:
+    - ${HERERISK_REAL_DIR:-/home/debian/hererisk-real}/data:/data:ro
+    - ${HERERISK_REAL_DIR:-/home/debian/hererisk-real}/index:/index:ro
+    - ${HERERISK_REAL_DIR:-/home/debian/hererisk-real}/index-tsunami:/index-tsunami:ro
+    - ${HERERISK_REAL_DIR:-/home/debian/hererisk-real}/conf-map:/app/conf/map:ro
+  networks: [backend]
+
+services:
+  location-api:
+    <<: [*hardening, *data]
+    container_name: hererisk-ui-real-location
+    mem_limit: 1g             # = memory.container_limit_bytes of the settings below
+    memswap_limit: 1g
+    cpus: 1
+    command: ["python", "-m", "hererisk.location.server", "--host", "0.0.0.0", "--port", "8001", "--container",
+              "--address-regions", "/data/regions-tsunami.json", "--admin-index", "/index/admin/admin.sqlite",
+              "--flood-index-refs", "/index/flood/refs.json", "--tsunami-index-refs", "/index-tsunami/refs.json",
+              "--resources-env", "/app/env/samples/location-resources.local-verification.json"]
+
+  map-api:
+    <<: [*hardening, *data]
+    container_name: hererisk-ui-real-map
+    mem_limit: 512m
+    memswap_limit: 512m
+    cpus: 1
+    command: ["python", "-m", "hererisk.map.server", "--host", "0.0.0.0", "--port", "8030", "--container",
+              "--regions", "/data/regions-tsunami.json", "--admin-index", "/index/admin/admin.sqlite",
+              "--flood-index-refs", "/index/flood/refs.json", "--tsunami-index-refs", "/index-tsunami/refs.json",
+              "--resources-env", "/app/env/samples/map-resources.local-verification.json"]
+
+  ui:
+    <<: *hardening
+    container_name: hererisk-ui-real-ui
+    mem_limit: 128m
+    memswap_limit: 128m
+    cpus: 0.5
+    command: ["python", "-m", "hererisk.ui.server", "--host", "0.0.0.0", "--port", "8020", "--container",
+              "--location-api", "http://location-api:8001", "--map-api", "http://map-api:8030"]
+    ports: ["127.0.0.1:${HERERISK_UI_PORT:-8020}:8020"]      # loopback only; Caddy on the same host relays to it
+    networks: [edge, backend]
+    depends_on: [location-api, map-api]
+
+networks:
+  edge: {name: hererisk-ui-real-edge}
+  backend: {name: hererisk-ui-real-backend, internal: true}     # no route to the outside
