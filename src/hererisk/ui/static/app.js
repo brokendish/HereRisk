@@ -362,7 +362,8 @@
     banners.hidden = !banners.childElementCount;
     if (last.origin === "current") current = { view, last: { ...last }, accuracy };
     A().show({ lat: last.lat, lon: last.lon }, view.mode, { label: ORIGIN_TAGS[last.origin], isCurrent: last.origin === "current",
-      current: current && { lat: current.last.lat, lon: current.last.lon, accuracy: current.accuracy } });
+      current: current && { lat: current.last.lat, lon: current.last.lon, accuracy: current.accuracy },
+      result: view.hazards.map((h) => ({ state: h.nav.state, hold: h.nav.items.some((it) => it.state === "hold"), text: `${h.name} ${navStates(h)}` })) });
     renderStrip(view);
     $("place").append(renderPlace(view));
     showOrigin();

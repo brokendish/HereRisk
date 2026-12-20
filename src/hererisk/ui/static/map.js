@@ -570,6 +570,9 @@
     const shown = real() && zonesConfigured();
     const answers = HAZARDS.flatMap((h) => tellHazard(h, shown));
     $("around-official").hidden = !shown;
+    const notice = Z.pendingNotice(answers), bar = $("around-pending");
+    if (bar.textContent !== notice) bar.textContent = notice;          // unchanged words are not read out again
+    bar.hidden = !notice;
     const said = (f) => [...new Set(answers.map(f).filter(Boolean))].map((t) => { const l = document.createElement("div"); l.textContent = t; return l; });
     $("around-cite").replaceChildren(...said((d) => d.dataset && d.dataset.attribution && `出典：${d.dataset.attribution.text}`), ...said((d) => d.notice), ...said((d) => d.data_use_notice));
     $("around-cite").hidden = !answers.length;
@@ -618,7 +621,8 @@
     } else {
       const parts = shown ? HAZARDS.map(legendOf).filter((p) => p.length) : [];
       rows = !parts.length ? [legendNote("区域を取得すると、凡例を表示します。")] : [...parts.flat(),
-        legendRow("判定保留（輪郭線だけ。区域の内外は確認できません）", { fill: "none", stroke: PENDING_LINE.color, "stroke-width": PENDING_LINE.weight, "stroke-dasharray": PENDING_LINE.dashArray }),
+        legendRow("判定保留（線だけを表示。線のどちら側が区域かは、この地図では示していません）", { fill: "none", stroke: PENDING_LINE.color, "stroke-width": PENDING_LINE.weight, "stroke-dasharray": PENDING_LINE.dashArray }),
+        legendNote(V.PENDING_WHY),
         ...(parts.length > 1 ? [legendNote("洪水と津波が重なった場所は、洪水の区分の色の上に津波の斜線が見えます。そこの津波の区分の色は、洪水をOFFにして確認してください。重ね順は危険度や信頼性の順ではありません。")] : [])];
     }
     $("around-legend").querySelector(".u3-lg-sample").hidden = around.mode !== "sample";
@@ -739,12 +743,13 @@
   }
 
   /* An answer is on screen: its point (the text sent), the API's `mode`, what the point is called, and the current position */
-  function showAround(point, mode, { label = "判定地点", isCurrent = false, current = null } = {}) {
+  function showAround(point, mode, { label = "判定地点", isCurrent = false, current = null, result = [] } = {}) {
     // the map does not move under a point that was held on it, nor for the same point asked again while it is in view
     const again = around.asked && around.asked.lat === point.lat && around.asked.lon === point.lon;
     const stay = !!around.map && (!!around.asking || (again && around.map.getZoom() >= PRESS.minZoom && around.map.getBounds().contains([Number(point.lat), Number(point.lon)])));
     Object.assign(around, { point, mode, label, isCurrent, current, waiting: false, asked: point });
-    if (around.full) tell("結果は、全画面を閉じると確認できます");       // full screen stays: the answer is on the page behind it
+    showResult(label, result);
+    if (around.full) tell("判定結果を、レイヤーの欄に表示しました");       // full screen stays: the whole answer is on the page behind it
     endAsking();
     $("around-locate").hidden = !current;
     if (!around.map) { around.japan = false; around.view = { center: pointLatLng(), zoom: START_ZOOM }; openAround(); return; }
@@ -759,10 +764,20 @@
     tellZones();
   }
 
+  /* the states the Location API gave for the point (those of the page's own buttons), beside the map; nothing is read off the map */
+  function showResult(label, result) {
+    $("around-result").hidden = !result.length;
+    $("around-result-head").textContent = result.length ? `${label}の判定結果` : "";
+    $("around-result-list").replaceChildren(...result.map((r) => { const li = document.createElement("li"); li.className = `st-${r.state}`; li.textContent = r.text; return li; }));
+    $("around-result-hold").hidden = !result.some((r) => r.hold);
+    if (result.length) $("around-panel").scrollTop = 0;
+  }
+
   /* The answer is gone (a new one is asked, or none came): its pin and the synthetic zones made for it go; the official
    * zones belong to the view and stay */
   function clearAround() {
     around.point = null;
+    showResult("", []);
     endAsking();
     if (!real()) around.mode = null;
     $("around-recenter").hidden = true;

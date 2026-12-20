@@ -45,6 +45,13 @@ test("the words keep 'none', 'unknown', 'not prepared' and 'failed' apart", () =
   assert.match(Z.describe({ loading: true, result: { kind: "available", data: doc() } }).lines[0], /前の表示範囲/);
 });
 
+test("undecided zones are told for the whole view, only when an answer on the map has some; the source is not blamed", () => {
+  const n = (pending, pending_without_outline = 0) => doc({ counts: { features: pending, areas: 0, pending, pending_without_outline } });
+  const said = "この範囲には、区域の内外を確定できない形状が含まれます。色のない場所も「区域外」とは限りません。";
+  assert.deepEqual([[], [n(0)], [n(0), {}], [n(0), n(2)], [n(1, 1)]].map(Z.pendingNotice), ["", "", "", said, said]);
+  assert.ok(!text("unknown", n(2)).includes("問題") && text("unknown", n(2)).includes("HereRiskの判定規則"));
+});
+
 test("classes follow the source; an unknown one is not put into another class", () => {
   const f = (v) => ({ properties: { source_attributes: { A31a_205: v } } });
   const d = { classification: CLASSES };

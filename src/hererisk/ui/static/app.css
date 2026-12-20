@@ -388,6 +388,22 @@ html{scroll-behavior:smooth}
 @media (min-width:960px){
 .u3-mapsec:not(.fs) .u3-fsside{left:auto;right:60px;top:8px;bottom:auto;width:340px;max-height:calc(100% - 16px)}
 }
+/* zones that are not decided: told right under the map, never over it (Phase MAP-P-UI) */
+.u4-pending{margin:0;padding:6px 12px;font-size:12px;line-height:1.5;color:var(--hr-hold-fg);background:var(--hr-hold-bg);border-top:1px solid var(--hr-hold-bd)}
+.u3-mapsec.fs .u3-mhead{flex-shrink:0}                            /* a longer panel must not move the map */
+/* in full screen the map takes the rest of the window: over its corner there, so that the map's size never follows the words */
+.u3-mapsec.fs .u4-pending{position:absolute;left:8px;top:60px;max-width:min(420px,calc(100% - 84px));z-index:3;border:1px solid var(--hr-hold-bd);border-radius:8px;pointer-events:none}
+/* the point's result beside the map: in full screen only (else the page has it right below the map) */
+.u3-mapsec:not(.fs) .u4-result{display:none}
+.u4-result{margin:10px var(--hr-s3) 4px;font-size:12px;line-height:1.55;color:var(--hr-text-2)}
+.u4-result h3{margin:0;font-size:13.5px;color:var(--hr-text)}
+.u4-result ul{list-style:none;margin:6px 0;padding:0;display:flex;flex-wrap:wrap;gap:6px}
+.u4-result li{padding:4px 8px;border-radius:8px;border:1px solid var(--hr-line-strong);font-weight:700;color:var(--hr-out-fg);background:var(--hr-surface)}
+.u4-result li.st-in{border:2px solid var(--hr-in-bd);background:var(--hr-in-bg);color:var(--hr-in-fg)}
+.u4-result li.st-edge,.u4-result li.st-hold{border-color:var(--hr-hold-bd);background:var(--hr-hold-bg);color:var(--hr-hold-fg)}
+.u4-result li.st-na{border-style:dashed;background:var(--hr-subtle);color:var(--hr-na-fg)}
+.u4-result li.st-err{border-color:var(--hr-err-bd);background:var(--hr-err-bg);color:var(--hr-err-fg)}
+.u4-result p{margin:4px 0 0}
 /* the words of a request under way: over the map, so that nothing moves */
 .u3-grid > .u3-col{position:relative}
 #state[data-state=locating],#state[data-state=fetching]{position:absolute;left:8px;top:40px;z-index:3;box-shadow:0 1px 4px rgba(0,0,0,.16);pointer-events:none}

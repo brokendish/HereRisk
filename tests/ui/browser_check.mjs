@@ -1176,7 +1176,9 @@ async function main() {
     const nf = (await calls()).length, fb = await box(), hx = Math.round(fb.x + fb.w * 0.6), hy = Math.round(fb.y + fb.h * 0.55);
     const told = () => js("document.getElementById('around-press-msg').hidden?'':document.getElementById('around-press-msg').textContent");
     await hold(hx, hy); await settled(s); await sleep(150);
-    A("full screen: held: the point is asked, the pin set, full screen stays and tells where the result is", (await calls()).length === nf + 1 && (await st()).full && (await pins()) === "選択地点" && Math.hypot((await tip())[0] - hx, (await tip())[1] - hy) < 2.5 && (await told()) === "結果は、全画面を閉じると確認できます");
+    A("full screen: held: the point is asked, the pin set, full screen stays and tells where the result is", (await calls()).length === nf + 1 && (await st()).full && (await pins()) === "選択地点" && Math.hypot((await tip())[0] - hx, (await tip())[1] - hy) < 2.5 && (await told()) === "判定結果を、レイヤーの欄に表示しました");
+    A("full screen: the point's result beside the map is that of the page", (await shown("around-result")) && (await js("document.getElementById('around-result-head').textContent")) === "選択地点の判定結果" &&
+      (await js("[...document.querySelectorAll('#around-result-list li')].map(x=>x.textContent).join()")) === (await js("[...document.querySelectorAll('#mini a')].map(x=>x.textContent).join()")));
     await view(`89-ui4a-full-selected-${w}.png`);
     await js("window.__fetch=window.fetch;window.fetch=(u,o)=>String(u).includes('/api/v1/location')?Promise.reject(new TypeError('x')):window.__fetch(u,o);true");
     await hold(hx, hy); await settled(s); await sleep(150);
@@ -1293,13 +1295,18 @@ async function main() {
       ((b) => b[0] < 139.767125 && b[2] > 139.767125 && b[1] < 8 && b[3] > 8)(q[0].get("bbox").split(",").map(Number)), mapApi.seen.join(" "));
     A("areas filled by class, pending as lines only", (await paths()) === "6,2" && (await js("[...document.querySelectorAll('.leaflet-u3-flood-zones-pane path')].map(p=>p.getAttribute('fill')).join()")) ===
       "#D3EBF7,#55A3D6,#B9BBBE,#D3EBF7,#55A3D6,#B9BBBE" && (await js("[...document.querySelectorAll('.leaflet-u3-flood-pending-pane path')].every(p=>p.getAttribute('fill')==='none')")), await paths());
+    const notice = () => js("(()=>{const b=document.getElementById('around-pending');return b.getClientRects().length?b.textContent:''})()");
+    A("undecided zones: told under the map, over nothing of it", (await notice()) === "この範囲には、区域の内外を確定できない形状が含まれます。色のない場所も「区域外」とは限りません。" &&
+      (await js("document.getElementById('around-pending').getBoundingClientRect().top>=document.querySelector('#around .u3-map').getBoundingClientRect().bottom-1")), await notice());
+    await js("document.querySelectorAll('.u3-ly')[0].click()"); const off = await notice(); await js("document.querySelectorAll('.u3-ly')[0].click()"); await idle();
+    A("undecided zones: not told while that layer is off, told again when on", off === "" && (await notice()) !== "");
     let t = await rows();
     A("told per source: areas, pending drawn, pending that cannot be drawn", (t.match(/区域を3件表示しています/g) || []).length === 2 && t.includes("判定保留1件は") && t.includes("地図に表示できない判定保留が1件") && t.includes("東京都管理河川") && t.includes("国土交通省 関東地方整備局") && mapApi.lists.length === 1, t);
     A("no synthetic zone or badge; only the flood and tsunami layers; the source and the notices", x.layers.length === 0 && !(await shown("around-badge")) && (await js("[...document.querySelectorAll('.u3-ly')].filter(b=>b.getClientRects().length).map(b=>b.dataset.hazard).join()")) === "flood,tsunami" &&
       (await js("document.getElementById('around-cite').innerText")).includes("試験の出典") && (await js("document.getElementById('around-none').innerText")) === "高潮・土砂災害の区域の表示は準備中です。");
     await click("around-legend-btn");
     const legend = await js("document.getElementById('around-legend').innerText");
-    A("the legend: the source's classes, lines, pending; not the synthetic text", ["浸水深 0.5～3.0m未満", "破線", "判定保留", "出典ごとに表示を切り替えて", "深さや正確さの順ではありません"].every((v) => legend.includes(v)) && !legend.includes("合成"), legend);
+    A("the legend: the source's classes, lines, pending; not the synthetic text", ["浸水深 0.5～3.0m未満", "破線", "判定保留（線だけを表示", "公式データ自体の誤りを意味するものではありません", "出典ごとに表示を切り替えて", "深さや正確さの順ではありません"].every((v) => legend.includes(v)) && !legend.includes("合成"), legend);
     await js("document.getElementById('around').scrollIntoView({block:'center',behavior:'instant'})");
     await shot(s, `80-map1c-available-${w}.png`, w);
     await click("around-legend-btn");
@@ -1331,8 +1338,11 @@ async function main() {
     await flip(K);
     A("sources: only Tokyo: the other's areas and pending line are gone, told as off", (await drawn()) === "3,0/1" && (await told(K)).includes("表示をOFFにしています") && (await told(T)).includes("区域を3件表示しています"));
     await click("around-full"); await idle(); const inFull = [await boxes(), await drawn(), await js("document.querySelectorAll('.u3-zn input')[1].getClientRects().length>0")].join();
+    A("full screen: the point's result: the states of the page's buttons", (await shown("around-result")) && (await js("[...document.querySelectorAll('#around-result-list li')].map(x=>x.textContent).join()")) === (await js("[...document.querySelectorAll('#mini a')].map(x=>x.textContent).join()")) &&
+      (await shown("around-result-hold")) === (await js("document.getElementById('around-result-list').textContent.includes('判定保留')")), await js("document.getElementById('around-result').innerText"));
     await shot(s, `82-map1c-tokyo-only-full-${w}.png`, w);
     await click("around-close"); await idle(); await panel(); await idle();
+    A("in the page the panel starts with the layers: the result is right below the map", !(await shown("around-result")));
     A("sources: kept in full screen, and with the panel closed and opened", inFull === "true,false,3,0/1,true" && (await boxes()) === "true,false" && (await drawn()) === "3,0/1", inFull);
     const m0 = mapApi.seen.length; await right(3); await idle(); await js("document.querySelector('#around .leaflet-control-zoom-in').click()"); await idle();
     A("sources: kept after a move and a zoom; the hidden one is not asked", (await boxes()) === "true,false" && (await drawn()) === "3,0/1" && mapApi.seen.length === m0 + 2 && mapApi.seen.slice(m0).every((u) => u.includes(T)), `${mapApi.seen.length - m0}`);

@@ -100,6 +100,12 @@
             <div id="around-press-msg" class="u4-tip" role="status" aria-live="polite" hidden></div>
           </div>
           <div id="around-panel" class="u3-fsside" role="region" aria-label="レイヤーと凡例">
+          <div id="around-result" class="u4-result" role="group" aria-labelledby="around-result-head" hidden>
+            <h3 id="around-result-head"></h3>
+            <ul id="around-result-list"></ul>
+            <p id="around-result-hold" hidden>「判定保留」は、この地点が区域の内側か外側かを確定できないことを示します。安全・危険のどちらも意味しません。</p>
+            <p>この地点をLocation APIで調べた結果です。地図の色や線から推測したものではありません。</p>
+          </div>
           <div id="around-layers" class="u3-layers" role="group" aria-label="地図に重ねるハザード" hidden>
             <button type="button" class="u3-ly hz-flood" data-hazard="flood" aria-pressed="true"><span class="u3-sw" aria-hidden="true"></span>洪水</button>
             <button type="button" class="u3-ly hz-tsunami" data-hazard="tsunami" aria-pressed="true"><span class="u3-sw" aria-hidden="true"></span>津波</button>
@@ -116,6 +122,7 @@
           <p class="u3-mnote">地図を動かしても判定地点は変わりません。色と模様は公式データの区域の範囲と区分で、危険度ではありません。地点の判定は下の「公式の想定区域との関係」を確認してください。</p>
           </div>
         </div>
+        <p id="around-pending" class="u4-pending" role="status" hidden></p>
         <div class="u4-handle">
           <button type="button" id="height-next" class="u4-grab" aria-label="地図の大きさを切り替える（次の段階へ）"><i></i></button>
           <span class="u4-handle-label">大きさは保存されます</span>

@@ -140,6 +140,11 @@
       ...(note && note.text ? [`収録状況（HereRiskによる登録データの確認、${note.checked_on}）：${note.text}`] : [])];
   }
 
+  /* zones whose inside is not decided: told for the whole view, since a place without colour may lie in one. `answers`: those
+   * on the map. The words of the OWNER (Phase MAP-P-UI); the source is not said to be wrong */
+  const PENDING_NOTICE = "この範囲には、区域の内外を確定できない形状が含まれます。色のない場所も「区域外」とは限りません。";
+  const pendingNotice = (answers) => (answers.some((d) => d.counts && d.counts.pending > 0) ? PENDING_NOTICE : "");
+
   /* what one source's state is, in words -> {kind, lines, retry} */
   function describe(entry) {
     const r = entry.result;
@@ -148,7 +153,7 @@
     const c = r.data && r.data.counts;
     const area = r.data ? r.data.coverage.service_prefectures.map((p) => PREFECTURES[Number(p) - 1] || `都道府県コード${p}`).join("・") : "";
     const pending = [];
-    if (c && c.pending > c.pending_without_outline) pending.push(`判定保留${c.pending - c.pending_without_outline}件は、元データの形状に問題があるため輪郭線だけを表示しています。`);
+    if (c && c.pending > c.pending_without_outline) pending.push(`判定保留${c.pending - c.pending_without_outline}件は、HereRiskの判定規則では区域の内外を確定できないため、線だけを表示しています。`);
     if (c && c.pending_without_outline) pending.push(`地図に表示できない判定保留が${c.pending_without_outline}件あります。この範囲全体が区域に含まれる可能性もあります。`);
     const beyond = r.data && r.data.coverage.view !== "inside" && r.kind !== "not_prepared"
       ? [`表示範囲に対象地域（${area}）の外（海を含む）が含まれます。対象地域の外は区域データが未整備です。`] : [];
@@ -321,7 +326,7 @@
   }
 
   const get = (u, options) => root.fetch(u, options);
-  const api = { get, LABELS, MAX_AT_ONCE, classesOf, classifier, request, address, covers, read, readList, describe, describeList, createGate, createLoader };
+  const api = { get, LABELS, MAX_AT_ONCE, classesOf, classifier, request, address, covers, read, readList, describe, describeList, pendingNotice, createGate, createLoader };
   if (typeof module !== "undefined" && module.exports) module.exports = api;       // node --test
   else root.HereRiskZones = api;
 })(typeof window !== "undefined" ? window : globalThis);

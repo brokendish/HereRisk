@@ -30,8 +30,9 @@
   const UNKNOWN_REASONS = {
     zone_boundary_contact: "想定区域の境界線上にあります（区域内とは確定していません）",
     service_region_boundary: "登録データの対象地域の境界付近です（隣接する地域を検索していない可能性があります）",
-    pending_geometry_zone: "形状を確認できない区域が含まれ、内外を判定できません",
+    pending_geometry_zone: "この地点が区域の内側か外側かを確定できません（公式データの形状に、HereRiskの判定規則では評価できないものがあるため）",
   };
+  const PENDING_WHY = "公式データの形状を、HereRiskの幾何学的な判定規則で評価した結果、区域の内外を確定できないものがあります。これは公式データ自体の誤りを意味するものではありません。";
   const NOT_AVAILABLE_REASONS = {
     outside_service_region: "この地点は登録した公式データの対象地域の外です",
     out_of_coverage: "この地点は住所データの範囲外です",
@@ -213,6 +214,7 @@
       const n = [["区域", list(src.zones).length], ["判定保留の区域", list(src.unknowns).length],
                  ["境界線上の区域", list(src.boundary_contacts).length]].filter(([, c]) => c > 0);
       kv.push(["該当", n.length ? n.map(([k, c]) => `${k} ${c}件`).join("・") : "該当する区域なし"]);
+      if (list(src.unknowns).length) kv.push(["判定保留について", PENDING_WHY]);
     }
     const cite = [];
     if (src && typeof src === "object") {
@@ -512,7 +514,7 @@
 
   const api = { SCHEMA_VERSION, HAZARDS, STATE_LABELS, validCoordinateText, coordinateText, mapCoordinate, screenView, hazardView, places: placesApi,
                 hazardState, sourceStates, addressView, elevationView, uniqueNotes, httpProblem, geolocationProblem,
-                formatTime, clockTime, formatElevation, relativeText, mapHeight };
+                formatTime, clockTime, formatElevation, relativeText, mapHeight, PENDING_WHY };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.HereRiskView = api;
 })(typeof window !== "undefined" ? window : globalThis);

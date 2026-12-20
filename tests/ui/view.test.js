@@ -88,7 +88,9 @@ test("available with several sources: results go to their source in API order, n
   assert.deepEqual(v.rows.map((r) => r.zones.map((z) => z.value)), [["3.0m以上5.0m未満"], ["0.5m以上3.0m未満", "10.0m以上20.0m未満"]]);
   assert.equal(v.rows[0].zones[0].sub, "荒川 · 想定最大規模");      // the scenario name from the same section's source
   assert.equal(v.rows[0].name, "機関1");
-  assert.match(v.rows[0].reason, /判定保留の区域が1件あります。形状を確認できない区域/);
+  assert.match(v.rows[0].reason, /判定保留の区域が1件あります。この地点が区域の内側か外側かを確定できません（.*HereRiskの判定規則/);
+  assert.match(v.details[0].kv.find(([k]) => k === "判定保留について")[1], /公式データ自体の誤りを意味するものではありません/);
+  assert.equal(v.details[1].kv.some(([k]) => k === "判定保留について"), false);
   assert.match(v.rows[1].reason, /対象地域の境界付近/);
   assert.equal(v.summaryNote !== null, true);
   // details: per source, with the per-source counts, the attribution and the data use notice
