@@ -294,6 +294,96 @@
 - 旧案（`status`、`not_prepared`、`available`）は実装されていないので、移行は要らない。
 - 利用側は、未知の項目を無視し、未知の `usability.state` は使えないもの、未知の `reason` は理由不明の利用不可として扱う。`publish_state` の値は将来増える。
 
+## 3A. 津波（A40）のデータセット（Phase MAP-1E-B、OWNER判定: PASS、2026-12-20。Macローカル検証のみ）
+
+津波も同じ2つのエンドポイントで返す。引数・状態・エラー・上限は洪水と同じ。設計と根拠: [津波浸水想定の地図表示 基本設計](../architecture/map-tsunami-display-design-v0.1.md)
+
+### 3A.1 追加の項目
+
+すべて `dataset` の中の任意の項目で、**洪水の応答には付かない**。一覧と `/features` で同じ内容になる。
+
+| 項目 | 意味 | 由来 | 付く条件 |
+|---|---|---|---|
+| `source_caution` | 原典の配布ページの注意書き | 原典 | 津波では必ず |
+| `empty_notice` | 区域がないときに必ず示す説明 | HereRiskの説明 | 津波では必ず |
+| `holdings_note` | 登録データの収録状況。`basis`・`checked_on`・`text` | **HereRiskが登録データを調べた結果。** 原典が定めた評価範囲ではない | 調べた原典ファイルとSHA-256が一致し、利用可能なときだけ。ほかのA40には付かない |
+| `classification.labels` | 索引にある区分の一覧。`label` は原典の文字列のまま | `label` は原典、`display_order` はHereRisk | 利用可能なとき |
+
+- `display_order` は凡例と色のための順（1から）で、危険度の順位ではない。人が確かめた区分の組（`conf/map/a40-presentation.json`）に、データセットの全区分が1つの組だけに含まれるときに付ける。それ以外は全区分が `null`。文字列から数値を読み取らない。
+- `classification.classes` と `bounds_inclusion` は作らない（2.1の規則のまま）。
+- `scenario`・`scenario_label` は付けない。登録にも原典の属性にも、想定条件がないため。**利用側は、この2項目がない場合を扱うこと。**
+- `source_attributes` は `FID`（整数）・`A40_001`・`A40_002`・`A40_003`（文字列）。
+- `coverage.index_scope` は `all`（原典ファイルの全地物が索引にある）。`assessed_extent` は `unknown`。
+
+### 3A.2 応答例
+
+父島の一部（ズーム16）の実際の応答から、`labels` は8件中2件、`features` は40件中1件、座標は一部だけを抜き出した。
+
+```json
+{
+  "type": "FeatureCollection",
+  "schema_version": "map-features-v0.1",
+  "status": "available",
+  "dataset": {
+    "dataset_id": "local-a40-2023-13",
+    "source_id": "local-a40-2023-13",
+    "hazard": "tsunami",
+    "category": "tsunami_inundation",
+    "category_label": "津波浸水想定",
+    "organization": "東京都",
+    "title": "津波浸水想定（東京都）",
+    "data_version": "2023",
+    "source_format": "ksj-a40-geojson",
+    "source_crs": "EPSG:6668",
+    "attribution": {"text": "「国土数値情報（津波浸水想定データ）」（国土交通省）を加工して作成"},
+    "publish_state": "local_verification_only",
+    "source_caution": "実際の津波はこの津波浸水想定よりも大きい場合があります。",
+    "empty_notice": "登録されている津波浸水想定の区域は、この範囲にありません。原典は想定を行った範囲を示していないため、津波の影響がないことを意味しません。",
+    "holdings_note": {"basis": "hererisk_check_of_registered_data", "checked_on": "2026-12-20", "text": "現在HereRiskに登録しているこのデータの区域は、伊豆諸島・小笠原諸島の9町村の周辺にあります。これはHereRiskが登録データを調べた結果で、原典が定めた評価の範囲ではありません。ほかの地域に津波の影響がないことを意味しません。"},
+    "generation": "20261220T051737Z-f417c8fa",
+    "classification": {
+      "attribute": "A40_003",
+      "scheme_id": "ksj-a40-source-wording",
+      "scheme_version": "KS-PS-A40-2.2",
+      "labels": [
+        {"label": "～0.3m未満", "display_order": 1},
+        {"label": "0.3m以上 ～ 0.5m未満", "display_order": 2}
+      ]
+    }
+  },
+  "view": {"bbox": [142.189957, 27.086561, 142.200043, 27.093439], "zoom": 16},
+  "coverage": {"view": "partial", "service_prefectures": ["13"], "other_prefectures_in_view": [], "index_scope": "all", "assessed_extent": "unknown"},
+  "notice": "地図表示用に切り取り・簡略化した区域です。地点の判定には使えません。区域が表示されないことは、安全を意味しません。",
+  "data_use_notice": "公式データの利用条件は確認中です。ローカルでの検証に限ります（一般公開の承認はありません）。",
+  "counts": {"features": 40, "areas": 39, "pending": 1, "pending_without_outline": 0},
+  "geometry_processing": {"purpose": "display_only", "clipped_to_view": true, "simplify_tolerance_px": 0.5, "coordinate_decimals": 6, "vertices_in_view": 568, "vertices_returned": 393, "areas_below_one_pixel": 0, "areas_kept_unsimplified": 0, "area_change_ratio": -0.000117},
+  "features": [
+    {
+      "type": "Feature",
+      "id": "loc-tz-117a910793c4903c329d",
+      "geometry": {"type": "Polygon", "coordinates": [[[142.190392, 27.092344], [142.190291, 27.092344], [142.190291, 27.092254], [142.190392, 27.092344]]]},
+      "properties": {
+        "feature_id": "loc-tz-117a910793c4903c329d",
+        "dataset_id": "local-a40-2023-13",
+        "source_id": "local-a40-2023-13",
+        "geometry_state": "valid",
+        "display": "area",
+        "source_attributes": {"FID": 5772, "A40_001": "東京都", "A40_002": "13", "A40_003": "0.5m以上 ～ 1m未満"}
+      }
+    }
+  ]
+}
+```
+
+### 3A.3 区域がないとき
+
+`status: "empty"` は「登録データに、この範囲の区域がない」だけを示す。想定の対象外なのか、浸水しない想定なのかは原典から区別できない。利用側は `empty_notice` を必ず表示し、`holdings_note` があれば、HereRiskの確認結果として分けて表示する。
+
+### 3A.4 互換性
+
+- 項目の追加だけで、洪水の応答は変わらない（変更前とバイト単位で同じことを実データの18応答で確認）。
+- サーバに `--tsunami-index-refs` を指定しないとき、登録された津波は `index_not_registered` の利用不可として一覧に出る。津波の登録がなければ、従来と同じ。
+
 ## 4. 出力制限
 
 | 項目 | 値 |
@@ -336,7 +426,7 @@ Macローカル限定で実装済み。実際の動作は [公式データの区
 
 ```bash
 python -m hererisk.map.server --regions <地域ファイル> --admin-index <行政区域索引> \
-  --flood-index-refs <洪水v0.2のrefs> --resources-env env/samples/map-resources.local-verification.json
+  --flood-index-refs <洪水v0.2のrefs> [--tsunami-index-refs <津波v0.2のrefs>] --resources-env env/samples/map-resources.local-verification.json
 ```
 
 - 既定は `127.0.0.1:8030`。コンテナ内では `--container --host 0.0.0.0` とし、ホスト側は `127.0.0.1` だけに公開する。

@@ -1,7 +1,8 @@
 """HTTP server of the map display API (Phase MAP-1B). Local verification only, apart from the Location API.
 
     python -m hererisk.map.server --regions <regions.json> --admin-index <admin.sqlite> \\
-        --flood-index-refs <refs.json> --resources-env env/samples/map-resources.local-verification.json \\
+        --flood-index-refs <refs.json> [--tsunami-index-refs <refs.json>] \\
+        --resources-env env/samples/map-resources.local-verification.json \\
         [--host 127.0.0.1] [--port 8030] [--container]
 
 * loopback only, unless ``--container`` (then only a 127.0.0.1 port mapping may expose it)
@@ -87,13 +88,13 @@ class MapServer(ThreadingHTTPServer):
 
 
 def build_server(host: str, port: int, *, regions: Path, admin_index: Path, flood_index_refs: Path,
-                 resources_env: Path | None = None, container: bool = False, limits: MapLimits = MapLimits(),
-                 log=lambda m: None) -> MapServer:
+                 tsunami_index_refs: Path | None = None, resources_env: Path | None = None, container: bool = False,
+                 limits: MapLimits = MapLimits(), log=lambda m: None) -> MapServer:
     if not container and not ipaddress.ip_address(host).is_loopback:
         raise ValueError("the map API is only served on a loopback address")
     base = CommonBase(regions, admin_index, resources.load(REPO_ROOT, resources_env))
     try:
-        found = datasets.flood(base, regions, flood_index_refs)
+        found = [*datasets.flood(base, regions, flood_index_refs), *datasets.tsunami(base, regions, tsunami_index_refs)]
         for d in found:
             log(f"dataset {d.dataset_id}: " + (f"unavailable ({d.unavailable})" if d.ref is None else "ready"))
         if not found:
@@ -117,14 +118,16 @@ def main(argv: Sequence[str] | None = None) -> int:
     p.add_argument("--regions", type=Path, required=True, help="the regions file (outside Git)")
     p.add_argument("--admin-index", type=Path, required=True, help="the N03 admin index of the same regions file")
     p.add_argument("--flood-index-refs", type=Path, required=True, help="reference file of the flood v0.2 indexes")
+    p.add_argument("--tsunami-index-refs", type=Path, help="reference file of the tsunami v0.2 indexes (without it the "
+                                                           "registered tsunami data sets are listed as unavailable)")
     p.add_argument("--resources-env", type=Path, help="resource settings of this environment")
     p.add_argument("--container", action="store_true", help="inside a container: allow a non-loopback bind")
     a = p.parse_args(argv)
     say = lambda m: sys.stderr.write(f"hererisk-map-api: {m}\n")      # noqa: E731
     try:
         server = build_server(a.host, a.port, regions=a.regions, admin_index=a.admin_index,
-                              flood_index_refs=a.flood_index_refs, resources_env=a.resources_env,
-                              container=a.container, log=say)
+                              flood_index_refs=a.flood_index_refs, tsunami_index_refs=a.tsunami_index_refs,
+                              resources_env=a.resources_env, container=a.container, log=say)
     except (BaseError, AddressDataError, ConfigurationError) as exc:
         say(f"not serving ({exc})")
         return 3
