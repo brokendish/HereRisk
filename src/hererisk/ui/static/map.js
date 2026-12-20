@@ -735,6 +735,7 @@
     if (around.map) around.map.scrollWheelZoom[full ? "enable" : "disable"]();
     restoreView();
     $(full ? "around-close" : "around-full").focus({ preventScroll: true });
+    if (!full && document.activeElement !== $("around-full")) $("around-panel-btn").focus({ preventScroll: true });      // a window made narrow meanwhile: that button is away
   }
 
   /* An answer is on screen: its point (the text sent), the API's `mode`, what the point is called, and the current position */

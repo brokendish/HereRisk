@@ -471,10 +471,12 @@ html{scroll-behavior:smooth}
 .u4-mini a.st-hold{border:1.5px dashed var(--hr-hold-bd);color:var(--hr-hold-fg)}
 .u4-mini a.st-na{border-style:dashed;background:var(--hr-subtle);color:var(--hr-na-fg)}
 .u4-mini a.st-err{border-color:var(--hr-err-bd);background:var(--hr-err-bg);color:var(--hr-err-fg)}
+/* full screen gains nothing on a phone: the panel takes what the window adds */
+#around-full{display:none}
 /* the lowest map: no room for the zoom buttons under the others, so beside them */
-.u4-h-s:not(.fs) .u3-lmap .leaflet-bottom.leaflet-right{bottom:auto;top:8px;right:112px}
+.u4-h-s:not(.fs) .u3-lmap .leaflet-bottom.leaflet-right{bottom:auto;top:8px;right:60px}
 .u4-h-s:not(.fs) .u3-lmap .leaflet-bar{display:flex;margin:0}
 .u4-h-s:not(.fs) .u3-lmap .leaflet-bar a{border-bottom:0}
 .u4-h-s:not(.fs) .u4-mctl{flex-direction:row}
-.u4-h-s:not(.fs) .u4-tl{right:204px}
+.u4-h-s:not(.fs) .u4-tl{right:152px}
 }

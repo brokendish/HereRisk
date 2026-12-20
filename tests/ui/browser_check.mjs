@@ -929,7 +929,7 @@ async function main() {
     const v3 = await st();
     await pressKey(s, "Escape", "Escape", 27);
     await sleep(300);
-    A("around: Escape closes; focus on the full-screen button; the page where it was; the view kept", !(await st()).full && (await js("document.activeElement.id")) === "around-full" &&
+    A("around: Escape closes; focus on the full-screen button (a phone has none: 層); the page where it was; the view kept", !(await st()).full && (await js("document.activeElement.id")) === (w === 1280 ? "around-full" : "around-panel-btn") &&
       (await js("window.scrollY")) === scroll && same(await st(), v3) && (await js("document.querySelectorAll('[inert]').length===0&&!document.getElementById('around').hasAttribute('role')")), `${scroll} ${await js("window.scrollY")}`);
     await click("around-recenter"); await sleep(200);
     const v4 = await st();
@@ -1137,6 +1137,13 @@ async function main() {
     const steps = [];
     for (let i = 0; i < 3; i++) { await click("height-next"); steps.push(await js("localStorage.getItem('hererisk.mapHeight')")); }
     A("the handle: the next step, round", steps.join() === "l,s,m", steps.join());
+    const tops = [];
+    for (let i = 0; i < 3; i++) {                                  // the buttons at the top: which are there, none over another
+      tops.push(await js(`(()=>{const r=['around-panel-btn','around-full'].map(i=>document.getElementById(i)).concat([...document.querySelectorAll('#around .leaflet-bar a')]).map(e=>e.getBoundingClientRect()),on=r.filter(x=>x.width);
+        return (r[1].width>0)+' '+on.length+' '+on.every((a,i)=>on.every((b,j)=>i===j||a.right<=b.left+1||b.right<=a.left+1||a.bottom<=b.top+1||b.bottom<=a.top+1))})()`));
+      await click("height-next"); await sleep(100);
+    }
+    A("the full-screen button: on a PC, not on a phone; no button over another", tops.every((v) => v === (w === 1280 ? "true 4 true" : "false 3 true")), tops.join());
     if (w === 390) {
       const move = async () => { const r = await box(), x0 = r.x + r.w / 2, y0 = r.y + r.h * 0.6; await touch("touchStart", [[x0, y0]]); for (let i = 1; i <= 8; i++) { await touch("touchMove", [[x0, y0 - i * 12]]); await sleep(16); } await touch("touchEnd", []); await sleep(700); };
       for (const name of ["標準", "大", "小"]) {
