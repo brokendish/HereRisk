@@ -204,7 +204,6 @@ html{scroll-behavior:smooth}
 .u3-map{position:relative;overflow:hidden;background:#EFEEE8;isolation:isolate}
 .u3-mapsec.fs .u3-map{flex:1 1 auto;height:auto;min-height:0}
 .u3-mbtn svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
-.u3-hint{position:absolute;inset:0;pointer-events:none;display:flex;align-items:center;justify-content:center;background:rgba(30,35,40,.55);color:#FFFFFF;font-size:14px;font-weight:700;text-align:center;padding:var(--hr-s4)}
 .u3-layers{display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:10px var(--hr-s3) 4px}
 .u3-ly{font:inherit;font-size:13px;font-weight:700;min-height:40px;padding:0 12px 0 8px;border-radius:999px;border:1px solid var(--hr-line-strong);background:var(--hr-surface);color:var(--hr-text-3);display:inline-flex;align-items:center;gap:6px;cursor:pointer}
 .u3-ly .u3-sw{width:16px;height:16px;border-radius:4px;border:1.5px solid currentColor;background:transparent}
@@ -287,8 +286,6 @@ html{scroll-behavior:smooth}
 .u3-recenter .u3-ic{width:16px;height:16px}
 .u3-mapsec .u3-lmap{position:absolute;inset:0;background:#EFEEE8;font-family:var(--hr-font)}
 .u3-lmap:focus-visible{outline:3px solid var(--hr-link);outline-offset:-3px}
-/* in the page one finger scrolls the page; two fingers go to Leaflet (pinch is not the browser's) */
-.u3-mapsec:not(.u4-one) .u3-lmap.leaflet-container{touch-action:pan-x pan-y}
 .u3-mnone{margin:0;padding:10px var(--hr-s3) 0;font-size:13px;color:var(--hr-text-2)}
 /* bottom to top: storm surge, tsunami, flood, landslide (Leaflet: tiles 200, markers 600) */
 .u3-lmap .leaflet-u3-storm_surge-pane{z-index:410}
@@ -359,7 +356,7 @@ html{scroll-behavior:smooth}
 .u4-seg button[aria-pressed=true]{background:var(--hr-primary);color:#FFFFFF}
 /* on the map. Holding it must not select words or open the phone's own menu */
 .u3-map{-webkit-touch-callout:none;-webkit-user-select:none;user-select:none}
-.u3-mbadge,.u3-mbtn,.u3-recenter,.u3-hint,.u4-tl,.u4-mctl,.u4-locate,.u4-tip,.u3-mapsec .u3-mmsg{z-index:1001}
+.u3-mbadge,.u3-mbtn,.u3-recenter,.u4-tl,.u4-mctl,.u4-locate,.u4-tip,.u3-mapsec .u3-mmsg{z-index:1001}
 .u4-tl{position:absolute;left:8px;top:8px;right:68px;display:flex;flex-direction:column;align-items:flex-start;gap:4px;pointer-events:none}
 .u3-mbadge{background:rgba(240,238,251,.96);color:var(--hr-sample-fg);font-size:11.5px;font-weight:700;line-height:1.4;padding:3px 8px;border-radius:6px;border:1px solid #CFC8F0}
 .u4-japan{font-size:11.5px;color:var(--hr-text-2);background:rgba(255,255,255,.9);padding:2px 8px;border-radius:4px}

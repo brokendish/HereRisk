@@ -880,26 +880,18 @@ async function main() {
     } else {
       const y = await js("window.scrollY");
       await touch("touchStart", [[cx - 60, cy]]);
-      await sleep(50);
-      const still = await shown("around-hint");                  // a still finger is choosing a point
       for (let i = 1; i <= 8; i++) { await touch("touchMove", [[cx - 60, cy - i * 10]]); await sleep(16); }
       await touch("touchEnd", []);
-      await sleep(500);
-      const hint = !still && await shown("around-hint");
+      await sleep(700);
       const x1 = await st();
-      A("around: one finger scrolls the page, not the map, and says how to move it", hint && (await js("window.scrollY")) > y + 20 && same({ ...x1, layers: [] }, { ...x0, layers: [] }), `hint ${hint}, scroll ${y} -> ${await js("window.scrollY")}, ${view(x1)}`);
-      await sleep(1400);
-      A("around: the hint goes away", !(await shown("around-hint")));
-      await js("document.getElementById('around').scrollIntoView({block:'center',behavior:'instant'})");
-      await sleep(100);
-      [cx, cy] = await centre();
+      A("around: one finger moves the map, the page stays", (await js("window.scrollY")) === y && x1.center[0] < x0.center[0] - 1e-5 && x1.zoom === x0.zoom, `scroll ${y} -> ${await js("window.scrollY")}, ${view(x1)}`);
       const y2 = await js("window.scrollY");
       await touch("touchStart", [[cx - 60, cy], [cx + 20, cy]]);
       for (let i = 1; i <= 8; i++) { await touch("touchMove", [[cx - 60 + i * 8, cy + i * 5], [cx + 20 + i * 8, cy + i * 5]]); await sleep(16); }
       await touch("touchEnd", []);
       await sleep(700);
       const x2 = await st();
-      A("around: two fingers move the map, the page stays", x2.center[1] < x0.center[1] && x2.center[0] > x0.center[0] && x2.zoom === 16 && (await js("window.scrollY")) === y2 && !(await shown("around-hint")), JSON.stringify(x2.center));
+      A("around: two fingers move the map, the page stays", x2.center[1] < x1.center[1] && x2.center[0] > x1.center[0] && x2.zoom === 16 && (await js("window.scrollY")) === y2, JSON.stringify(x2.center));
     }
     A("around: moving asks nothing, the result stays", (await calls()) === n0 && (await js("document.getElementById('place').innerText")) === before);
     A("around: 判定地点に戻る appears", await shown("around-recenter"));
@@ -928,7 +920,7 @@ async function main() {
     const pageY = await js("window.scrollY");
     await drag(cx, cy, 80, 30);
     const v2 = await st();
-    A("around: full screen: one finger / the mouse moves the map, the page does not scroll", v2.center[1] < v.center[1] && (await js("window.scrollY")) === pageY && !(await shown("around-hint")));
+    A("around: full screen: one finger / the mouse moves the map, the page does not scroll", v2.center[1] < v.center[1] && (await js("window.scrollY")) === pageY);
     if (w === 1280) {
       await send("Input.dispatchMouseEvent", { type: "mouseWheel", x: cx, y: cy, deltaX: 0, deltaY: -240 }, s);
       await sleep(900);
@@ -1146,14 +1138,20 @@ async function main() {
     for (let i = 0; i < 3; i++) { await click("height-next"); steps.push(await js("localStorage.getItem('hererisk.mapHeight')")); }
     A("the handle: the next step, round", steps.join() === "l,s,m", steps.join());
     if (w === 390) {
-      const move = async () => { const r = await box(), x0 = r.x + 100, y0 = r.y + r.h * 0.6; await touch("touchStart", [[x0, y0]]); for (let i = 1; i <= 8; i++) { await touch("touchMove", [[x0, y0 - i * 12]]); await sleep(16); } await touch("touchEnd", []); await sleep(700); };
-      let c = (await st()).center; await move();
-      A("標準: one finger scrolls the page, the map stays, told how", (await js("scrollY")) > 20 && Math.abs((await st()).center[0] - c[0]) < 1e-6 && (await shown("around-hint")));
+      const move = async () => { const r = await box(), x0 = r.x + r.w / 2, y0 = r.y + r.h * 0.6; await touch("touchStart", [[x0, y0]]); for (let i = 1; i <= 8; i++) { await touch("touchMove", [[x0, y0 - i * 12]]); await sleep(16); } await touch("touchEnd", []); await sleep(700); };
+      for (const name of ["標準", "大", "小"]) {
+        const c = (await st()).center; await move();
+        A(`${name}: one finger moves the map, the page stays`, (await js("scrollY")) === 0 && (await st()).center[0] < c[0] - 1e-5);
+        await click("height-next"); await sleep(200);
+      }
+      const b = await box(), x0 = b.x + 100, y0 = Math.min(b.y + b.h + 150, 780), c = (await st()).center;
+      await touch("touchStart", [[x0, y0]]); for (let i = 1; i <= 8; i++) { await touch("touchMove", [[x0, y0 - i * 12]]); await sleep(16); } await touch("touchEnd", []); await sleep(700);
+      A("標準: one finger below the map scrolls the page", (await js("scrollY")) > 20 && (await st()).center[0] === c[0]);
       await js("scrollTo({top:0,behavior:'instant'})"); await click("height-next"); await sleep(200);
-      c = (await st()).center; await move();
-      A("大: one finger moves the map, the page stays", (await js("scrollY")) === 0 && (await st()).center[0] < c[0] - 1e-5);
       const r = await box(), fx = r.x + 60, fy = r.y + 300, n2 = (await calls()).length;
-      await touch("touchStart", [[fx, fy]]); for (let i = 1; i <= 5; i++) { await touch("touchMove", [[fx + i * 40, fy]]); await sleep(10); } await touch("touchEnd", []);
+      await touch("touchStart", [[fx, fy]]); // as a finger: a move every frame, not waiting for the answers (Leaflet glides only on two moves in the last 50 ms)
+      const moves = []; for (let i = 1; i <= 12; i++) { moves.push(touch("touchMove", [[fx + i * 16, fy]])); await sleep(16); }
+      moves.push(touch("touchEnd", [])); await Promise.all(moves);
       const gliding = (await st()).moving;
       await hold(fx + 60, fy + 60); await sleep(500);
       A("held while the map still glides: nothing asked", gliding && (await calls()).length === n2, String(gliding));

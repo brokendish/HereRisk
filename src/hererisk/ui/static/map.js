@@ -219,7 +219,6 @@
   const SVG = "http://www.w3.org/2000/svg";
   const START_ZOOM = 16;
   const OFF_CENTRE_PX = 24;
-  const HINT_MS = 1600;
   const SETTLE_MS = 300;              // after the last move or zoom, before the zones of the new view are asked
   // bottom to top; the marker (Leaflet's markerPane, 600) is above all. Colours name the hazard type, no severity
   const LAYERS = [
@@ -238,7 +237,7 @@
                    renderers: {}, groups: {}, drawn: new Map(), on: { flood: true, tsunami: true, storm_surge: true, landslide: true },
                    offSources: new Set() };        // data set ids hidden by the user; kept while the page is open, also under a layer that is off
   let settleTimer = null;
-  let hintTimer = null, inerted = [], scrollBefore = 0;
+  let inerted = [], scrollBefore = 0;
 
   function svgEl(name, attrs, ...children) {
     const e = document.createElementNS(SVG, name);
@@ -311,15 +310,6 @@
     $("around-recenter").hidden = !around.point || m.latLngToContainerPoint(pointLatLng()).distanceTo(m.getSize().divideBy(2)) < OFF_CENTRE_PX;
   }
 
-  /* which finger moves the map: one at 「大」 and in full screen, else two (a mouse always drags it) */
-  const oneFinger = () => around.full || around.height === "l";
-  function applyFingers() {
-    $("around").classList.toggle("u4-one", oneFinger());
-    if (!around.map) return;
-    around.map.dragging[oneFinger() ? "enable" : "disable"]();
-    around.map.scrollWheelZoom[around.full ? "enable" : "disable"]();
-  }
-
   // the current position (a dot and its accuracy) and the asked point (a pin), never one for the other
   function drawPoints() {
     const L = window.L, c = around.current;
@@ -342,7 +332,7 @@
   function buildAround() {
     const L = window.L;
     const m = around.map = L.map("around-map", { minZoom: 4, maxZoom: 18, zoomControl: false, scrollWheelZoom: around.full,
-                                                 dragging: oneFinger(), touchZoom: true, keyboard: true, tapHold: false });
+                                                 dragging: true, touchZoom: true, keyboard: true, tapHold: false });
     L.control.zoom({ position: "bottomright", zoomInTitle: "拡大", zoomOutTitle: "縮小" }).addTo(m);
     m.attributionControl.setPosition("bottomleft");
     addBackground(m, aroundTiles);
@@ -367,20 +357,6 @@
     m.getPane(paneOf("storm_surge")).querySelector("svg").prepend(patterns());
     const box = m.getContainer();
     box.setAttribute("aria-label", "周辺の地図。長押しでその地点を調べます。キーボードでは『地図から選ぶ』を使ってください");
-    // in the page: a mouse drags the map, one finger scrolls the page (two fingers move and zoom the map: Leaflet's
-    // touchZoom follows the middle of the two). Decided by the pointer in use, before Leaflet sees the press
-    const byPointer = (e) => { if (!oneFinger()) m.dragging[e.pointerType === "touch" ? "disable" : "enable"](); };
-    box.addEventListener("pointerover", byPointer, true);
-    box.addEventListener("pointerdown", byPointer, true);
-    // how to move the map is told when one finger moves on it (a still finger is choosing a point)
-    let from = null;
-    box.addEventListener("touchstart", (e) => {
-      from = e.touches.length === 1 && !e.target.closest(".leaflet-control") ? e.touches[0] : null;
-      showHint(false);
-    }, { capture: true, passive: true });
-    box.addEventListener("touchmove", (e) => {
-      if (from && !oneFinger() && Math.hypot(e.touches[0].clientX - from.clientX, e.touches[0].clientY - from.clientY) >= PRESS.slack) { from = null; showHint(true); }
-    }, { capture: true, passive: true });
     box.addEventListener("pointerdown", startPress, true);
     box.addEventListener("contextmenu", (e) => e.preventDefault());
   }
@@ -449,12 +425,6 @@
   function showTip() {
     $("around-tip").hidden = around.pressed || around.waiting || !!around.press || !$("around-press-msg").hidden || $("around").classList.contains("u4-panel-open") ||
       !around.map || !["ok", "partial"].includes(around.tileState) || around.map.getZoom() < PRESS.minZoom;
-  }
-
-  function showHint(on) {
-    clearTimeout(hintTimer);
-    $("around-hint").hidden = !on;
-    if (on) hintTimer = setTimeout(() => { $("around-hint").hidden = true; }, HINT_MS);
   }
 
   // ---- the official zones (zones.js asks; this part draws and tells)
@@ -733,8 +703,6 @@
     for (const x of ["s", "m", "l"]) $("around").classList.toggle(`u4-h-${x}`, x === h);
     document.body.classList.toggle("u4-large", h === "l");         // a phone: the summary in one line (app.css)
     for (const b of $("heights").children) b.setAttribute("aria-pressed", String(b.dataset.h === h));
-    showHint(false);
-    applyFingers();
     restoreView();                                                 // its moveend asks for the zones of the new frame
   }
 
@@ -749,7 +717,6 @@
     document.documentElement.classList.toggle("u3-lock", full);
     $("around-name").textContent = full ? "周辺のハザードマップ（全画面）" : "周辺のハザードマップ";
     if (full) showPanel(false);                                    // beside or below the map there, always shown
-    showHint(false);
     if (full) {
       sec.setAttribute("role", "dialog");
       sec.setAttribute("aria-modal", "true");
@@ -765,7 +732,7 @@
       inerted = [];
       window.scrollTo({ top: scrollBefore, behavior: "instant" });
     }
-    applyFingers();
+    if (around.map) around.map.scrollWheelZoom[full ? "enable" : "disable"]();
     restoreView();
     $(full ? "around-close" : "around-full").focus({ preventScroll: true });
   }
