@@ -23,6 +23,10 @@ expanded size of the others is reserved from ``R_transient`` before any is read 
 from the reservation to the cache), otherwise used for this search only. At the end of the session pins,
 reservation, handles and the slot are given back. Any failure raises ``LoaderError``: never a partial list.
 
+``Session.scan`` (Phase MAP-1B, map display) reads the components whose box meets a bounding box, batch by batch,
+with the caller's attribute columns: each batch is reserved before it is read and given back when the next one
+is asked for; the geometry cache is not used. It decides no relation and changes nothing above.
+
 Shared between requests: immutable parsed geometries, handles, read-only connections (lent one at a
 time). Per request: the candidate list, the engine's index, results. Nothing here decides inside /
 outside, reads hazard meaning or falls back to a full in-memory load.
@@ -39,7 +43,7 @@ import time
 from collections import OrderedDict
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Iterable, Sequence
+from typing import Any, Iterable, Iterator, Sequence
 
 import shapely
 
@@ -72,6 +76,19 @@ _IN_SIZES = (1, 10, 100)
 _ROWS_SQL = ("SELECT c.id, c.feature_ref, c.validity, c.detail, c.minx, c.miny, c.maxx, c.maxy, length(c.wkb), c.vertices "
              "FROM component_rtree r JOIN components c ON c.id = r.id "
              "WHERE r.minx <= ? AND r.maxx >= ? AND r.miny <= ? AND r.maxy >= ?")
+
+
+# Session.scan: the WKB bytes read per batch (one larger component is a batch of its own)
+SCAN_BATCH_WKB_BYTES = 1 << 20
+
+
+@dataclass(frozen=True)
+class ScanItem:
+    """One component of ``Session.scan``: the geometry as stored (never repaired) and the asked columns."""
+    feature_ref: str
+    geometry: Any
+    validity: str
+    attributes: dict[str, Any]
 
 
 class _Conn(sqlite3.Connection):
@@ -516,6 +533,114 @@ class Session:
                 if cached:
                     self._unreserve(cost - s.expansion_fixed_bytes)   # its bytes are now the cache's
                 plan[i] = (h, r, g)
+        except sqlite3.Error as exc:
+            broken = True
+            raise (LoaderBusy("deadline") if time.monotonic() > self._deadline else LoaderError("read_failed")) from exc
+        except (shapely.errors.GEOSException, ValueError, TypeError) as exc:
+            raise LoaderError("read_failed") from exc
+        finally:
+            conn.deadline = 0.0
+            L.pool.release(h, conn, broken=broken)
+
+    def scan(self, source_id: str, bbox: tuple[float, float, float, float], columns: Sequence[str] = (), *,
+             max_components: int, batch_wkb_bytes: int = SCAN_BATCH_WKB_BYTES) -> Iterator[list[ScanItem]]:
+        """Every component of ``source_id`` whose exact bounding box meets ``bbox`` (minx, miny, maxx, maxy; edges
+        included), in ``feature_ref`` order, in batches. The box is a candidate filter: the caller tests the
+        geometry. ``columns``: the hazard's own attribute columns to read (opaque here).
+
+        More than ``max_components`` -> LoaderLimit before any geometry is read. A batch is valid only until the
+        next one is asked for: drop it (and anything that keeps its geometries) first, its reservation is
+        given back then. Any failure raises LoaderError; batches already given are then not a result."""
+        h = next((h for h in self._handles if h.ref.source_id == source_id), None)
+        if h is None:
+            raise LoaderError("source_not_in_session")
+        box = tuple(bbox)
+        if len(box) != 4 or not all(type(v) in (int, float) and math.isfinite(v) for v in box) \
+                or box[0] > box[2] or box[1] > box[3]:
+            raise ValueError("the bounding box is not four finite numbers in order")
+        L = self._loader
+        L._count("searches")
+        try:
+            rows, attr_row_bytes = self._scan_rows(h, box, tuple(columns), max_components)
+            self._reserve(len(rows) * L.settings.expansion_fixed_bytes)     # the row list, until the session ends
+            start = 0
+            while start < len(rows):
+                end, wkb = start, 0
+                while end < len(rows) and (end == start or wkb + rows[end][0].wkb_bytes <= batch_wkb_bytes):
+                    wkb += rows[end][0].wkb_bytes
+                    end += 1
+                part = rows[start:end]
+                cost = L.settings.cost
+                need = sum(cost.resident(r.wkb_bytes, r.vertices) + attr_row_bytes + _ATTR_BYTES_PER_BYTE * a
+                           for r, a in part) \
+                    + max(cost.read(r.wkb_bytes) + _ATTR_READ_PER_BYTE * a for r, a in part) + _ATTR_READ_FIXED
+                self._reserve(need)                                         # before any geometry is read (IL-15)
+                try:
+                    yield self._scan_batch(h, [r for r, _ in part], tuple(columns))
+                finally:
+                    self._unreserve(need)
+                start = end
+        except LoaderError as exc:
+            L._count("errors", exc.reason)
+            raise
+        except MemoryError:
+            L._count("errors", "memory")
+            raise LoaderError("memory") from None
+
+    def _scan_rows(self, h: IndexHandle, box: tuple, columns: tuple[str, ...],
+                   max_components: int) -> tuple[list[tuple[_Row, int]], int]:
+        """[(row, stored attribute bytes)] in feature_ref order and the fixed bytes of one attribute row."""
+        L = self._loader
+        conn = L.pool.acquire(h, self._wait())
+        broken = False
+        try:
+            conn.deadline = self._deadline
+            if not set(columns) <= {r[1] for r in conn.execute("PRAGMA table_info(attributes)")}:
+                raise LoaderError("attribute_column_missing")
+            size = " + ".join(f'coalesce(octet_length(a."{c}"), 0)' for c in columns) or "0"
+            out: list[tuple[_Row, int]] = []
+            for rid, ref, val, det, minx, miny, maxx, maxy, n, v, aid, abytes in conn.execute(
+                    "SELECT c.id, c.feature_ref, c.validity, c.detail, c.minx, c.miny, c.maxx, c.maxy, length(c.wkb), "
+                    f"c.vertices, a.id, {size} FROM component_rtree r JOIN components c ON c.id = r.id "
+                    "LEFT JOIN attributes a ON a.id = c.id "
+                    "WHERE r.minx <= ? AND r.maxx >= ? AND r.miny <= ? AND r.maxy >= ?", (box[2], box[0], box[3], box[1])):
+                if minx > box[2] or maxx < box[0] or miny > box[3] or maxy < box[1]:     # exact float64 boxes
+                    continue
+                if aid is None:
+                    raise LoaderError("attributes_incomplete")
+                if len(out) >= max_components:
+                    raise LoaderLimit("too_many_components")
+                out.append((_Row(rid, ref, val, det, n, v), abytes))
+            out.sort(key=lambda p: p[0].feature_ref)
+            return out, sys.getsizeof(dict.fromkeys(columns)) + _ATTR_VALUE_BYTES * len(columns)
+        except sqlite3.Error as exc:
+            broken = True
+            raise (LoaderBusy("deadline") if time.monotonic() > self._deadline else LoaderError("read_failed")) from exc
+        finally:
+            conn.deadline = 0.0
+            L.pool.release(h, conn, broken=broken)
+
+    def _scan_batch(self, h: IndexHandle, rows: list[_Row], columns: tuple[str, ...]) -> list[ScanItem]:
+        L = self._loader
+        conn = L.pool.acquire(h, self._wait())
+        broken = False
+        names = "".join(f', a."{c}"' for c in columns)
+        try:
+            conn.deadline = self._deadline
+            out = []
+            for r in rows:
+                if time.monotonic() > self._deadline:
+                    raise LoaderBusy("deadline")
+                row = conn.execute(f"SELECT c.wkb{names} FROM components c JOIN attributes a ON a.id = c.id "
+                                   "WHERE c.id = ?", (r.id,)).fetchone()
+                if row is None or len(row[0]) != r.wkb_bytes:
+                    raise LoaderError("read_failed")
+                g = shapely.from_wkb(row[0])
+                if shapely.get_num_coordinates(g) != r.vertices:     # the reserved size was computed from it
+                    raise LoaderError("read_failed")
+                out.append(ScanItem(r.feature_ref, g, r.validity, dict(zip(columns, row[1:]))))
+                del row
+            return out
         except sqlite3.Error as exc:
             broken = True
             raise (LoaderBusy("deadline") if time.monotonic() > self._deadline else LoaderError("read_failed")) from exc

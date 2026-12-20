@@ -228,7 +228,8 @@ def test_no_later_stage_or_network_code_reachable(no_network) -> None:
                        src / "data_inventory" / "web.py",   # Phase 3-F: read-only page, inbound on 127.0.0.1
                        # Phase UI-1: the result screen, inbound on 127.0.0.1; outbound only to the one Location API
                        # fixed at start (loopback / compose service), no proxy, no redirect
-                       src / "ui" / "server.py"}
+                       src / "ui" / "server.py",
+                       src / "map" / "server.py"}          # Phase MAP-1B: the map display API, inbound only
     pipeline_dirs = ("/common/", "/elevation/download/", "/elevation/normalize/",
                      "/elevation/validate/", "/elevation/lookup/")
     for path in src.rglob("*.py"):

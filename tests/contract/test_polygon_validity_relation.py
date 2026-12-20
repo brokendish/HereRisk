@@ -468,7 +468,8 @@ USERS = {("tsunami", "a40.py"), ("tsunami", "index.py"), ("location", "tsunami_p
          # Phase 4-N.5: the service provider uses the Loader; the v0.1 provider is kept as a reference only
          ("tsunami", "reference_v01.py"),
          # Phase 4-N.6: the common base runs the engine; the flood provider maps its features
-         ("location", "common_base.py"), ("location", "flood_provider.py")}
+         ("location", "common_base.py"), ("location", "flood_provider.py"),
+         ("map", "engine.py")}
 
 
 def test_used_only_by_the_tsunami_provider() -> None:

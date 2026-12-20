@@ -1,0 +1,18 @@
+{
+ "schema_version": "location-resources-env-v0.1",
+ "environment": "map-local-verification",
+ "note": "区域表示API（Phase MAP-1B）のローカル検証用の値。Location API とは別プロセスで、その設定は変えない。運用・本番の承認ではない。形状キャッシュは使わない（0）。search.transient_budget_bytes 40MiB は、同時2件の形状の読込みの枠（最大の1構成は東京周辺の索引で 18.2MB、全域の索引で 32.3MB）。memory.base_bytes と memory.fragmentation_bytes は docs/architecture/map-polygon-display-design-v0.1.md 第12章の実測に基づく。",
+ "values": {
+  "memory.container_limit_bytes": 536870912,
+  "memory.process_budget_bytes": 375390208,
+  "memory.base_bytes": 134217728,
+  "memory.fragmentation_bytes": 67108864,
+  "loader.geometry_cache_bytes": 0,
+  "loader.max_connections": 4,
+  "loader.max_open_indexes": 4,
+  "search.transient_budget_bytes": 41943040,
+  "search.max_concurrent": 2,
+  "resolver.reserved_bytes": 41943040,
+  "resolver.connections": 2
+ }
+}
