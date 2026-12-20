@@ -4,7 +4,7 @@
  * and the per-source lists (`zones` / `boundary_contacts` / `unknowns` / `service_region_relation` /
  * `searched_sources`); `no_match` is never "safe"; a failure is never "outside"; every result and every
  * source is kept as its own item (no representative value, no maximum, no comparison between sources).
- * Contract: docs/api/location-api-v0.1.md (location-v0.1), docs/ui/result-screen-v0.3.md.
+ * Contract: docs/api/location-api-v0.1.md (location-v0.1), docs/ui/result-screen-v0.4.md.
  */
 (function (root) {
   "use strict";
@@ -43,6 +43,7 @@
   const str = (v) => (typeof v === "string" && v ? v : null);
   const list = (v) => (Array.isArray(v) ? v : []);
   // the buttons of 「公式の想定区域との関係」 (Phase UI-3C): the card's own chips, with one short line of help
+  const NAV_LINES = 2;
   const NAV_NOTES = { edge: "区域の境界付近", hold: "理由を確認", out: "安全の意味ではありません", err: "再取得できます" };
   const NAV_NOT_AVAILABLE = { outside_service_region: "対象地域の外", out_of_coverage: "住所データの範囲外" };
   const sentence = (s) => (/[。．]$/.test(s) ? s : s + "。");
@@ -226,8 +227,10 @@
   }
 
   /* A card's chips -> its button: the same states and counts. Several states: all of them, no help line.
-   * `sources`: the number of sources the results name (null when a result names none). */
-  function navView(chips, state, reason, sources) {
+   * `sources`: the number of sources the results name (null when a result names none).
+   * `lines` (Phase UI-4A): one per zone of `rows`, in their order, the class in the source's own words; the button shows
+   * the first NAV_LINES and the number of the rest. Never a maximum, a range or a comparison. */
+  function navView(chips, state, reason, sources, rows = []) {
     const items = chips.map((c) => ({ state: c.state, label: c.state === "na" ? "利用不可" : c.label, count: c.count }));
     let note = null;
     if (items.length === 1) {
@@ -235,7 +238,8 @@
       note = state === "in" ? (inside ? `原典${inside}件` : null)
         : state === "na" ? NAV_NOT_AVAILABLE[reason] || "詳細を確認" : NAV_NOTES[state];
     }
-    return { state, items, note };
+    const lines = rows.flatMap((r) => r.zones.map((z) => ({ name: r.name, value: z.value })));
+    return { state, items, note, lines, more: Math.max(0, lines.length - NAV_LINES) };
   }
 
   function hazardView(kind, name, sec, hz, icon) {
@@ -294,7 +298,7 @@
       v.chips = [{ state, label: v.label, count: null }];
     }
     const named = rows.length && rows.every((r) => r.src && str(r.src.source_id)) ? rows.length : null;
-    v.nav = navView(v.chips, state, sec.reason, named);
+    v.nav = navView(v.chips, state, sec.reason, named, rows);
     v.multi = new Set(v.chips.map((c) => c.state)).size >= 2;
     v.rows = rows.map(({ src, fromSources, ...r }) => ({ ...r, states: v.multi ? r.states : [] }));
 
@@ -362,6 +366,11 @@
     return "位置情報を取得できませんでした。緯度・経度を入力してください。";
   }
 
+  function clockTime(iso) {                                       // the summary's short form; the whole time is folded
+    const d = new Date(typeof iso === "string" ? iso : NaN);
+    return Number.isNaN(d.getTime()) ? null : d.toLocaleTimeString("ja-JP", { hour: "2-digit", minute: "2-digit" });
+  }
+
   function formatTime(iso) {
     if (typeof iso !== "string") return null;
     const d = new Date(iso);
@@ -381,6 +390,29 @@
     const out = { lat: fix(Math.max(-90, Math.min(90, lat))), lon: fix(wrapped === -180 && lng > 0 ? 180 : wrapped) };
     return validCoordinateText(out.lat, out.lon) ? out : null;
   }
+
+  /* ---- Phase UI-4A: where the chosen point is, seen from the current position of this page (words only) */
+  const DIRECTIONS = ["北", "北東", "東", "南東", "南", "南西", "西", "北西"];
+  function relativeText(from, to) {
+    const rad = Math.PI / 180, [a, b, c, d] = [from.lat, from.lon, to.lat, to.lon].map((x) => Number(x) * rad);
+    const h = Math.sin((c - a) / 2) ** 2 + Math.cos(a) * Math.cos(c) * Math.sin((d - b) / 2) ** 2;
+    const metres = 2 * 6371008.8 * Math.asin(Math.min(1, Math.sqrt(h))), tens = Math.round(metres / 10) * 10;
+    if (!Number.isFinite(metres)) return null;
+    const turn = Math.atan2(Math.sin(d - b) * Math.cos(c), Math.cos(a) * Math.sin(c) - Math.sin(a) * Math.cos(c) * Math.cos(d - b));
+    const where = tens === 0 ? "現在地とほぼ同じ位置" : `現在地から${DIRECTIONS[(Math.round(turn / rad / 45) + 8) % 8]}へ約${tens < 1000 ? `${tens}m` : `${(metres / 1000).toFixed(1)}km`}`;
+    return `${where}・まだ現在地の結果ではありません`;
+  }
+
+  /* ---- Phase UI-4A: the height of the map, kept in this browser: only the step ("s" / "m" / "l") */
+  const MAP_HEIGHTS = ["s", "m", "l"];
+  const mapHeight = {
+    KEY: "hererisk.mapHeight",
+    load(storage) {
+      try { const h = storage.getItem(mapHeight.KEY); return MAP_HEIGHTS.includes(h) ? h : "m"; } catch (_) { return "m"; }
+    },
+    save(storage, h) { try { storage.setItem(mapHeight.KEY, h); } catch (_) { /* the screen goes on without it */ } },
+    next: (h) => MAP_HEIGHTS[(MAP_HEIGHTS.indexOf(h) + 1) % MAP_HEIGHTS.length],
+  };
 
   /* ---- Saved places (Phase UI-3A): kept only in this browser (localStorage), never sent to a server.
    * Stored per place: id, name, lat, lon (the coordinate text as sent to the API). No hazard result is kept:
@@ -480,7 +512,7 @@
 
   const api = { SCHEMA_VERSION, HAZARDS, STATE_LABELS, validCoordinateText, coordinateText, mapCoordinate, screenView, hazardView, places: placesApi,
                 hazardState, sourceStates, addressView, elevationView, uniqueNotes, httpProblem, geolocationProblem,
-                formatTime, formatElevation };
+                formatTime, clockTime, formatElevation, relativeText, mapHeight };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.HereRiskView = api;
 })(typeof window !== "undefined" ? window : globalThis);

@@ -1,8 +1,8 @@
 /*
  * HereRisk UI: the two maps, 「地図から選ぶ」 (a helper dialog, Phase UI-3B) and 「周辺のハザードマップ」 (a part of the
- * result screen, Phase UI-3C; second half of this file). Leaflet 1.9.4 (vendored, /vendor/leaflet-1.9.4/,
- * BSD-2-Clause) is loaded the first time either map is opened by the user, so no script or tile is fetched before
- * that. Background: GSI 地理院タイル 標準地図 (TILE_URL; images only, attribution shown; the page keeps
+ * result screen, Phase UI-3C / UI-4A; second half of this file). Leaflet 1.9.4 (vendored, /vendor/leaflet-1.9.4/,
+ * BSD-2-Clause) is loaded with the page, as the surroundings map is always shown (Phase UI-4A, D2): opening the page
+ * asks for background tiles. Background: GSI 地理院タイル 標準地図 (TILE_URL; images only, attribution shown; the page keeps
  * Referrer-Policy: no-referrer).
  *
  * 地図から選ぶ:
@@ -80,7 +80,7 @@
     let state = "loading", counts = { loaded: 0, failed: 0 }, timer = null;
     const set = (next) => { state = next; onState(next); };
     target.attributionControl.setPrefix('<a href="https://leafletjs.com" target="_blank" rel="noopener noreferrer">Leaflet</a>');
-    const tiles = window.L.tileLayer(TILE_URL, { minZoom: 5, maxZoom: 18, attribution: TILE_ATTRIBUTION, crossOrigin: false,
+    const tiles = window.L.tileLayer(TILE_URL, { minZoom: 4, minNativeZoom: 5, maxZoom: 18, attribution: TILE_ATTRIBUTION, crossOrigin: false,
                                                  referrerPolicy: "no-referrer", keepBuffer: 1 });
     tiles.on("loading", () => {
       counts = { loaded: 0, failed: 0 };
@@ -212,9 +212,10 @@
   }
 
   // ---- 周辺のハザードマップ (Phase UI-3C) ---------------------------------------------------------------------
-  // A part of the result screen, folded until the user opens it (nothing is loaded before that). It only shows the
-  // surroundings of the asked point: moving it changes no result and asks nothing. One Leaflet instance is kept
-  // through folding, full screen and new answers. The zones drawn are never the result of the point.
+  // A part of the result screen, always shown (Phase UI-4A): all of Japan without zones until there is a point, then the
+  // surroundings of the point. Moving, zooming or resizing it changes no result and asks nothing; holding it for half a
+  // second asks for the point held. One Leaflet instance is kept through the heights, full screen and new answers. The
+  // zones drawn are never the result of the point.
   const SVG = "http://www.w3.org/2000/svg";
   const START_ZOOM = 16;
   const OFF_CENTRE_PX = 24;
@@ -229,7 +230,11 @@
   ];
   const LAYER = Object.fromEntries(LAYERS.map((l) => [l.hazard, l]));
   const paneOf = (hazard) => `u3-${hazard}`;
-  const around = { open: false, full: false, point: null, mode: null, map: null, marker: null, view: null, tileState: null,
+  const MAIN_ISLANDS = [[30.9, 129.4], [45.6, 145.9]];      // Hokkaido, Honshu, Shikoku, Kyushu: the view before any point
+  const PRESS = { ms: 500, slack: 10, minZoom: 10 };         // a press is held this long, moves less than this, not on a coarser map
+  const TIP_MS = 2600;
+  const around = { full: false, height: "m", point: null, label: "", current: null, isCurrent: false, dots: null, japan: true, beforePermission: false,
+                   waiting: false, moving: false, pressed: false, press: null, handlers: {}, asking: null, asked: null, mode: null, map: null, view: null, tileState: null,
                    renderers: {}, groups: {}, drawn: new Map(), on: { flood: true, tsunami: true, storm_surge: true, landslide: true },
                    offSources: new Set() };        // data set ids hidden by the user; kept while the page is open, also under a layer that is off
   let settleTimer = null;
@@ -274,34 +279,78 @@
     if (state === "failed") aroundMessage("背景地図を読み込めませんでした（地図タイルの取得に失敗）。判定結果には影響しません。", true);
     else if (state === "partial") aroundMessage("背景地図の一部を読み込めませんでした。", false);
     else aroundMessage(state === "loading" ? "背景地図を読み込んでいます…" : "", false);
+    showTip();
   }
 
-  const aroundShown = () => around.open && !$("around").hidden;
   const pointLatLng = () => [Number(around.point.lat), Number(around.point.lon)];
 
-  // the centre and zoom are taken before the frame is hidden or resized and put back after it (a hidden map has no size)
+  // the centre and zoom are taken before the frame is resized and put back after it
   function keepView() {
-    if (around.map && aroundShown()) around.view = { center: around.map.getCenter(), zoom: around.map.getZoom() };
+    if (around.map) around.view = { center: around.map.getCenter(), zoom: around.map.getZoom() };
   }
   function restoreView() {
-    if (!around.map || !aroundShown()) return;
+    if (!around.map) return;
     around.map.invalidateSize({ pan: false, animate: false });
-    around.map.setView(around.view.center, around.view.zoom, { animate: false });
+    if (around.japan) showJapan(); else around.map.setView(around.view.center, around.view.zoom, { animate: false });
+  }
+  function showJapan() {                                     // between two zoom levels: as large as the frame allows
+    const o = around.map.options, snap = o.zoomSnap;
+    o.zoomSnap = 0;
+    around.map.fitBounds(MAIN_ISLANDS, { animate: false });
+    o.zoomSnap = snap;
+    around.japan = true;
+    showJapanLabel();
+  }
+  function showJapanLabel() {
+    $("around-japan").hidden = !around.japan;
+    $("around-japan").textContent = around.beforePermission ? "日本全体（位置情報の許可前）" : "日本全体";
   }
 
   function showRecenter() {
     const m = around.map;
-    $("around-recenter").hidden = m.latLngToContainerPoint(pointLatLng()).distanceTo(m.getSize().divideBy(2)) < OFF_CENTRE_PX;
+    $("around-recenter").hidden = !around.point || m.latLngToContainerPoint(pointLatLng()).distanceTo(m.getSize().divideBy(2)) < OFF_CENTRE_PX;
+  }
+
+  /* which finger moves the map: one at 「大」 and in full screen, else two (a mouse always drags it) */
+  const oneFinger = () => around.full || around.height === "l";
+  function applyFingers() {
+    $("around").classList.toggle("u4-one", oneFinger());
+    if (!around.map) return;
+    around.map.dragging[oneFinger() ? "enable" : "disable"]();
+    around.map.scrollWheelZoom[around.full ? "enable" : "disable"]();
+  }
+
+  // the current position (a dot and its accuracy) and the asked point (a pin), never one for the other
+  function drawPoints() {
+    const L = window.L, c = around.current;
+    if (around.dots) around.dots.remove();
+    around.dots = L.layerGroup().addTo(around.map);
+    const add = (at, cls, size, anchor, text) => {
+      const label = document.createElement("span");
+      label.className = "u3-pin-label";
+      label.textContent = text;
+      around.dots.addLayer(L.marker(at, { icon: L.divIcon({ className: cls, html: label, iconSize: size, iconAnchor: anchor }), keyboard: false, interactive: false }));
+    };
+    if (c) {
+      const at = [Number(c.lat), Number(c.lon)];
+      if (c.accuracy > 0) around.dots.addLayer(L.circle(at, { radius: c.accuracy, interactive: false, className: "u4-accuracy", color: "#1A73C8", weight: 1, opacity: 0.5, fillOpacity: 0.12 }));
+      add(at, "u4-gps", [18, 18], [9, 9], "現在地");
+    }
+    if (around.point && !around.isCurrent) add(pointLatLng(), "hr-map-pin hr-map-pin-selected", [28, 38], [14, 38], around.label);
   }
 
   function buildAround() {
     const L = window.L;
-    const m = around.map = L.map("around-map", { minZoom: 5, maxZoom: 18, zoomControl: false, scrollWheelZoom: around.full,
-                                                 dragging: around.full, touchZoom: true, keyboard: true });
+    const m = around.map = L.map("around-map", { minZoom: 4, maxZoom: 18, zoomControl: false, scrollWheelZoom: around.full,
+                                                 dragging: oneFinger(), touchZoom: true, keyboard: true, tapHold: false });
     L.control.zoom({ position: "bottomright", zoomInTitle: "拡大", zoomOutTitle: "縮小" }).addTo(m);
+    m.attributionControl.setPosition("bottomleft");
     addBackground(m, aroundTiles);
+    if (around.point) m.setView(around.view.center, around.view.zoom, { animate: false }); else showJapan();
     m.on("move zoomend resize", showRecenter);
-    m.setView(around.view.center, around.view.zoom, { animate: false });
+    m.on("resize", () => { if (around.japan) showJapan(); });
+    m.on("movestart", () => { around.moving = true; endPress(); });
+    m.on("moveend", () => { around.moving = false; if (around.japan && !sameAsJapan()) around.japan = false; showJapanLabel(); showTip(); });
     for (const l of LAYERS) {
       m.createPane(paneOf(l.hazard));                    // its z-index: app.css
       around.renderers[l.hazard] = L.svg({ pane: paneOf(l.hazard) }).addTo(m);
@@ -313,24 +362,93 @@
     for (const h of [...HAZARDS].reverse()) m.createPane(`u3-${h}-zones`, m.getPane("u3-official"));
     m.createPane("u3-tsunami-hatch");
     for (const h of HAZARDS) m.createPane(`u3-${h}-pending`);
-    m.on("move", () => { if (real() && aroundShown()) for (const h of HAZARDS) loaders[h].moved(presentView()); });
+    m.on("move", () => { if (real()) for (const h of HAZARDS) loaders[h].moved(presentView()); });
     m.on("moveend", () => { clearTimeout(settleTimer); settleTimer = setTimeout(updateZones, SETTLE_MS); });
     m.getPane(paneOf("storm_surge")).querySelector("svg").prepend(patterns());
-    const label = document.createElement("span");
-    label.className = "u3-pin-label";
-    label.textContent = "判定地点";
-    around.marker = L.marker(pointLatLng(), { icon: L.divIcon({ className: "hr-map-pin hr-map-pin-selected", html: label, iconSize: [28, 38], iconAnchor: [14, 38] }),
-                                              keyboard: false, interactive: false }).addTo(m);
     const box = m.getContainer();
-    box.setAttribute("aria-label", "周辺の地図。矢印キーで移動、＋と−で拡大・縮小");
+    box.setAttribute("aria-label", "周辺の地図。長押しでその地点を調べます。キーボードでは『地図から選ぶ』を使ってください");
     // in the page: a mouse drags the map, one finger scrolls the page (two fingers move and zoom the map: Leaflet's
     // touchZoom follows the middle of the two). Decided by the pointer in use, before Leaflet sees the press
-    const byPointer = (e) => { if (!around.full) m.dragging[e.pointerType === "touch" ? "disable" : "enable"](); };
+    const byPointer = (e) => { if (!oneFinger()) m.dragging[e.pointerType === "touch" ? "disable" : "enable"](); };
     box.addEventListener("pointerover", byPointer, true);
     box.addEventListener("pointerdown", byPointer, true);
+    // how to move the map is told when one finger moves on it (a still finger is choosing a point)
+    let from = null;
     box.addEventListener("touchstart", (e) => {
-      if (!around.full && !e.target.closest(".leaflet-control")) showHint(e.touches.length === 1);
+      from = e.touches.length === 1 && !e.target.closest(".leaflet-control") ? e.touches[0] : null;
+      showHint(false);
     }, { capture: true, passive: true });
+    box.addEventListener("touchmove", (e) => {
+      if (from && !oneFinger() && Math.hypot(e.touches[0].clientX - from.clientX, e.touches[0].clientY - from.clientY) >= PRESS.slack) { from = null; showHint(true); }
+    }, { capture: true, passive: true });
+    box.addEventListener("pointerdown", startPress, true);
+    box.addEventListener("contextmenu", (e) => e.preventDefault());
+  }
+
+  // ---- holding the map asks for that point (Phase UI-4A, D3): judged here from pointer events, not by Leaflet's tapHold
+  const PRESS_END = ["pointerup", "pointercancel", "blur"];
+  function sameAsJapan() { return around.map.getZoom() < 5.5 && around.map.getBounds().contains([38.2, 137.6]); }
+  function startPress(e) {
+    const moving = around.moving;
+    endPress();                                              // a second finger ends the press of the first
+    if (!e.isPrimary || e.button !== 0 || moving || e.target.closest(".leaflet-control")) return;
+    const m = around.map, at = m.mouseEventToContainerPoint(e), latlng = m.containerPointToLatLng(at);
+    const problem = around.tileState === "failed" ? "背景地図を読み込めないため、地図では地点を選べません" : m.getZoom() < PRESS.minZoom ? "地図を拡大してから長押ししてください" : null;
+    const press = around.press = { x: e.clientX, y: e.clientY, marks: problem ? null : pressMarks(at, latlng, "そのまま押し続けると、この地点を調べます") };
+    press.timer = setTimeout(() => {
+      endPress();
+      if (problem) { tell(problem); return; }
+      const c = V.mapCoordinate(latlng.lat, latlng.lng);
+      if (!c) return;
+      around.pressed = true;
+      around.asked = c;
+      around.handlers.press(c.lat, c.lon);
+      if (around.waiting) around.asking = pressMarks(m.latLngToContainerPoint(latlng), latlng, "この地点を調べています…", true);
+    }, PRESS.ms);
+    window.addEventListener("pointermove", movePress, true);
+    for (const type of PRESS_END) window.addEventListener(type, onPressEnd, true);
+    showTip();
+  }
+  function movePress(e) {
+    const p = around.press;
+    if (p && Math.hypot(e.clientX - p.x, e.clientY - p.y) >= PRESS.slack) endPress();
+  }
+  function onPressEnd(e) { if (e.type !== "blur" || e.target === window) endPress(); }      // not the blur of a field in the page
+  function endPress() {
+    const p = around.press;
+    if (!p) return;
+    around.press = null;
+    clearTimeout(p.timer);
+    if (p.marks) p.marks.remove();
+    window.removeEventListener("pointermove", movePress, true);
+    for (const type of PRESS_END) window.removeEventListener(type, onPressEnd, true);
+    showTip();
+  }
+  /* the ring at the point (it fills in PRESS.ms: app.css) and its words, kept inside the frame */
+  function pressMarks(at, latlng, words, full = false) {
+    const L = window.L, m = around.map, size = m.getSize(), half = 142;
+    const circle = (cls, more) => svgEl("circle", { class: cls, cx: 32, cy: 32, r: 26, ...more });
+    const ring = svgEl("svg", { viewBox: "0 0 64 64", "aria-hidden": "true" }, circle("u4-ring-bg"), circle(full ? "u4-ring full" : "u4-ring", { transform: "rotate(-90 32 32)" }), svgEl("circle", { cx: 32, cy: 32, r: 4 }));
+    const text = document.createElement("span");
+    text.textContent = words;
+    const mark = (where, cls, html, box) => L.marker(where, { icon: L.divIcon({ className: cls, html, iconSize: box, iconAnchor: [box[0] / 2, box[1] / 2] }), keyboard: false, interactive: false, zIndexOffset: 1000 });
+    // not under the buttons at the right, nor over those at the bottom
+    const x = Math.max(Math.min(at.x, size.x - 64 - half), half), y = at.y + 52 > size.y - 106 ? at.y - 52 : at.y + 52;
+    return L.layerGroup([mark(latlng, "u4-press", ring, [64, 64]), mark(m.containerPointToLatLng([x, y]), "u4-press-label", text, [half * 2 - 8, 28])]).addTo(m);
+  }
+
+  let tipTimer = null;
+  function tell(text) {
+    clearTimeout(tipTimer);
+    $("around-press-msg").textContent = text;
+    $("around-press-msg").hidden = !text;
+    if (text) tipTimer = setTimeout(() => tell(""), TIP_MS);
+    showTip();
+  }
+  /* 「長押しすると…」: until a point was chosen that way, only where it works, and not over something else */
+  function showTip() {
+    $("around-tip").hidden = around.pressed || around.waiting || !!around.press || !$("around-press-msg").hidden || $("around").classList.contains("u4-panel-open") ||
+      !around.map || !["ok", "partial"].includes(around.tileState) || around.map.getZoom() < PRESS.minZoom;
   }
 
   function showHint(on) {
@@ -367,7 +485,7 @@
     return { west: b.getWest(), south: b.getSouth(), east: b.getEast(), north: b.getNorth(), width: size.x, height: size.y, zoom: around.map.getZoom() };
   }
   function updateZones() {
-    if (around.map && real()) for (const h of HAZARDS) loaders[h].update(aroundShown() && around.on[h] ? presentView() : null, isOn);
+    if (around.map && real()) for (const h of HAZARDS) loaders[h].update(around.on[h] ? presentView() : null, isOn);
   }
 
   function zoneRenderer(key, pane) {
@@ -520,7 +638,9 @@
   /* sample: one row per synthetic source; real: hazard by hazard, pending, and what an overlap looks like */
   function drawLegend(shown) {
     let rows;
-    if (!real()) {
+    if (around.mode === null) {
+      rows = [legendNote("地点が決まると、区域と凡例を表示します。")];
+    } else if (!real()) {
       rows = syntheticZones("sample", 0, 0).map((z) => {
         const s = zoneStyle(z.hazard, z.order);
         return legendRow(z.legend, { fill: s.fill, stroke: s.color, "stroke-width": s.weight, "stroke-dasharray": s.dash });
@@ -531,7 +651,7 @@
         legendRow("判定保留（輪郭線だけ。区域の内外は確認できません）", { fill: "none", stroke: PENDING_LINE.color, "stroke-width": PENDING_LINE.weight, "stroke-dasharray": PENDING_LINE.dashArray }),
         ...(parts.length > 1 ? [legendNote("洪水と津波が重なった場所は、洪水の区分の色の上に津波の斜線が見えます。そこの津波の区分の色は、洪水をOFFにして確認してください。重ね順は危険度や信頼性の順ではありません。")] : [])];
     }
-    $("around-legend").querySelector(".u3-lg-sample").hidden = real();
+    $("around-legend").querySelector(".u3-lg-sample").hidden = around.mode !== "sample";
     for (const old of $("around-legend").querySelectorAll(".u3-lg,.u3-lg-note")) old.remove();
     $("around-legend").prepend(...rows);
   }
@@ -550,7 +670,7 @@
     around.groups = {};
     clearTimeout(settleTimer);
     if (real()) updateZones(); else for (const h of HAZARDS) loaders[h].clear();
-    for (const z of syntheticZones(around.mode, ...pointLatLng())) {
+    if (around.point) for (const z of syntheticZones(around.mode, ...pointLatLng())) {
       const s = zoneStyle(z.hazard, z.order);
       const layer = window.L.geoJSON(z.data, { renderer: around.renderers[z.hazard], interactive: false,
         style: { color: s.color, weight: s.weight, dashArray: s.dash, fillColor: s.fill, fillOpacity: 1 } });
@@ -559,21 +679,23 @@
     for (const [hazard, g] of Object.entries(around.groups)) if (around.on[hazard]) g.addTo(around.map);
   }
 
+  let starting = false;
   async function openAround() {
+    if (around.map || starting) return;
+    starting = true;
     aroundMessage("地図を読み込んでいます…", false);
     try {
       await loadLeaflet();
     } catch (_) {
-      aroundMessage("地図の部品を読み込めませんでした。判定結果には影響しません。", true);
+      aroundMessage("地図の部品を読み込めませんでした。判定結果には影響しません。", true);      // the next answer tries again
       return;
+    } finally {
+      starting = false;
     }
-    if (!aroundShown() || around.map) return;      // folded or asked again while loading: built when it is next shown
     buildAround();
-    drawZones();
-  }
-
-  function showAroundMap() {
-    if (around.map) { restoreView(); updateZones(); } else openAround();
+    drawPoints();
+    if (around.point) { around.map.setMinZoom(5); drawZones(); }
+    tellZones();
   }
 
   function layerControls() {
@@ -599,14 +721,24 @@
     layerControls();
   }
 
-  function setOpen(open) {
-    keepView();
-    around.open = open;
-    $("around-body").hidden = !open;
-    $("around-toggle").setAttribute("aria-expanded", String(open));
-    $("around-toggle").querySelector("span").textContent = open ? "折りたたむ" : "表示する";
-    if (open) showAroundMap(); else updateZones();          // folded: a request under way is given up
+  function showPanel(open) {
+    $("around").classList.toggle("u4-panel-open", open);
+    $("around-panel-btn").setAttribute("aria-expanded", String(open));
+    showTip();
   }
+
+  function setHeight(h) {                                          // kept by app.js: this file touches no storage
+    keepView();
+    around.height = h;
+    for (const x of ["s", "m", "l"]) $("around").classList.toggle(`u4-h-${x}`, x === h);
+    document.body.classList.toggle("u4-large", h === "l");         // a phone: the summary in one line (app.css)
+    for (const b of $("heights").children) b.setAttribute("aria-pressed", String(b.dataset.h === h));
+    showHint(false);
+    applyFingers();
+    restoreView();                                                 // its moveend asks for the zones of the new frame
+  }
+
+  function chooseHeight(h) { setHeight(h); around.handlers.height(h); }
 
   function setFull(full) {
     const sec = $("around");
@@ -616,9 +748,7 @@
     sec.classList.toggle("fs", full);
     document.documentElement.classList.toggle("u3-lock", full);
     $("around-name").textContent = full ? "周辺のハザードマップ（全画面）" : "周辺のハザードマップ";
-    $("around-toggle").hidden = full;
-    $("around-close").hidden = !full;
-    $("around-full").hidden = full;
+    if (full) showPanel(false);                                    // beside or below the map there, always shown
     showHint(false);
     if (full) {
       sec.setAttribute("role", "dialog");
@@ -635,30 +765,45 @@
       inerted = [];
       window.scrollTo({ top: scrollBefore, behavior: "instant" });
     }
-    if (around.map) {
-      for (const h of [around.map.dragging, around.map.scrollWheelZoom]) h[full ? "enable" : "disable"]();
-      restoreView();
-      updateZones();
-    }
+    applyFingers();
+    restoreView();
     $(full ? "around-close" : "around-full").focus({ preventScroll: true });
   }
 
-  /* An answer is on screen: its point (the text sent) and the API's `mode`. Folded or open stays as it was. */
-  function showAround(point, mode) {
-    around.point = point;
-    around.mode = mode;
-    around.view = { center: pointLatLng(), zoom: around.view ? around.view.zoom : START_ZOOM };
-    $("around").hidden = false;
-    if (around.map) around.marker.setLatLng(pointLatLng());
-    if (around.map && around.open) restoreView();
-    if (around.map) drawZones(); else if (around.open) openAround();
+  /* An answer is on screen: its point (the text sent), the API's `mode`, what the point is called, and the current position */
+  function showAround(point, mode, { label = "判定地点", isCurrent = false, current = null } = {}) {
+    // the map does not move under a point that was held on it, nor for the same point asked again while it is in view
+    const again = around.asked && around.asked.lat === point.lat && around.asked.lon === point.lon;
+    const stay = !!around.map && (!!around.asking || (again && around.map.getZoom() >= PRESS.minZoom && around.map.getBounds().contains([Number(point.lat), Number(point.lon)])));
+    Object.assign(around, { point, mode, label, isCurrent, current, waiting: false, asked: point });
+    if (around.full) tell("結果は、全画面を閉じると確認できます");       // full screen stays: the answer is on the page behind it
+    endAsking();
+    $("around-locate").hidden = !current;
+    if (!around.map) { around.japan = false; around.view = { center: pointLatLng(), zoom: START_ZOOM }; openAround(); return; }
+    around.map.invalidateSize({ pan: false, animate: false });
+    if (!stay) around.map.setView(pointLatLng(), around.map.options.minZoom < 5 ? START_ZOOM : around.map.getZoom(), { animate: false });      // the first point: from all of Japan
+    around.map.setMinZoom(5);
+    around.japan = false;
+    showJapanLabel();
+    showRecenter();
+    drawPoints();
+    drawZones();
     tellZones();
   }
 
-  function hideAround() {
-    keepView();
-    $("around").hidden = true;
-    updateZones();
+  /* The answer is gone (a new one is asked, or none came): its pin and the synthetic zones made for it go; the official
+   * zones belong to the view and stay */
+  function clearAround() {
+    around.point = null;
+    endAsking();
+    if (!real()) around.mode = null;
+    $("around-recenter").hidden = true;
+    if (around.map) { drawPoints(); drawZones(); }
+    tellZones();
+  }
+  function endAsking() {
+    if (around.asking) around.asking.remove();
+    around.asking = null;
   }
 
   /* the part of one hazard: off / its list / its sources (tellHazard fills them) */
@@ -678,10 +823,15 @@
 
   function initAround() {
     $("around-official").append(...HAZARDS.map(hazardPart));
-    $("around-toggle").addEventListener("click", () => setOpen(!around.open));
+    $("around-panel-btn").addEventListener("click", () => showPanel(!$("around").classList.contains("u4-panel-open")));
+    $("around-locate").addEventListener("click", () => around.handlers.back());
+    for (const b of $("heights").children) b.addEventListener("click", () => chooseHeight(b.dataset.h));
+    $("height-next").addEventListener("click", () => chooseHeight(V.mapHeight.next(around.height)));
     $("around-full").addEventListener("click", () => setFull(true));
     $("around-close").addEventListener("click", () => setFull(false));
-    document.addEventListener("keydown", (e) => { if (around.full && e.key === "Escape") { e.preventDefault(); setFull(false); } });
+    document.addEventListener("keydown", (e) => { if (e.key !== "Escape") return;
+      if (around.full) { e.preventDefault(); setFull(false); }
+      else if ($("around").classList.contains("u4-panel-open") && $("around").contains(document.activeElement)) { e.preventDefault(); showPanel(false); $("around-panel-btn").focus(); } });
     $("around-recenter").addEventListener("click", () => {
       around.map.setView(pointLatLng(), around.map.getZoom(), { animate: false });
       around.map.getContainer().focus({ preventScroll: true });       // the button is gone now
@@ -691,6 +841,9 @@
       e.currentTarget.setAttribute("aria-expanded", String(e.currentTarget.getAttribute("aria-expanded") !== "true"));
       layerControls();
     });
+    setHeight(around.height);
+    tellZones();
+    openAround();
   }
 
   document.addEventListener("DOMContentLoaded", () => { init(); initAround(); });
@@ -698,7 +851,14 @@
   window.HereRiskMap = { open, close, state: () => ({ loaded: !!map, tileState, selected,
     center: map ? map.getCenter() : null, zoom: map ? map.getZoom() : null,
     pointToLatLng: (x, y) => (map ? map.containerPointToLatLng([x, y]) : null) }),
-    around: { show: showAround, hide: hideAround, state: () => ({ loaded: !!around.map, open: around.open, full: around.full,
+    around: { show: showAround, clear: clearAround, height: setHeight,
+      waiting: (on) => {
+        if (!on && around.waiting && around.full) tell("結果を取得できませんでした。全画面を閉じて確認してください");
+        around.waiting = on; if (!on) endAsking(); showTip(); },                  // an answer is on its way
+      beforePermission: (on) => { around.beforePermission = on; showJapanLabel(); },
+      handlers: (h) => { around.handlers = h; },
+      pointToLatLng: (x, y) => around.map.containerPointToLatLng([x, y]),
+      state: () => ({ loaded: !!around.map, full: around.full, height: around.height, japan: around.japan, moving: around.moving,
       tileState: around.tileState, center: around.map && around.map.getCenter(), zoom: around.map && around.map.getZoom(),
       lists: Object.fromEntries(HAZARDS.map((h) => [h, { on: around.on[h], loading: loaders[h].list.loading, kind: loaders[h].list.result && loaders[h].list.result.kind }])), queue: gate.counts(),
       zones: HAZARDS.flatMap(present).map((e) => ({ hazard: e.source.hazard, dataset: e.source.dataset, loading: e.loading, kind: e.result && e.result.kind, request: e.request,

@@ -1,6 +1,7 @@
 /*
- * HereRisk UI: the result screen (docs/ui/result-screen-v0.3.md). Manual requests only (a button press): current position
- * (browser Geolocation, asked only on that press) or typed coordinates -> GET /api/v1/location on the same
+ * HereRisk UI: the result screen (docs/ui/result-screen-v0.4.md). A request is made by a press (a button, or the map held:
+ * map.js), and once by itself when the page opens and the browser already allows the position (Phase UI-4A, D6; the page
+ * never causes the permission question by itself): current position or chosen coordinates -> GET /api/v1/location on the same
  * origin (the UI server relays it to the Location API). The DOM is built with createElement(NS) and
  * textContent only (never as HTML, no inline style: CSP default-src 'self'). A newer request makes older
  * answers obsolete: they are dropped, never shown. Folded parts are never remembered: every answer starts closed.
@@ -21,6 +22,10 @@
   const storage = (() => { try { return window.localStorage; } catch (_) { return null; } })();
   let places = [];            // the saved places, as stored
   let editing = null;         // {id, kind: "menu" | "rename" | "delete"}: one row at a time
+  let current = null;         // the last answer for the current position on this page: {view, last, accuracy}; never stored
+  let accuracy = null;        // metres, of the position being asked (for the circle on the map; never sent)
+  const A = () => window.HereRiskMap.around;
+  const PHONE = window.matchMedia("(max-width:959px)");
   let busy = null;            // the button showing 取得中…
 
   function el(tag, cls, text) {
@@ -93,41 +98,62 @@
       box.append(b);
     }
     box.hidden = !message;
-    if (kind !== "locating" && kind !== "fetching") setBusy(null);
+    const waiting = kind === "locating" || kind === "fetching";
+    if (!waiting) setBusy(null);
+    A().waiting(waiting);
+    // the card that asks for a point: until there is an answer, and again after a failure
+    if (kind === "done" || (waiting && asked)) showFirst(false); else showFirst(true);
+    if (kind === "done") asked = true;
+  }
+
+  // ---- Phase UI-4A: the card that asks for a point. Wide screen: always, at the top of the left column; a phone: below the map
+  let asked = false;          // an answer was shown on this page
+  function showFirst(on) {
+    document.body.classList.toggle("u4-answered", !on);
+    $("other-ways").hidden = on;                                  // with an answer these two are in the panel of 「座標」
+  }
+  function placeFirst() {
+    const held = document.activeElement, at = PHONE.matches ? $("around") : null;
+    if (at) at.after($("first")); else $("sel").prepend($("first"));
+    if ($("first").contains(held)) held.focus({ preventScroll: true });
   }
 
   function clearResult() {
-    for (const id of ["banners", "place", "nav", "hazards"]) $(id).replaceChildren();
-    for (const id of ["banners", "place", "relation", "hazards"]) $(id).hidden = true;
+    for (const id of ["banners", "place", "nav", "hazards", "strip", "mini"]) $(id).replaceChildren();
+    for (const id of ["banners", "place", "relation", "hazards", "strip", "mini"]) $(id).hidden = true;
     $("foot-notes").replaceChildren();
-    window.HereRiskMap.around.hide();
+    A().clear();
     lastOk = false;
     lastAddress = null;
   }
 
-  const ORIGIN_TAGS = { current: "現在地", typed: "指定地点", map: "地図で選んだ地点", place: "登録地点" };
+  const ORIGIN_TAGS = { current: "現在地", typed: "指定地点", map: "選択地点", place: "登録地点" };
   function showOrigin() {
-    $("loc-origin").textContent = ORIGIN_TAGS[last.origin];
+    for (const tag of document.querySelectorAll(".u3-idtag")) {
+      tag.textContent = ORIGIN_TAGS[last.origin];
+      tag.classList.toggle("cur", last.origin === "current");
+    }
     $("loc-name").textContent = last.place ? last.place.name : "推定住所";
   }
 
   function iconButton(id, iconId, text, onClick) {
-    const b = el("button", "hr-btn");
+    const b = el("button", "u4-ibtn");
     b.type = "button";
     b.id = id;
-    b.append(icon(iconId, "u3-ic"), document.createTextNode(text));
+    b.append(icon(iconId, "u3-ic"), el("span", null, text));
     b.addEventListener("click", onClick);
     return b;
   }
 
   function saveButton() {
-    const b = iconButton("save-place", "icon-save", "この地点を登録", onSaveOpen);
+    const b = iconButton("save-place", "icon-save", "登録", onSaveOpen);
+    b.setAttribute("aria-label", "この地点を登録");
     b.setAttribute("aria-expanded", "false");
     return b;
   }
 
   function renderPlace(view) {
-    const card = el("section", "hr-card hr-loc");
+    const card = el("section", "hr-card hr-loc");             // the summary of the point (Phase UI-4A)
     card.setAttribute("aria-label", "選択した地点");
     const a = view.address;
     const label = el("div", "hr-loc-label");
@@ -138,50 +164,57 @@
     if (a && a.tag) label.append(el("span", "hr-tag", a.tag));
     if (a && a.chip) label.append(chip(a.chip, V.STATE_LABELS[a.chip], null, true));
     if (a && a.synthetic) label.append(el("span", "hr-tag", "合成データ"));
-    card.append(label);
-    const body = el("div", "u3-point-body"), main = el("div", "u3-point-main");
-    main.append(el("div", a && !a.muted ? "hr-addr" : "hr-addr muted", a ? a.title : "住所の情報がありません"));
+    const main = el("div", "u3-point-main"), top = el("div", "u4-sum-top");
+    main.append(label, el("div", a && !a.muted ? "hr-addr" : "hr-addr muted", a ? a.title : "住所の情報がありません"));
     if (a && a.candidates.length) {
       const c = el("div", "hr-cands");
       for (const name of a.candidates) c.append(chip("cand", name, null, true));
       main.append(c);
     }
     if (a) for (const n of a.notes) main.append(el("p", "hr-note tight", n));
+    if (last.origin !== "current") {                              // whose result this is, next to the current position's
+      const where = current ? V.relativeText(current.last, last) : last.origin === "map" ? "地図で選んだ地点の結果です" : null;
+      if (where) main.append(el("div", "u4-rel", where));
+    }
 
-    const meta = el("div", "hr-loc-meta");
+    const meta = el("div", "u4-meta");
     const e = view.elevation;
     const elev = el("div");
-    elev.append(el("span", "hr-k", "標高"));
-    elev.append(el("span", e && e.obtained ? "hr-v" : e && e.failed ? "hr-v err" : "hr-v muted", e ? e.title : "取得できませんでした"));
+    elev.append(el("span", null, "標高 "));
+    elev.append(el("b", e && e.obtained ? "hr-v" : e && e.failed ? "hr-v err" : "hr-v muted", e ? e.title : "取得できませんでした"));
     if (e && e.message) elev.append(el("span", "hr-v-note", e.message));
     if (e && e.synthetic) elev.append(el("span", "hr-tag", "合成データ"));
-    const pos = el("div");
-    pos.append(el("span", "hr-k", "緯度・経度"), el("span", "hr-v mono", `${last.lat}, ${last.lon}`));
-    meta.append(elev, pos);
+    meta.append(elev);
+    const clock = V.clockTime(view.evaluatedAt);
+    if (clock) meta.append(el("span", null, `判定 ${clock}`));
     main.append(meta);
-    const time = V.formatTime(view.evaluatedAt);
-    if (time) main.append(el("div", "u3-times", `判定取得 ${time}（この画面で取得した時刻）`));
     const actions = el("div", "u3-point-actions");
     actions.append(iconButton("refresh", "icon-refresh", "再取得", onRefresh));
     if (last.origin !== "place") actions.append(saveButton());  // a saved place is saved already
-    body.append(main, actions);
+    top.append(main, actions);
+    card.append(top);
+    if (current && last.origin !== "current") {
+      const back = smallButton("現在地の結果に戻る", onBackToCurrent);
+      back.id = "back-current";
+      card.append(back);
+    }
     const msg = el("p", "hr-note");
     msg.id = "save-msg";
     msg.setAttribute("role", "status");
     msg.hidden = true;
-    card.append(body, msg);
+    card.append(msg);
 
-    const kv = a ? [...a.kv] : [];
+    const kv = [["緯度・経度", `${last.lat}, ${last.lon}`]], time = V.formatTime(view.evaluatedAt);
+    if (time) kv.push(["判定取得", `${time}（この画面で取得した時刻）`]);
+    if (a) kv.push(...a.kv);
     if (e && e.notice) kv.push(["標高について", e.notice]);
     const lines = [];
     if (a && a.source) lines.push("出典：" + a.source);
     if (e && e.source) lines.push("標高の出典：" + e.source);
-    if (kv.length || lines.length) {
-      const body = el("div", "hr-more-body");
-      if (kv.length) body.append(kvList(kv));
-      if (lines.length) body.append(cite(lines));
-      card.append(folded("住所推定の方式・出典", body));
-    }
+    const body = el("div", "hr-more-body");
+    body.append(kvList(kv));
+    if (lines.length) body.append(cite(lines));
+    card.append(folded("座標・住所推定の方式・出典", body));
     return card;
   }
 
@@ -254,7 +287,7 @@
     }
     const back = el("a", "u3-back", "状態の一覧に戻る");
     back.href = "#rel-title";
-    back.addEventListener("click", (ev) => { ev.preventDefault(); goTo($("rel-title")); });
+    back.addEventListener("click", (ev) => { ev.preventDefault(); goTo($("mini").getClientRects().length ? $("mini").firstElementChild : $("rel-title")); });
     card.append(back);
     return card;
   }
@@ -279,12 +312,36 @@
     a.href = "#" + h.hz;
     const st = el("span", "u3-nav-st");
     for (const it of h.nav.items) st.append(el("span", `u3-st ${it.state}`, it.count == null ? it.label : `${it.label} ${it.count}`));
-    if (h.nav.note) st.append(el("small", null, h.nav.note));
+    if (h.nav.note && !h.nav.lines.length) st.append(el("small", null, h.nav.note));      // the lines name the sources
     const arrow = el("span", "u3-nav-ar");
     arrow.setAttribute("aria-hidden", "true");
     a.append(icon(h.icon, "hr-hz-icon"), el("span", "u3-nav-nm", h.name), st, arrow);
-    a.addEventListener("click", (ev) => { ev.preventDefault(); goTo($(h.hz)); flash($(h.hz)); });
+    if (h.nav.lines.length) {                                     // the class of each source in its own words, never joined
+      const box = el("span", "u4-lines"), shown = h.nav.lines.slice(0, h.nav.lines.length - h.nav.more);
+      for (const l of shown) { const row = el("span", "u4-line"); row.append(el("span", null, l.name), el("b", null, l.value)); box.append(row); }
+      if (h.nav.more) box.append(el("span", "u4-line", `ほか ${h.nav.more}件`));
+      a.append(box);
+      a.setAttribute("aria-label", [h.name, navStates(h), ...h.nav.lines.map((l) => `${l.name} ${l.value}`)].join("、"));
+    }
+    toCard(a, h);
     return a;
+  }
+  const navStates = (h) => h.nav.items.map((it) => (it.count == null ? it.label : `${it.label} ${it.count}`)).join("・");
+  function toCard(a, h) {
+    a.addEventListener("click", (ev) => { ev.preventDefault(); goTo($(h.hz)); flash($(h.hz)); });
+  }
+
+  /* a phone with the map at 「大」 (which of the two is seen: app.css): one line, and the states only */
+  function renderStrip(view) {
+    const a = view.address, e = view.elevation, elev = el("span", "u4-strip-el", "標高 ");
+    elev.append(el("b", null, e && e.obtained ? e.title : "―"));
+    $("strip").append(el("span", "u3-idtag"), el("span", "u4-strip-addr", last.place ? last.place.name : a ? a.title : "住所の情報がありません"), elev);
+    for (const h of view.hazards) {
+      const chip = el("a", `st-${h.nav.state}`, `${h.name} ${navStates(h)}`);
+      chip.href = "#" + h.hz;
+      toCard(chip, h);
+      $("mini").append(chip);
+    }
   }
 
   function render(view) {
@@ -303,13 +360,40 @@
       banners.append(b);
     }
     banners.hidden = !banners.childElementCount;
-    window.HereRiskMap.around.show({ lat: last.lat, lon: last.lon }, view.mode);
+    if (last.origin === "current") current = { view, last: { ...last }, accuracy };
+    A().show({ lat: last.lat, lon: last.lon }, view.mode, { label: ORIGIN_TAGS[last.origin], isCurrent: last.origin === "current",
+      current: current && { lat: current.last.lat, lon: current.last.lon, accuracy: current.accuracy } });
+    renderStrip(view);
     $("place").append(renderPlace(view));
     showOrigin();
     $("nav").append(...view.hazards.map(renderNav));
     $("hazards").append(...view.hazards.map(renderHazard));
-    for (const id of ["place", "relation", "hazards"]) $(id).hidden = false;
+    $("nav-note").hidden = !view.hazards.some((h) => h.nav.lines.length);
+    for (const id of ["place", "relation", "hazards", "strip", "mini"]) $(id).hidden = false;
     for (const n of view.footNotes) $("foot-notes").append(el("span", null, n));
+  }
+
+  function answered(view) {
+    const leaving = PHONE.matches && $("first").contains(document.activeElement);     // a phone: that card gives way to the answer
+    render(view);
+    lastOk = true;
+    lastAddress = view.address && !view.address.muted ? view.address.title : null;
+    setState("done", "");
+    if (leaving) $("refresh").focus({ preventScroll: true });
+  }
+
+  /* 「現在地の結果に戻る」 and the map's button: the answer already here, nothing is asked (a new one: 再取得) */
+  function onBackToCurrent() {
+    if (!current) return;
+    ++seq;
+    if (controller) controller.abort();
+    const { view, last: was } = current;
+    accuracy = current.accuracy;
+    last = { ...was };
+    markSelected();
+    clearResult();
+    answered(view);
+    if (document.activeElement === document.body) $("refresh").focus({ preventScroll: true });   // the pressed button is gone
   }
 
   async function requestLocation(latText, lonText, origin, button, place) {
@@ -339,19 +423,35 @@
     if (problem) { setState("api_failed", problem, status !== 422); return; }     // 422: the same point is refused again
     const view = V.screenView(body);
     if (!view.ok) { setState("api_failed", view.problem, true); return; }
-    render(view);
-    lastOk = true;
-    lastAddress = view.address && !view.address.muted ? view.address.title : null;
-    setState("done", "");
+    answered(view);
+    if (PHONE.matches) closePanels();
   }
 
+  // the two parts of the left column; a phone: closed until their button in the header (or on the first card) is pressed
   function showCoordinates(open) {
-    $("coords").hidden = !open;
-    $("coord-toggle").setAttribute("aria-expanded", String(open));
+    $("coords-box").hidden = !open;
+    for (const id of ["coord-toggle", "bar-coords"]) $(id).setAttribute("aria-expanded", String(open));
+    if (open) showPlaces(false);
+  }
+  function showPlaces(open) {
+    $("places").classList.toggle("open", open);
+    for (const id of ["bar-places", "first-places"]) $(id).setAttribute("aria-expanded", String(open));
+    if (open && PHONE.matches) showCoordinates(false);
+  }
+  function closePanels() {
+    const inside = $("sel").contains(document.activeElement), to = $("coords-box").hidden ? "bar-places" : "bar-coords";
+    showCoordinates(false);
+    showPlaces(false);
+    if (inside) $(to).focus({ preventScroll: true });
   }
   function openCoordinates() {
     showCoordinates(true);
     $("lat").focus();
+  }
+  function togglePlaces() {
+    const open = !$("places").classList.contains("open");
+    showPlaces(open);
+    if (open) $("places").scrollIntoView({ block: "nearest" });
   }
 
   function onCoords(ev) {
@@ -367,13 +467,14 @@
     requestLocation(lat, lon, "typed", $("coords-submit"));
   }
 
-  function onLocate() {
+  /* `auto`: at the opening of the page, allowed already (onStart). A failure then moves nothing and tries nothing again */
+  function onLocate(auto) {
     const mine = ++seq;
     if (controller) controller.abort();
     clearResult();
     if (!("geolocation" in navigator)) {
       setState("position_failed", "このブラウザでは位置情報を利用できません。緯度・経度を入力してください。");
-      openCoordinates();
+      if (!auto) openCoordinates();
       return;
     }
     setBusy($("locate"));
@@ -381,15 +482,24 @@
     navigator.geolocation.getCurrentPosition((pos) => {
       if (mine !== seq) return;
       const lat = V.coordinateText(pos.coords.latitude), lon = V.coordinateText(pos.coords.longitude);
-      if (lat === null || lon === null) { setState("position_failed", V.geolocationProblem(2)); openCoordinates(); return; }
+      if (lat === null || lon === null) { setState("position_failed", V.geolocationProblem(2)); if (!auto) openCoordinates(); return; }
       $("lat").value = lat;
       $("lon").value = lon;
+      accuracy = Number.isFinite(pos.coords.accuracy) ? pos.coords.accuracy : null;
       requestLocation(lat, lon, "current", $("locate"));
     }, (err) => {
       if (mine !== seq) return;
       setState("position_failed", V.geolocationProblem(err && err.code));
-      openCoordinates();
+      if (!auto) openCoordinates();
     }, { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 });
+  }
+
+  /* The page opens: the position is taken only when the browser says it is allowed already (no question is caused) */
+  async function onStart() {
+    let state = "unknown";
+    try { state = (await navigator.permissions.query({ name: "geolocation" })).state; } catch (_) { /* as not decided */ }
+    A().beforePermission(state === "prompt" || state === "unknown");
+    if (state === "granted" && seq === 0) onLocate(true);         // not over something the user has started meanwhile
   }
 
   async function onRefresh() {
@@ -403,21 +513,21 @@
   // The map opens at the point of the answer on screen, else a typed point, else Tokyo Station (a default
   // point, not the current position): opening the map never asks for the position.
   const DEFAULT_POINT = { lat: "35.681236", lon: "139.767125" };
-  function onMapOpen() {
+  function onMapOpen(ev) {
     const typed = V.validCoordinateText($("lat").value, $("lon").value) ? { lat: $("lat").value, lon: $("lon").value } : null;
     const center = lastOk && last ? { lat: last.lat, lon: last.lon } : typed || DEFAULT_POINT;
     window.HereRiskMap.open(center, (lat, lon) => {
       // confirmed: the selected point goes to the Location API like any other request (map closed already;
       // the status banner shows the request, the opener keeps the focus)
       requestLocation(lat, lon, "map", null);
-    }, $("map-open"));
+    }, ev.currentTarget);
   }
 
   // ---- saved places -------------------------------------------------------------------------------------
   function placesMessage(text, err) {
     showMessage($("places-msg"), text, err);
   }
-  function saveMessage(text, err) {                               // on the location card, next to 「この地点を登録」
+  function saveMessage(text, err) {                               // on the location card, next to 「登録」
     showMessage($("save-msg"), text, err);
   }
   function showMessage(m, text, err) {
@@ -625,12 +735,19 @@
   }
 
   document.addEventListener("DOMContentLoaded", () => {
-    $("locate").addEventListener("click", onLocate);
-    $("coord-toggle").addEventListener("click", () => showCoordinates($("coords").hidden));
+    for (const id of ["locate", "other-locate"]) $(id).addEventListener("click", () => onLocate(false));
+    $("bar-coords").addEventListener("click", () => showCoordinates($("coords-box").hidden));
+    $("coord-toggle").addEventListener("click", () => { if (PHONE.matches && $("coords-box").hidden) openCoordinates(); else showCoordinates($("coords-box").hidden); });
+    for (const id of ["bar-places", "first-places"]) $(id).addEventListener("click", togglePlaces);
     $("coords").addEventListener("submit", onCoords);
-    $("map-open").addEventListener("click", onMapOpen);
+    for (const id of ["map-open", "other-map"]) $(id).addEventListener("click", onMapOpen);
+    A().handlers({ press: (lat, lon) => requestLocation(lat, lon, "map", null), back: onBackToCurrent, height: (h) => V.mapHeight.save(storage, h) });
+    A().height(V.mapHeight.load(storage));
+    placeFirst();
+    PHONE.addEventListener("change", placeFirst);
     loadStoredPlaces();
-    setState("initial", "「現在地を調べる」「地図から選ぶ」「座標で指定」のどれかで地点を選んでください。");
+    setState("initial", "");
+    onStart();
   });
   window.HereRiskApp = { requestLocation };          // for the browser checks (tests/ui)
 })();

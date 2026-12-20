@@ -25,34 +25,51 @@
   <symbol id="icon-more" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.3"/><circle cx="12" cy="12" r="1.3"/><circle cx="19" cy="12" r="1.3"/></symbol>
   <symbol id="icon-full" viewBox="0 0 24 24"><path d="M4 9V4h5"/><path d="M20 9V4h-5"/><path d="M4 15v5h5"/><path d="M20 15v5h-5"/></symbol>
   <symbol id="icon-close" viewBox="0 0 24 24"><path d="M6 6l12 12"/><path d="M18 6L6 18"/></symbol>
-  <symbol id="icon-chevron" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></symbol>
+  <symbol id="icon-star" viewBox="0 0 24 24"><path d="M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1L3.2 9.5l6.1-.9z"/></symbol>
+  <symbol id="icon-layers" viewBox="0 0 24 24"><path d="M12 3l9 5-9 5-9-5z"/><path d="M3 13l9 5 9-5"/></symbol>
   <symbol id="icon-recenter" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v4"/><path d="M12 18v4"/><path d="M2 12h4"/><path d="M18 12h4"/></symbol>
 </svg>
 <div class="u3-wrap">
   <header class="hr-header">
     <span class="hr-logo">HereRisk<small>Know the risk where you are.</small></span>
+    <div class="u4-bar-actions">
+      <button type="button" id="bar-places" class="u4-ibtn" aria-expanded="false" aria-controls="places"><svg class="u3-ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#icon-star"/></svg><span>登録地点</span></button>
+      <button type="button" id="bar-coords" class="u4-ibtn" aria-expanded="false" aria-controls="coords-box"><svg class="u3-ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#icon-coords"/></svg><span>座標</span></button>
+    </div>
   </header>
   <div class="u3-grid">
     <div class="u3-col">
-      <section class="hr-card u3-sel" aria-labelledby="sel-title">
-        <h2 class="u3-sel-title" id="sel-title">地点を選ぶ</h2>
-        <button type="button" id="locate" class="hr-btn hr-btn-primary"><svg class="u3-ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#icon-locate"/></svg><span class="u3-lbl">現在地を調べる</span></button>
-        <div class="u3-sel-row">
-          <button type="button" id="map-open" class="u3-btn2" aria-haspopup="dialog"><svg class="u3-ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#icon-map"/></svg>地図から選ぶ</button>
-          <button type="button" id="coord-toggle" class="u3-btn2" aria-expanded="false" aria-controls="coords"><svg class="u3-ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#icon-coords"/></svg>座標で指定</button>
+      <section id="sel" class="hr-card u3-sel" aria-label="地点を選ぶ">
+        <!-- a phone shows this part below the map, until there is an answer (app.js: placeFirst) -->
+        <section id="first" class="u4-first" aria-labelledby="sel-title">
+          <h2 class="u3-sel-title" id="sel-title"><span class="u4-pc">地点を選ぶ</span><span class="u4-sp">どの地点を調べますか</span></h2>
+          <p class="u4-sp">現在地の公式なハザード情報を出すために、位置情報を使います。位置はこの判定のためだけに使います。</p>
+          <button type="button" id="locate" class="hr-btn hr-btn-primary"><svg class="u3-ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#icon-locate"/></svg><span class="u3-lbl">現在地を調べる</span></button>
+          <div class="u3-sel-row">
+            <button type="button" id="map-open" class="u3-btn2" aria-haspopup="dialog"><svg class="u3-ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#icon-map"/></svg>地図から選ぶ</button>
+            <button type="button" id="coord-toggle" class="u3-btn2" aria-expanded="false" aria-controls="coords-box"><svg class="u3-ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#icon-coords"/></svg>座標で指定</button>
+            <button type="button" id="first-places" class="u3-btn2 u4-sp" aria-expanded="false" aria-controls="places"><svg class="u3-ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#icon-star"/></svg>登録地点</button>
+          </div>
+          <p class="u3-note u4-sp">地図を拡大して長押ししても、その地点を調べられます。地図に区域は重ねていません（地点が決まってから表示）。</p>
+        </section>
+        <div id="coords-box" hidden>
+          <form id="coords" class="hr-coord-form" novalidate>
+            <label class="hr-field">緯度<input id="lat" name="lat" type="text" inputmode="decimal" autocomplete="off" placeholder="35.681236"></label>
+            <label class="hr-field">経度<input id="lon" name="lon" type="text" inputmode="decimal" autocomplete="off" placeholder="139.767125"></label>
+            <button type="submit" id="coords-submit" class="hr-btn">この地点で調べる</button>
+          </form>
+          <div id="other-ways" class="u3-sel-row u4-sp" hidden>
+            <button type="button" id="other-locate" class="u3-btn2"><svg class="u3-ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#icon-locate"/></svg><span class="u3-lbl">現在地を調べる</span></button>
+            <button type="button" id="other-map" class="u3-btn2" aria-haspopup="dialog"><svg class="u3-ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#icon-map"/></svg>地図から選ぶ</button>
+          </div>
         </div>
-        <form id="coords" class="hr-coord-form" novalidate hidden>
-          <label class="hr-field">緯度<input id="lat" name="lat" type="text" inputmode="decimal" autocomplete="off" placeholder="35.681236"></label>
-          <label class="hr-field">経度<input id="lon" name="lon" type="text" inputmode="decimal" autocomplete="off" placeholder="139.767125"></label>
-          <button type="submit" id="coords-submit" class="hr-btn">この地点で調べる</button>
-        </form>
-        <section class="u3-places" aria-labelledby="places-title">
+        <section id="places" class="u3-places" aria-labelledby="places-title">
           <div class="u3-places-head"><h3 class="u3-sel-title" id="places-title">よく確認する場所</h3><span id="places-total" class="u3-count"></span></div>
           <div id="places-msg" class="hr-banner" role="status" aria-live="polite" hidden></div>
           <ul id="places-list" class="u3-plist" aria-labelledby="places-title" aria-describedby="places-count"></ul>
           <div id="place-menu" class="u3-pmenu" hidden></div>
           <p id="places-count" class="u3-note" hidden></p>
-          <p id="places-empty" class="u3-note" hidden>まだ登録した場所はありません。調べた地点を「この地点を登録」で保存できます。</p>
+          <p id="places-empty" class="u3-note" hidden>まだ登録した場所はありません。調べた地点を「登録」で保存できます。</p>
           <p id="places-note" class="u3-note">登録した場所は、このブラウザの中だけに保存します（サーバーには送りません）。共有の端末では、ほかの人に見られることがあります。場所を選ぶと、その座標をLocation APIへ送って調べます。</p>
         </section>
       </section>
@@ -60,22 +77,30 @@
     <div class="u3-col">
       <div id="state" class="hr-banner" role="status" aria-live="polite" hidden></div>
       <div id="banners" class="hr-stack" hidden></div>
-      <section id="around" class="u3-mapsec" aria-labelledby="around-title" hidden>
+      <section id="around" class="u3-mapsec u4-h-m" aria-labelledby="around-name">
         <div class="u3-mhead">
-          <h2 id="around-title"><span id="around-name">周辺のハザードマップ</span><small>判定地点の周辺を確認するための地図です</small></h2>
-          <button type="button" id="around-toggle" class="u3-toggle" aria-expanded="false" aria-controls="around-body"><span>表示する</span><svg class="u3-ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#icon-chevron"/></svg></button>
-          <button type="button" id="around-close" class="u3-close" hidden><svg class="u3-ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#icon-close"/></svg>閉じる</button>
+          <h2><span id="around-name">周辺のハザードマップ</span><small>判定地点の周辺を確認するための地図です</small></h2>
+          <button type="button" id="around-close" class="u3-close"><svg class="u3-ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#icon-close"/></svg>閉じる</button>
         </div>
-        <div id="around-body" class="u3-fsbody" hidden>
+        <div class="u3-fsbody">
           <div class="u3-map">
             <div id="around-map" class="u3-lmap"></div>
-            <span id="around-badge" class="u3-mbadge" hidden>合成データ（デザイン確認用）実際の区域ではありません</span>
-            <button type="button" id="around-full" class="u3-mbtn u3-fsbtn" aria-label="地図を全画面で表示"><svg class="u3-ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#icon-full"/></svg></button>
+            <div class="u4-tl">
+              <span id="around-badge" class="u3-mbadge" hidden>合成データ（デザイン確認用）実際の区域ではありません</span>
+              <span id="around-japan" class="u4-japan" hidden>日本全体</span>
+            </div>
+            <div class="u4-mctl">
+              <button type="button" id="around-panel-btn" class="u3-mbtn" aria-label="レイヤーと凡例" aria-expanded="false" aria-controls="around-panel"><svg class="u3-ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#icon-layers"/></svg><span aria-hidden="true">層</span></button>
+              <button type="button" id="around-full" class="u3-mbtn" aria-label="地図を全画面で表示"><svg class="u3-ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#icon-full"/></svg></button>
+            </div>
             <button type="button" id="around-recenter" class="u3-recenter" hidden><svg class="u3-ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#icon-recenter"/></svg>判定地点に戻る</button>
-            <div id="around-hint" class="u3-hint" hidden>2本の指で地図を動かせます<br>全画面では1本の指で動かせます</div>
+            <button type="button" id="around-locate" class="u4-locate" aria-label="現在地の結果に戻る" hidden><svg class="u3-ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#icon-locate"/></svg></button>
+            <div id="around-msg" class="hr-banner u3-mmsg" role="status" aria-live="polite" hidden></div>
+            <div id="around-tip" class="u4-tip" hidden>地図を長押しすると、その地点を調べられます</div>
+            <div id="around-press-msg" class="u4-tip" role="status" aria-live="polite" hidden></div>
+            <div id="around-hint" class="u3-hint" hidden>2本の指で地図を動かせます<br>「大」と全画面では1本の指で動かせます</div>
           </div>
-          <div class="u3-fsside">
-          <div id="around-msg" class="hr-banner u3-mmsg" role="status" aria-live="polite" hidden></div>
+          <div id="around-panel" class="u3-fsside" role="region" aria-label="レイヤーと凡例">
           <div id="around-layers" class="u3-layers" role="group" aria-label="地図に重ねるハザード" hidden>
             <button type="button" class="u3-ly hz-flood" data-hazard="flood" aria-pressed="true"><span class="u3-sw" aria-hidden="true"></span>洪水</button>
             <button type="button" class="u3-ly hz-tsunami" data-hazard="tsunami" aria-pressed="true"><span class="u3-sw" aria-hidden="true"></span>津波</button>
@@ -92,15 +117,29 @@
           <p class="u3-mnote">地図を動かしても判定地点は変わりません。色と模様は公式データの区域の範囲と区分で、危険度ではありません。地点の判定は下の「公式の想定区域との関係」を確認してください。</p>
           </div>
         </div>
+        <div class="u4-handle">
+          <button type="button" id="height-next" class="u4-grab" aria-label="地図の大きさを切り替える（次の段階へ）"><i></i></button>
+          <span class="u4-handle-label">大きさは保存されます</span>
+          <div id="heights" class="u4-seg" role="group" aria-label="地図の大きさ">
+            <button type="button" data-h="s" aria-pressed="false">小</button>
+            <button type="button" data-h="m" aria-pressed="true">標準</button>
+            <button type="button" data-h="l" aria-pressed="false">大</button>
+          </div>
+        </div>
       </section>
+      <!-- a phone with the map at 「大」: these two in place of the next two -->
+      <div id="strip" class="u4-strip" hidden></div>
+      <nav id="mini" class="u4-mini" aria-label="ハザードの状態と詳細への移動" hidden></nav>
       <div id="place" hidden></div>
       <section id="relation" class="u3-rel" aria-labelledby="rel-title" hidden>
         <div class="hr-sec"><h2 id="rel-title" tabindex="-1">公式の想定区域との関係</h2><p>押すと各ハザードの詳細へ移動します。原典ごとの結果と分類は詳細で確認できます。</p></div>
         <nav id="nav" class="u3-navgrid" aria-label="ハザードの詳細へ移動"></nav>
+        <p id="nav-note" class="u3-note" hidden>区分は原典ごとの表記をそのまま並べています。最大値や代表値ではありません。</p>
       </section>
       <div id="hazards" class="u3-details" hidden></div>
       <footer class="hr-foot" id="foot">
         <span id="foot-notes" class="hr-foot-notes"></span>
+        <span class="hr-foot-line">背景地図は地理院タイルを利用しています（このページを開いたときに、国土地理院から地図の画像を取得します）。</span>
         <span class="hr-foot-line">ローカル検証用の画面です。</span>
       </footer>
     </div>

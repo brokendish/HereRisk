@@ -41,7 +41,6 @@
 .hr-addr{font-size:20px;font-weight:700;line-height:1.4;margin-top:2px}
 .hr-addr.muted{font-size:17px}
 .hr-cands{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
-.hr-loc-meta{display:flex;flex-wrap:wrap;gap:var(--hr-s1) var(--hr-s5);margin-top:var(--hr-s3);padding-top:var(--hr-s3);border-top:1px solid var(--hr-line)}
 .hr-k{display:block;font-size:12px;color:var(--hr-text-3)}
 .hr-v{font-size:17px;font-weight:700}
 .hr-v.mono{font-family:var(--hr-mono);font-size:14px;font-weight:400}
@@ -107,9 +106,6 @@
 .hr-hz{--hr-text-3:#5A6066}
 .hr-hz .hr-chip.in,.hr-hz .hr-chip.out{background:var(--hr-surface)}
 /* location card */
-.hr-loc{background:#FFF9E6;border-color:#EBD9A0;--hr-text-3:#625F55}
-.hr-loc .hr-loc-meta,.hr-loc .hr-more{border-color:#EBD9A0}
-.hr-loc .hr-tag,.hr-loc .hr-chip.cand,.hr-loc .hr-cite{background:var(--hr-surface)}
 .hr-foot{font-size:12px;color:var(--hr-text-3);line-height:1.6;padding:var(--hr-s2) 2px var(--hr-s5)}
 /* ---- implementation additions (UI-2): what the reference wrote as inline style, and the page frame ---- */
 [hidden]{display:none !important}
@@ -204,15 +200,10 @@ html{scroll-behavior:smooth}
 .u3-mhead{display:flex;justify-content:space-between;align-items:center;gap:var(--hr-s2);padding:6px 6px 6px var(--hr-s4);min-height:52px}
 .u3-mhead h2{font-size:15px;font-weight:700;margin:0}
 .u3-mhead small{display:block;font-size:11.5px;font-weight:400;color:var(--hr-text-3)}
-.u3-toggle{font:inherit;font-size:13px;color:var(--hr-link);background:none;border:0;min-height:44px;padding:0 10px;display:inline-flex;align-items:center;gap:6px;cursor:pointer}
 .u3-close{font:inherit;font-size:14px;font-weight:700;color:var(--hr-on-primary);background:var(--hr-primary);border:0;border-radius:var(--hr-r-ctl);min-height:44px;padding:0 var(--hr-s4);display:inline-flex;align-items:center;gap:6px;cursor:pointer}
-.u3-map{position:relative;overflow:hidden;background:#EFEEE8;isolation:isolate;height:210px}
+.u3-map{position:relative;overflow:hidden;background:#EFEEE8;isolation:isolate}
 .u3-mapsec.fs .u3-map{flex:1 1 auto;height:auto;min-height:0}
-.u3-mbadge{position:absolute;left:8px;top:8px;background:rgba(240,238,251,.96);color:var(--hr-sample-fg);font-size:11.5px;font-weight:700;line-height:1.4;padding:3px 8px;border-radius:6px;border:1px solid #CFC8F0;max-width:70%}
-.u3-mbtn{position:absolute;width:40px;height:40px;background:var(--hr-surface);border:1px solid var(--hr-line-strong);border-radius:var(--hr-r-ctl);display:inline-flex;align-items:center;justify-content:center;color:var(--hr-text);cursor:pointer;padding:0;box-shadow:0 1px 3px rgba(0,0,0,.12)}
 .u3-mbtn svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
-.u3-fsbtn{right:8px;top:8px}
-.u3-recenter{position:absolute;left:8px;bottom:30px;font:inherit;font-size:12.5px;font-weight:700;color:var(--hr-text);background:var(--hr-surface);border:1px solid var(--hr-line-strong);border-radius:999px;min-height:36px;padding:0 12px;display:inline-flex;align-items:center;gap:6px;cursor:pointer;box-shadow:0 1px 3px rgba(0,0,0,.12)}
 .u3-hint{position:absolute;inset:0;pointer-events:none;display:flex;align-items:center;justify-content:center;background:rgba(30,35,40,.55);color:#FFFFFF;font-size:14px;font-weight:700;text-align:center;padding:var(--hr-s4)}
 .u3-layers{display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:10px var(--hr-s3) 4px}
 .u3-ly{font:inherit;font-size:13px;font-weight:700;min-height:40px;padding:0 12px 0 8px;border-radius:999px;border:1px solid var(--hr-line-strong);background:var(--hr-surface);color:var(--hr-text-3);display:inline-flex;align-items:center;gap:6px;cursor:pointer}
@@ -234,15 +225,8 @@ html{scroll-behavior:smooth}
 .u3-fsbody{display:flex;flex-direction:column;flex:1 1 auto;min-height:0}
 /* selected point */
 .u3-idtag{font-size:11.5px;font-weight:700;color:#FFFFFF;background:#4F555B;border-radius:999px;padding:0 9px;line-height:20px}
-.u3-point-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--hr-s2);margin-top:var(--hr-s3)}
-.u3-point-actions .hr-btn{width:100%}
-.u3-times{margin-top:var(--hr-s2);font-size:12px;color:var(--hr-text-3);display:flex;flex-wrap:wrap;gap:2px 12px}
-.u3-reg{margin-top:var(--hr-s3);display:flex;flex-direction:column;gap:var(--hr-s2);background:var(--hr-surface);border:1px solid #EBD9A0;border-radius:var(--hr-r-ctl);padding:var(--hr-s3)}
+.u3-reg{margin-top:var(--hr-s3);display:flex;flex-direction:column;gap:var(--hr-s2);background:var(--hr-surface);border:1px solid var(--hr-line-strong);border-radius:var(--hr-r-ctl);padding:var(--hr-s3)}
 .u3-reg-actions{display:flex;gap:var(--hr-s2)}
-@media (min-width:960px){
-.u3-point-body{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:var(--hr-s4);align-items:end}
-.u3-point-actions{margin-top:0;grid-template-columns:repeat(2,auto)}
-}
 /* hazard navigation */
 .u3-navgrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--hr-s2)}
 .u3-nav{display:grid;grid-template-columns:auto minmax(0,1fr) auto;grid-template-areas:"ic nm ar" "ic st ar";column-gap:10px;align-items:center;padding:10px 10px 10px 12px;min-height:68px;border-radius:12px;border:1px solid var(--hr-line-strong);background:var(--hr-surface);color:var(--hr-text);text-decoration:none}
@@ -266,7 +250,6 @@ html{scroll-behavior:smooth}
 /* ---- implementation additions (UI-3C): what the reference wrote as inline style, Leaflet, and focus ---- */
 @media (min-width:960px){
 .u3-navgrid{grid-template-columns:repeat(4,minmax(0,1fr))}
-.u3-map{height:380px}
 }
 /* four buttons in a narrow right column: the words go below the icon */
 @media (min-width:960px) and (max-width:1179px){
@@ -282,7 +265,7 @@ html{scroll-behavior:smooth}
 .u3-pmenu input{font-family:var(--hr-font)}
 .u3-point-main{min-width:0}
 .hr-hz.compact .u3-back{align-self:flex-start}
-.u3-btn2:focus-visible,.u3-place-pick:focus-visible,.u3-more:focus-visible,.u3-toggle:focus-visible,.u3-close:focus-visible,.u3-mbtn:focus-visible,.u3-recenter:focus-visible,.u3-ly:focus-visible,.u3-ly-legend:focus-visible,.u3-back:focus-visible,.hr-hz:focus-visible,#rel-title:focus-visible{outline:2px solid var(--hr-link);outline-offset:2px}
+.u3-btn2:focus-visible,.u3-place-pick:focus-visible,.u3-more:focus-visible,.u3-close:focus-visible,.u3-mbtn:focus-visible,.u3-recenter:focus-visible,.u3-ly:focus-visible,.u3-ly-legend:focus-visible,.u3-back:focus-visible,.hr-hz:focus-visible,#rel-title:focus-visible{outline:2px solid var(--hr-link);outline-offset:2px}
 .u3-place-pick:focus-visible,.u3-more:focus-visible{outline-offset:-2px}
 .u3-place-pick:disabled{opacity:.55;cursor:default}
 /* the state words of a button: each with its own mark (several states: each keeps its own colour) */
@@ -301,15 +284,11 @@ html{scroll-behavior:smooth}
 .u3-st.err::before{content:"!"}
 /* the surroundings map */
 .u3-lock{overflow:hidden}
-.u3-toggle{flex-shrink:0}
-.u3-toggle .u3-ic,.u3-recenter .u3-ic{width:16px;height:16px}
-.u3-toggle[aria-expanded=true] .u3-ic{transform:rotate(180deg)}
+.u3-recenter .u3-ic{width:16px;height:16px}
 .u3-mapsec .u3-lmap{position:absolute;inset:0;background:#EFEEE8;font-family:var(--hr-font)}
 .u3-lmap:focus-visible{outline:3px solid var(--hr-link);outline-offset:-3px}
 /* in the page one finger scrolls the page; two fingers go to Leaflet (pinch is not the browser's) */
-.u3-mapsec:not(.fs) .u3-lmap.leaflet-container{touch-action:pan-x pan-y}
-.u3-mbadge,.u3-mbtn,.u3-recenter,.u3-hint{z-index:1001}
-.u3-mmsg{margin:10px var(--hr-s3) 0}
+.u3-mapsec:not(.u4-one) .u3-lmap.leaflet-container{touch-action:pan-x pan-y}
 .u3-mnone{margin:0;padding:10px var(--hr-s3) 0;font-size:13px;color:var(--hr-text-2)}
 /* bottom to top: storm surge, tsunami, flood, landslide (Leaflet: tiles 200, markers 600) */
 .u3-lmap .leaflet-u3-storm_surge-pane{z-index:410}
@@ -343,3 +322,162 @@ html{scroll-behavior:smooth}
 .u3-pin-label{position:absolute;left:34px;top:2px;background:var(--hr-primary);color:#FFFFFF;font-size:12px;font-weight:700;line-height:20px;padding:0 7px;border-radius:5px;white-space:nowrap}
 .u3-mapsec .u3-lmap .leaflet-bar{border:1px solid var(--hr-line-strong);border-radius:var(--hr-r-ctl);overflow:hidden;box-shadow:0 1px 3px rgba(0,0,0,.12);margin:0 8px 8px 0}
 .u3-mapsec .u3-lmap .leaflet-bar a{width:40px;height:40px;line-height:40px;font-size:20px;color:var(--hr-text)}
+/* ---- UI-4A: the map on top, its height in steps, the summary of the point. Design: the canvas "UI-4A 地図と文字の両立",
+ * plan B; differences from it are listed in docs/ui/result-screen-v0.4.md ---- */
+.u4-sp{display:none}
+.u4-ibtn{font:inherit;font-weight:700;color:var(--hr-text);background:none;border:0;border-radius:var(--hr-r-ctl);min-width:48px;min-height:44px;padding:0 6px;display:inline-flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;cursor:pointer}
+.u4-ibtn .u3-ic{width:20px;height:20px}
+.u4-ibtn span{font-size:11px;font-weight:500;line-height:1.3;color:var(--hr-text-2)}
+.u4-ibtn[aria-expanded=true]{background:var(--hr-subtle);color:var(--hr-link)}
+.u4-ibtn:focus-visible,.u4-grab:focus-visible,.u4-seg button:focus-visible,.u4-locate:focus-visible,.u4-mini a:focus-visible{outline:2px solid var(--hr-link);outline-offset:-2px}
+.u4-bar-actions{display:none;gap:4px}
+.u4-first{display:flex;flex-direction:column;gap:var(--hr-s3)}
+.u4-first p{margin:0}
+/* the height of the map: a class per step. By the height of the device, not of the window: a phone's browser changes its
+   window while the page scrolls (its bars go away), and the map must not jump then */
+.u4-h-s .u3-map{height:180px}
+.u4-h-m .u3-map{height:300px}
+.u4-h-l .u3-map{height:470px}
+@media (min-device-height:740px){
+.u4-h-s .u3-map{height:200px}
+.u4-h-m .u3-map{height:360px}
+.u4-h-l .u3-map{height:600px}
+}
+@media (min-width:960px){
+.u4-h-s .u3-map{height:280px}
+.u4-h-m .u3-map{height:400px}
+.u4-h-l .u3-map{height:600px}
+}
+.u3-mapsec:not(.fs) .u3-mhead,.u3-mapsec.fs .u4-handle,.u3-mapsec.fs .u4-mctl{display:none}
+.u4-handle{display:flex;align-items:center;gap:8px;height:48px;padding:0 10px;background:var(--hr-surface);border-top:1px solid var(--hr-line)}
+.u4-grab{width:44px;height:44px;display:inline-flex;align-items:center;justify-content:center;border:0;background:none;cursor:pointer;padding:0}
+.u4-grab i{display:block;width:34px;height:5px;border-radius:3px;background:var(--hr-line-strong)}
+.u4-handle-label{font-size:12px;color:var(--hr-text-3)}
+.u4-seg{display:inline-flex;border:1px solid var(--hr-line-strong);border-radius:10px;overflow:hidden;margin-left:auto}
+.u4-seg button{font:inherit;font-size:12.5px;font-weight:700;color:var(--hr-text-2);background:var(--hr-surface);border:0;min-width:52px;min-height:40px;padding:0 10px;cursor:pointer}
+.u4-seg button + button{border-left:1px solid var(--hr-line)}
+.u4-seg button[aria-pressed=true]{background:var(--hr-primary);color:#FFFFFF}
+/* on the map. Holding it must not select words or open the phone's own menu */
+.u3-map{-webkit-touch-callout:none;-webkit-user-select:none;user-select:none}
+.u3-mbadge,.u3-mbtn,.u3-recenter,.u3-hint,.u4-tl,.u4-mctl,.u4-locate,.u4-tip,.u3-mapsec .u3-mmsg{z-index:1001}
+.u4-tl{position:absolute;left:8px;top:8px;right:68px;display:flex;flex-direction:column;align-items:flex-start;gap:4px;pointer-events:none}
+.u3-mbadge{background:rgba(240,238,251,.96);color:var(--hr-sample-fg);font-size:11.5px;font-weight:700;line-height:1.4;padding:3px 8px;border-radius:6px;border:1px solid #CFC8F0}
+.u4-japan{font-size:11.5px;color:var(--hr-text-2);background:rgba(255,255,255,.9);padding:2px 8px;border-radius:4px}
+.u4-mctl{position:absolute;right:8px;top:8px;display:flex;flex-direction:column;gap:8px}
+.u3-mbtn{width:44px;height:44px;border-radius:12px;border:1px solid var(--hr-line-strong);background:var(--hr-surface);color:var(--hr-text);display:inline-flex;flex-direction:column;align-items:center;justify-content:center;padding:0;cursor:pointer;box-shadow:0 1px 4px rgba(0,0,0,.16);font:inherit;font-size:10px;font-weight:700;line-height:1.2}
+.u3-mbtn[aria-expanded=true]{background:var(--hr-primary);color:#FFFFFF;border-color:var(--hr-primary)}
+.u4-locate{position:absolute;right:8px;bottom:10px;width:52px;height:52px;border-radius:50%;border:1px solid var(--hr-line-strong);background:var(--hr-surface);color:#1A73C8;display:inline-flex;align-items:center;justify-content:center;box-shadow:0 2px 6px rgba(0,0,0,.2);cursor:pointer;padding:0}
+.u4-locate .u3-ic{width:24px;height:24px}
+.u3-mapsec .u3-lmap .leaflet-bottom.leaflet-right{bottom:62px}
+.u3-recenter{position:absolute;left:8px;bottom:54px;font:inherit;font-size:12.5px;font-weight:700;color:var(--hr-text);background:var(--hr-surface);border:1px solid var(--hr-line-strong);border-radius:999px;min-height:36px;padding:0 12px;display:inline-flex;align-items:center;gap:6px;cursor:pointer;box-shadow:0 1px 3px rgba(0,0,0,.12)}
+.u4-tip{position:absolute;left:50%;bottom:24px;transform:translateX(-50%);font-size:12px;line-height:1.5;color:#FFFFFF;background:rgba(30,35,40,.78);padding:3px 10px;border-radius:999px;white-space:nowrap;pointer-events:none}
+.u3-mapsec .u3-mmsg{position:absolute;left:8px;right:68px;bottom:54px;margin:0;width:fit-content;font-size:12.5px;pointer-events:none}
+.u3-mapsec .leaflet-control-attribution{font-size:10px}
+.u4-gps{background:none;border:0}
+.u4-gps::before{content:"";position:absolute;inset:0;border-radius:50%;background:#1A73C8;border:3px solid #FFFFFF;box-shadow:0 0 0 1px rgba(0,0,0,.25)}
+.u4-gps .u3-pin-label{left:24px;top:-1px;background:rgba(255,255,255,.94);color:#0E4A86}
+.u4-press,.u4-press-label{background:none;border:0}
+.u4-ring-bg{fill:rgba(255,255,255,.55);stroke:#1E2328;stroke-width:1.5;stroke-opacity:.25}
+.u4-ring{fill:none;stroke:#1E2328;stroke-width:5;stroke-linecap:round;stroke-dasharray:163.4;animation:u4ring .5s linear 1 both}
+.u4-ring.full{animation:none}
+@keyframes u4ring{from{stroke-dashoffset:163.4}to{stroke-dashoffset:0}}
+@media (prefers-reduced-motion:reduce){.u4-ring{animation:none}}
+.u4-press-label{display:flex;align-items:center;justify-content:center}
+.u4-press-label span{font-size:12px;font-weight:700;line-height:1.5;color:#FFFFFF;background:rgba(30,35,40,.85);padding:4px 10px;border-radius:8px;white-space:nowrap}
+/* layers and legend: a panel over the map; in full screen its own part beside or below the map, as in UI-3C */
+.u3-fsbody{position:relative}
+.u3-mapsec:not(.fs):not(.u4-panel-open) .u3-fsside{display:none}
+.u3-mapsec:not(.fs) .u3-fsside{position:absolute;left:8px;right:8px;bottom:8px;max-height:56%;overflow-y:auto;overscroll-behavior:contain;z-index:2;background:var(--hr-surface);border:1px solid var(--hr-line-strong);border-radius:12px;box-shadow:0 4px 14px rgba(0,0,0,.18)}
+@media (min-width:960px){
+.u3-mapsec:not(.fs) .u3-fsside{left:auto;right:60px;top:8px;bottom:auto;width:340px;max-height:calc(100% - 16px)}
+}
+/* the words of a request under way: over the map, so that nothing moves */
+.u3-grid > .u3-col{position:relative}
+#state[data-state=locating],#state[data-state=fetching]{position:absolute;left:8px;top:40px;z-index:3;box-shadow:0 1px 4px rgba(0,0,0,.16);pointer-events:none}
+/* the summary of the point */
+.u4-sum-top{display:flex;align-items:flex-start;gap:10px}
+.u3-point-main{flex:1 1 auto}
+.u3-point-actions{display:flex;gap:2px;margin:-4px -8px 0 0}
+.u3-idtag{background:var(--hr-primary)}
+.u3-idtag.cur{background:#1A73C8}
+.u4-rel{font-size:12.5px;line-height:1.5;color:var(--hr-text-2);margin-top:2px}
+.u4-meta{font-size:12.5px;color:var(--hr-text-2);margin-top:2px;display:flex;flex-wrap:wrap;align-items:baseline;gap:0 14px}
+#back-current{margin-top:var(--hr-s2);min-height:40px}
+.u4-strip,.u4-mini{display:none}
+/* the buttons to the cards: the class of each source in its own words. The name is cut first, the class last */
+.u3-nav:has(.u4-lines){grid-template-areas:"ic nm ar" "ic st ar" "ln ln ln"}
+.u4-lines{grid-area:ln;min-width:0;margin-top:3px;font-size:11.5px;line-height:1.4;color:var(--hr-text-2)}
+.u4-line{display:flex;gap:5px;white-space:nowrap}
+.u4-line span{flex:0 1 auto;min-width:1.5em;overflow:hidden;text-overflow:ellipsis}
+.u4-line b{flex:0 0 auto;max-width:calc(100% - 1.5em - 5px);overflow:hidden;text-overflow:ellipsis;color:var(--hr-text)}
+@media (min-width:960px) and (max-width:1179px){
+.u3-nav:has(.u4-lines){grid-template-areas:"ic ar" "nm nm" "st st" "ln ln"}
+.u4-line{flex-wrap:wrap;gap:0 5px}
+}
+/* a phone: edge to edge, the map right below the header */
+@media (max-width:959px){
+.u4-sp{display:block}
+.u4-pc{display:none}
+.u3-btn2.u4-sp{display:inline-flex}
+.u3-sel-row.u4-sp{display:grid}
+.u3-wrap{padding:0;gap:0}
+.u3-grid,.u3-grid > .u3-col{gap:0}
+.hr-header{min-height:52px;padding:0 8px 0 16px;background:var(--hr-surface);border-bottom:1px solid var(--hr-line)}
+.hr-logo{font-size:19px;line-height:1.25}
+.hr-logo small{font-size:10.5px}
+.u4-bar-actions{display:flex}
+.u3-sel{border-width:0 0 1px;border-radius:0;gap:0;padding:0}
+.u3-sel > *{padding:var(--hr-s3) var(--hr-s4) var(--hr-s4)}
+.u3-sel .u3-places{border-top:0}
+.u3-sel .u3-places:not(.open){display:none}
+.u3-sel:not(:has(> .open, > :not(.u3-places):not([hidden]))){display:none}
+#other-ways{margin-top:var(--hr-s3)}
+.u3-col > .hr-banner{margin:8px 12px}
+.u3-col > .hr-stack{gap:0}
+.u3-col > .hr-stack .hr-banner{border-radius:0;padding:5px 14px;font-size:12px;line-height:1.45}
+#state[data-state=locating],#state[data-state=fetching]{margin:0}
+.u3-mapsec{border-width:0;border-radius:0}
+.u4-handle{border-bottom:1px solid var(--hr-line)}
+.u4-first{margin:12px 12px 0;padding:14px;gap:10px;background:var(--hr-surface);border:1px solid var(--hr-line);border-radius:var(--hr-r-card)}
+.u4-first h2{font-size:16px;color:var(--hr-text)}
+.u4-first p{font-size:13px;line-height:1.6;color:var(--hr-text-2)}
+.u4-first #map-open{grid-column:1 / -1}
+.u4-answered .u4-first{display:none}
+.u3-col .hr-loc{border-width:0;border-radius:0;padding:10px 14px 0}
+.hr-loc .hr-loc-label{gap:5px;font-size:12px}
+.hr-loc .hr-loc-label .hr-tag{font-size:11px;padding:0 6px}
+.hr-loc .hr-addr{font-size:17px;line-height:1.35}
+.hr-loc .hr-v{font-size:15px}
+.hr-loc .hr-v.err,.hr-loc .hr-v.muted{font-size:13.5px}
+.hr-loc .hr-more{margin-top:0;padding-top:0;border-top:0}
+.hr-loc .hr-more summary{font-size:12.5px;min-height:32px}
+.u3-rel{gap:6px;padding:0 14px 12px;background:var(--hr-surface);border-bottom:1px solid var(--hr-line)}
+.u3-rel .hr-sec{margin:0}
+.u3-rel .hr-sec h2{font-size:13px;line-height:1.5;color:var(--hr-text-2)}
+.u3-rel .hr-sec p{display:none}
+.u3-nav{min-height:60px;padding:8px 8px 8px 10px;column-gap:8px}
+.u3-nav .hr-hz-icon{padding:4px}
+.u3-nav .u3-nav-nm{font-size:14.5px}
+#nav-note{font-size:11.5px;line-height:1.45}
+.u3-details{padding:12px 12px 0}
+.hr-foot{padding:var(--hr-s3) 16px var(--hr-s5)}
+/* the map at 「大」: the summary in one line, the states only */
+.u4-large .u4-strip{display:flex;align-items:center;gap:8px;padding:8px 12px;background:var(--hr-surface);font-size:13px}
+.u4-large .u4-mini{display:flex;flex-wrap:wrap;gap:6px;padding:0 12px 10px;background:var(--hr-surface);border-bottom:1px solid var(--hr-line)}
+.u4-large #place,.u4-large #relation{display:none}
+.u4-strip .u3-idtag{flex-shrink:0}
+.u4-strip-addr{font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.u4-strip-el{margin-left:auto;white-space:nowrap}
+.u4-mini a{display:inline-flex;align-items:center;min-height:40px;padding:0 9px;border-radius:8px;border:1px solid var(--hr-line-strong);font-size:12.5px;font-weight:700;text-decoration:none;color:var(--hr-out-fg);background:var(--hr-surface)}
+.u4-mini a.st-in{border:2px solid var(--hr-in-bd);background:var(--hr-in-bg);color:var(--hr-in-fg)}
+.u4-mini a.st-edge{border:1.5px solid var(--hr-hold-bd);background:var(--hr-hold-bg);color:var(--hr-hold-fg)}
+.u4-mini a.st-hold{border:1.5px dashed var(--hr-hold-bd);color:var(--hr-hold-fg)}
+.u4-mini a.st-na{border-style:dashed;background:var(--hr-subtle);color:var(--hr-na-fg)}
+.u4-mini a.st-err{border-color:var(--hr-err-bd);background:var(--hr-err-bg);color:var(--hr-err-fg)}
+/* the lowest map: no room for the zoom buttons under the others, so beside them */
+.u4-h-s:not(.fs) .u3-lmap .leaflet-bottom.leaflet-right{bottom:auto;top:8px;right:112px}
+.u4-h-s:not(.fs) .u3-lmap .leaflet-bar{display:flex;margin:0}
+.u4-h-s:not(.fs) .u3-lmap .leaflet-bar a{border-bottom:0}
+.u4-h-s:not(.fs) .u4-mctl{flex-direction:row}
+.u4-h-s:not(.fs) .u4-tl{right:204px}
+}

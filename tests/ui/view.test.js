@@ -483,3 +483,60 @@ test("synthetic zones: only for a sample answer, every feature says so, one entr
     for (const [lon, lat] of ring) assert.ok(Math.abs(lon - 139.7) < 0.01 && Math.abs(lat - 35.6) < 0.01);
   }
 });
+
+// ---- Phase UI-4A: the classes on the buttons, the words about the chosen point, the kept height ----
+const zoneOf = (n, original_class) => ({ source: src(n), original_class });
+const linesOf = (h) => [h.nav.lines.map((l) => `${l.name} ${l.value}`), h.nav.more];
+const available = (results, sources) => navOf({ status: "available", results, sources, searched_sources: sources.map((s) => s.source_id) });
+
+test("nav lines: one per source in the source's own words, in the order of the card; no maximum, no range", () => {
+  const h = available([zoneOf(1, { label: "3.0m以上5.0m未満" }), zoneOf(2, { label: "0.5m未満" })], [listed(1, { zones: [{}] }), listed(2, { zones: [{}] })]);
+  assert.deepEqual(linesOf(h), [["機関1 3.0m以上5.0m未満", "機関2 0.5m未満"], 0]);
+  assert.deepEqual(h.nav.lines.map((l) => l.value), h.rows.flatMap((r) => r.zones.map((z) => z.value)));
+});
+
+test("nav lines: a pending source gives none; the states stay", () => {
+  const h = available([zoneOf(1, { label: "x" })], [listed(1, { zones: [{}] }), listed(2, { unknowns: [{}] })]);
+  assert.deepEqual(linesOf(h), [["機関1 x"], 0]);
+  assert.deepEqual(words(h), ["区域内 1", "判定保留 1"]);
+});
+
+test("nav lines: the third and later ones are counted; every zone of one source has its own", () => {
+  const three = available([1, 2, 3].map((n) => zoneOf(n, { label: `c${n}` })), [1, 2, 3].map((n) => listed(n, { zones: [{}] })));
+  assert.deepEqual(linesOf(three), [["機関1 c1", "機関2 c2", "機関3 c3"], 1]);
+  const one = available([zoneOf(1, { label: "a" }), zoneOf(1, { label: "b" })], [listed(1, { zones: [{}, {}] })]);
+  assert.deepEqual(linesOf(one), [["機関1 a", "機関1 b"], 0]);
+});
+
+test("nav lines: only a code is told as the code", () => {
+  assert.deepEqual(linesOf(available([zoneOf(1, { code: 3 })], [listed(1, { zones: [{}] })])), [["機関1 コード 3"], 0]);
+});
+
+test("nav lines: none outside, pending, not available or failed", () => {
+  for (const sec of [{ status: "no_match", results: [], searched_sources: ["s1"], sources: [listed(1)] }, { status: "unknown", reasons: ["zone_boundary_contact"], sources: [listed(1, { boundary_contacts: [{}] })] },
+    { status: "not_available" }, { status: "error" }, undefined]) {
+    const h = navOf(sec);
+    assert.deepEqual([h.nav.lines, h.nav.more], [[], 0], JSON.stringify(sec));
+  }
+});
+
+test("relative position: eight directions, 10 m below 1 km, 0.1 km from there", () => {
+  const at = (north, east) => ({ lat: String(35 + north / 111195), lon: String(139 + east / (111195 * Math.cos(35 * Math.PI / 180))) });
+  const from = { lat: "35", lon: "139" }, tail = "・まだ現在地の結果ではありません";
+  for (const [n, e, d] of [[300, 0, "北"], [300, 300, "北東"], [0, 300, "東"], [-300, 300, "南東"], [-300, 0, "南"], [-300, -300, "南西"], [0, -300, "西"], [300, -300, "北西"]]) {
+    assert.equal(V.relativeText(from, at(n, e)), `現在地から${d}へ約${n && e ? 420 : 300}m${tail}`);
+  }
+  assert.equal(V.relativeText(from, at(994, 0)), `現在地から北へ約990m${tail}`);
+  assert.equal(V.relativeText(from, at(997, 0)), `現在地から北へ約1.0km${tail}`);
+  assert.equal(V.relativeText(from, at(0, 12340)), `現在地から東へ約12.3km${tail}`);
+  assert.equal(V.relativeText(from, from), `現在地とほぼ同じ位置${tail}`);
+  assert.equal(V.relativeText({ lat: "0", lon: "179.999" }, { lat: "0", lon: "-179.999" }), `現在地から東へ約220m${tail}`);
+});
+
+test("the kept height: only s / m / l; anything else or no storage is m, without an error", () => {
+  const H = V.mapHeight, box = memStorage();
+  for (const h of ["s", "m", "l"]) { H.save(box, h); assert.equal(H.load(box), h); }
+  assert.deepEqual(["s", "m", "l"].map(H.next), ["m", "l", "s"]);
+  for (const bad of ["full", "", "S", "{}"]) { box.setItem(H.KEY, bad); assert.equal(H.load(box), "m"); }
+  for (const none of [null, undefined, memStorage({}, { failGet: true, failSet: true })]) { H.save(none, "l"); assert.equal(H.load(none), "m"); }
+});

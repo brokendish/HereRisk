@@ -12,6 +12,7 @@
 * ``8``  UI-2 reference screen A: flood available (2 sources, one zone each), tsunami no_match (searched source)
 * ``9``  UI-2 reference screen C: address on a municipality boundary, flood unknown (boundary / pending), tsunami
   unknown on the region boundary
+* a decimal (``8.0012``, a point held on the map) is taken as its whole number
 * anything else: 422 like the real API (``invalid_input``)
 """
 
@@ -174,7 +175,7 @@ class Handler(BaseHTTPRequestHandler):
         parts = urlsplit(self.path)
         q = parse_qs(parts.query)
         status, body = (404, {"error": {"code": "not_found", "message": "no"}}) if parts.path != "/api/v1/location" else \
-            scenario((q.get("lat") or [""])[0], float((q.get("lon") or ["0"])[0] or 0))
+            scenario((q.get("lat") or [""])[0].split(".")[0], float((q.get("lon") or ["0"])[0] or 0))
         raw = json.dumps(body, ensure_ascii=False).encode("utf-8")
         self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
