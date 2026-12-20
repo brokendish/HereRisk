@@ -1,4 +1,4 @@
-// Phase MAP-1C: zones.js without a browser. node --test tests/ui/zones.test.js
+// Phase MAP-1C / MAP-1D: zones.js without a browser. node --test tests/ui/zones.test.js
 "use strict";
 const test = require("node:test");
 const assert = require("node:assert/strict");
@@ -20,7 +20,7 @@ test("a request: the view with a margin, within the API's limits; too wide is no
   const wide = Z.request({ ...VIEW, width: 2000 });                     // 10 % would be above 2048 px
   assert.ok((wide.box[2] - wide.box[0]) / 0.01 * 2000 <= 2048 && Z.covers(wide, VIEW));
   assert.ok(Z.request({ ...VIEW, zoom: 13 }).tooWide && Z.request({ ...VIEW, width: 2100 }).tooWide);
-  assert.equal(Z.address(Z.SOURCES[0], r), "/api/v1/map/features?dataset=local-a31a-2025-13&bbox=139.759,35.669,139.771,35.681&zoom=16");
+  assert.equal(Z.address({ dataset: "local-a31a-2025-13" }, r), "/api/v1/map/features?dataset=local-a31a-2025-13&bbox=139.759,35.669,139.771,35.681&zoom=16");
 });
 
 test("an answer that does not hold together is a failure, never 'no zone'", () => {
@@ -29,8 +29,8 @@ test("an answer that does not hold together is a failure, never 'no zone'", () =
   for (const bad of [null, {}, doc({ schema_version: "x" }), doc({ status: "ok" }), doc({ features: [] }), doc({ features: null }), doc({ counts: null }),
                      doc({ status: "not_prepared" })]) assert.equal(Z.read(200, bad).kind, "failed");
   const err = (status, code) => Z.read(status, { error: { code } }).kind;
-  assert.deepEqual([err(422, "limit_exceeded"), err(422, "view_too_large"), err(503, "busy"), err(404, "ui_map_not_configured"), err(503, "dataset_unavailable"),
-    err(422, "invalid_input"), err(502, "ui_upstream_unreachable"), Z.read(500, null).kind], ["too_wide", "too_wide", "busy", "not_configured", "failed", "failed", "failed", "failed"]);
+  assert.deepEqual([err(422, "limit_exceeded"), err(422, "view_too_large"), err(503, "busy"), err(404, "ui_map_not_configured"), err(503, "dataset_unavailable"), err(404, "dataset_not_found"),
+    err(422, "invalid_input"), err(502, "ui_upstream_unreachable"), Z.read(500, null).kind], ["too_wide", "too_wide", "busy", "not_configured", "unavailable", "gone", "failed", "failed", "failed"]);
 });
 
 test("the words keep 'none', 'unknown', 'not prepared' and 'failed' apart", () => {
@@ -54,48 +54,155 @@ test("classes follow the source; an unknown one is not put into another class", 
   assert.equal(Z.classesOf({}).length, 1);
 });
 
+// ---- the list and the queue (Phase MAP-1D)
+const item = (id, more = {}, dataset = {}) => ({ dataset: { dataset_id: id, hazard: "flood", organization: `主体${id}`, title: "題名", generation: "g1", ...dataset },
+  usability: { state: "usable" }, coverage: { view: "inside", service_prefectures: ["13"] }, ...more });
+const region = (more = {}) => ({ admin_coverage: "partial", unidentified_area: false, prefectures: [{ prefecture_code: "13", prefecture_name: "東京都", registration: "registered" }], ...more });
+const listDoc = (ids, more = {}) => ({ schema_version: "map-datasets-v0.1", hazard: "flood", region: region(), datasets: ids.map((i) => (typeof i === "string" ? item(i) : i)), ...more });
+const DOWN = { usability: { state: "unavailable", reason: "index_check_failed" } };
+
 function harness() {
-  const asked = [], changes = [];
+  const asked = [], lists = [];
   const fetcher = (u, { signal }) => new Promise((resolve, reject) => {
     signal.addEventListener("abort", () => reject(new Error("aborted")));
-    asked.push({ u, signal, answer: (d, status = 200) => resolve({ status, json: async () => d }), fail: () => reject(new Error("net")) });
+    (u.includes("/datasets?") ? lists : asked).push({ u, signal, id: new URL(u, "http://x").searchParams.get("dataset"),
+      answer: (d, status = 200) => { resolve({ status, json: async () => d }); return tick(); }, fail: () => { reject(new Error("net")); return tick(); } });
   });
-  const loader = Z.createLoader([Z.SOURCES[0]], fetcher, (e) => changes.push(e.loading));
-  return { asked, loader, e: loader.entries[0], on: () => true };
+  const loader = Z.createLoader("flood", fetcher, () => {});
+  return { asked, lists, loader, on: () => true, entry: (id) => loader.entries.find((e) => e.source.dataset === id) };
+}
+/* one data set, listed for VIEW, its zones under way */
+async function one() {
+  const h = harness();
+  h.loader.update(VIEW, h.on);
+  await h.lists[0].answer(listDoc(["aaa"]));
+  return { ...h, e: h.entry("aaa") };
 }
 
 test("a newer view replaces the older request; a late answer is not used", async () => {
-  const { asked, loader, e, on } = harness();
-  loader.update(VIEW, on);
+  const { asked, lists, loader, e, on } = await one();
   loader.update(moved(0.0002), on);                                     // inside what is being asked: the same request
-  assert.equal(asked.length, 1);
+  assert.deepEqual([asked.length, lists.length], [1, 1]);
   loader.update(moved(0.01), on);
-  assert.equal(asked.length, 2);
-  assert.ok(asked[0].signal.aborted);
-  asked[1].answer(doc({ tag: "new" })); await tick();
-  asked[0].answer(doc({ tag: "old" })); await tick();
+  assert.ok(asked[0].signal.aborted && lists.length === 2 && asked.length === 1);      // the list of the new view first
+  await lists[1].answer(listDoc(["aaa"]));
+  await asked[1].answer(doc({ tag: "new" })); await asked[0].answer(doc({ tag: "old" }));
   assert.equal(e.result.data.tag, "new");
   loader.update(moved(0.0101), on);
-  assert.equal(asked.length, 2);                                        // inside the answer's box: reused
+  assert.deepEqual([asked.length, lists.length], [2, 2]);               // inside the answers' box: reused
+  loader.update({ ...moved(0.0101), zoom: 17 }, on);
+  assert.deepEqual([asked.length, lists.length], [3, 2]);               // another zoom: the zones again, not the list
 });
 
 test("failure and limit keep nothing; folded or layer off asks nothing", async () => {
-  const { asked, loader, e, on } = harness();
-  loader.update(null, on); loader.update(VIEW, () => false);
-  assert.equal(asked.length, 0);
-  loader.update(VIEW, on); asked[0].answer(doc()); await tick();
-  loader.moved(moved(0.01)); assert.equal(e.outside, true);
-  loader.moved(VIEW); assert.equal(e.outside, false);
+  const none = harness();
+  none.loader.update(null, none.on);
+  assert.equal(none.lists.length, 0);
+  const { asked, lists, loader, e, on } = await one();
+  await asked[0].answer(doc());
+  loader.moved(moved(0.01)); assert.ok(e.outside && loader.list.outside);
+  loader.moved(VIEW); assert.ok(!e.outside && !loader.list.outside);
   loader.update(moved(0.01), on);
-  assert.equal(e.loading && e.result.kind, "available");                // the old zones, told as old
-  asked[1].fail(); await tick();
+  assert.equal(Z.describe(e).kind === "loading" && e.result.kind, "available");        // the old zones, told as old
+  await lists[1].answer(listDoc(["aaa"])); await asked[1].fail();
   assert.deepEqual([e.result, e.request], [{ kind: "failed" }, null]);
   loader.update(moved(0.01), on);                                       // 再試行
-  assert.equal(asked.length, 3);
-  asked[2].answer({ error: { code: "limit_exceeded" } }, 422); await tick();
+  assert.deepEqual([asked.length, lists.length], [3, 2]);
+  await asked[2].answer({ error: { code: "limit_exceeded" } }, 422);
   assert.deepEqual([e.result, e.request], [{ kind: "too_wide" }, null]);
   loader.update({ ...VIEW, zoom: 12 }, on);
-  assert.equal(asked.length, 3);
-  loader.update(VIEW, on); loader.update(null, on);                     // folded while asking
+  assert.deepEqual([asked.length, lists.length], [3, 2]);
+  loader.update(VIEW, on); await lists[2].answer(listDoc(["aaa"])); loader.update(null, on);         // folded while asking
   assert.ok(asked[3].signal.aborted && !e.loading);
+});
+
+test("at most two at once, in order; what waits and is not needed any more is never sent", async () => {
+  const { asked, lists, loader, on, entry } = harness();
+  const ids = ["aaa", "bbb", "ccc", "ddd", "eee"], off = new Set();
+  const isOn = (s) => !off.has(s.dataset), sent = () => asked.map((a) => a.id).join();
+  loader.update(VIEW, on); await lists[0].answer(listDoc(ids));
+  assert.equal(sent(), "aaa,bbb");
+  assert.deepEqual(loader.gate.counts(), { running: 2, waiting: 3 });
+  assert.ok(ids.every((i) => Z.describe(entry(i)).kind === "loading"));
+  off.add("ccc"); loader.update(VIEW, isOn);                            // switched off while waiting
+  assert.equal(loader.gate.counts().waiting, 2);
+  await asked[0].answer(doc());
+  assert.equal(sent(), "aaa,bbb,ddd");                                  // ccc was skipped
+  loader.update(moved(0.01), isOn);                                     // another view: bbb, ddd given up, eee never sent
+  await tick();
+  assert.ok(asked[1].signal.aborted && asked[2].signal.aborted && lists.length === 2);
+  assert.deepEqual([sent(), loader.gate.counts().waiting], ["aaa,bbb,ddd", 0]);
+  await lists[1].answer(listDoc(ids));
+  assert.equal(sent(), "aaa,bbb,ddd,aaa,bbb");
+  loader.update(null, isOn); await tick();                              // folded
+  assert.deepEqual([loader.gate.counts(), asked.length], [{ running: 0, waiting: 0 }, 5]);
+  loader.update(moved(0.01), isOn); await tick();                       // opened again: the list is still good
+  assert.deepEqual([lists.length, asked.length], [2, 7]);
+  for (let i = 5; i < asked.length; i++) await asked[i].answer(doc());
+  assert.equal(sent().split(",").slice(5).join(), "aaa,bbb,ddd,eee");
+  assert.deepEqual(loader.gate.counts(), { running: 0, waiting: 0 });
+});
+
+test("outside the view is not deleted; coming back keeps the entry", async () => {
+  const { asked, lists, loader, on, entry } = harness();
+  loader.update(VIEW, on); await lists[0].answer(listDoc(["aaa", "bbb"]));
+  await asked[0].answer(doc()); await asked[1].answer(doc());
+  const b = entry("bbb");
+  loader.update(moved(0.01), on); await lists[1].answer(listDoc(["aaa", "ccc"]));
+  assert.deepEqual([b.present, b.result, entry("ccc").present], [false, null, true]);
+  assert.match(Z.describeList(loader.list, loader.entries).lines.join(), /対象外のデータ：1件（表示の設定は保持/);
+  assert.ok(!asked.slice(2).some((a) => a.id === "bbb"));
+  loader.update(VIEW, on); await tick();                                // the list waits for the two given up
+  await lists[2].answer(listDoc(["aaa", "bbb"]));
+  assert.ok(b === entry("bbb") && b.present && b.loading);
+});
+
+test("not usable: told for each and for all, never asked; a failed list leaves nothing and is not replaced", async () => {
+  const { asked, lists, loader, on, entry } = harness();
+  const words = () => Z.describeList(loader.list, loader.entries);
+  loader.update(VIEW, on); await lists[0].answer(listDoc(["aaa", item("bbb", DOWN), item("ccc", { usability: { state: "new-state" } })]));
+  assert.deepEqual([asked.map((a) => a.id), Z.describe(entry("bbb")).kind, Z.describe(entry("ccc")).kind, words().lines], [["aaa"], "unavailable", "unavailable", []]);
+  loader.update(moved(0.01), on); await lists[1].answer(listDoc([item("aaa", DOWN), item("bbb", DOWN)]));
+  assert.ok(asked.length === 1 && asked[0].signal.aborted && entry("aaa").present);
+  assert.match(words().lines.join(), /登録されている洪水のデータは、すべて現在利用できません。区域がないという意味ではありません/);
+  loader.update(moved(0.02), on); await lists[2].answer(listDoc(["aaa"]));
+  assert.equal(entry("aaa").loading, true);                             // usable again
+  for (const [status, code, kind, text] of [[503, "region_undetermined", "region", /地域を判定できませんでした/], [503, "busy", "busy", /混み合って/], [500, "read_failed", "failed", /一覧を取得できませんでした/]]) {
+    loader.update(moved(0.03), on); await lists.at(-1).answer({ error: { code } }, status);
+    assert.deepEqual([words().kind, words().retry, loader.entries.some((e) => e.present || e.result || e.loading)], [kind, true, false]);
+    assert.match(words().lines.join(), text);
+  }
+  loader.update(moved(0.03), on); await lists.at(-1).answer(listDoc(["aaa"]));      // 再試行
+  assert.ok(entry("aaa").present);
+});
+
+test("the list's words: not registered and not known are told apart; a broken list is a failure", () => {
+  const say = (r) => Z.describeList({ hazard: "flood", result: { kind: "listed", data: listDoc([], { region: region(r) }) } }, []).lines.join("");
+  assert.match(say({ prefectures: [{ prefecture_name: "神奈川県", registration: "none_registered" }] }), /^神奈川県の洪水の区域データは登録されていません。区域がないという意味ではありません。$/);
+  assert.match(say({ prefectures: [], unidentified_area: true }), /^この範囲は都道府県を確認できません（海、または未登録の地域）/);
+  assert.match(say({ prefectures: [], unidentified_area: true, admin_coverage: "national" }), /（海など）/);
+  const kind = (d) => Z.readList(200, d, "flood").kind;
+  assert.equal(kind(listDoc(["aaa"])), "listed");
+  for (const bad of [null, {}, listDoc(["aaa", "aaa"]), listDoc(["../x"]), listDoc([item("aaa", {}, { hazard: "tsunami" })]), listDoc([], { hazard: "tsunami" }), listDoc([], { datasets: null }), listDoc([item("aaa", { usability: null })])])
+    assert.equal(kind(bad), "failed");
+});
+
+test("a list older than the zones is asked again once, not for ever", async () => {
+  const { asked, lists, loader, on, entry } = harness();
+  const of = (g) => doc({ dataset: { classification: CLASSES, generation: g } });
+  loader.update(VIEW, on); await lists[0].answer(listDoc(["aaa"]));
+  await asked[0].answer(of("g2"));
+  assert.deepEqual([entry("aaa").result.kind, lists.length], ["available", 2]);        // shown, and the list again
+  await lists[1].answer(listDoc([item("aaa", {}, { generation: "g2" })]));
+  assert.deepEqual([asked.length, lists.length], [1, 2]);
+  const x = harness();
+  x.loader.update(VIEW, x.on); await x.lists[0].answer(listDoc(["aaa"]));
+  await x.asked[0].answer({ error: { code: "dataset_not_found" } }, 404);
+  await x.lists[1].answer(listDoc(["aaa"])); await x.asked[1].answer({ error: { code: "dataset_not_found" } }, 404);
+  assert.deepEqual([x.asked.length, x.lists.length, Z.describe(x.entry("aaa")).kind], [2, 2, "failed"]);
+  const y = harness();
+  y.loader.update(VIEW, y.on); await y.lists[0].answer(listDoc(["aaa"]));
+  await y.asked[0].answer({ error: { code: "dataset_unavailable" } }, 503);
+  y.loader.update(VIEW, y.on);                                          // listed as usable, but the server says no: believed
+  assert.deepEqual([y.asked.length, y.lists.length, Z.describe(y.entry("aaa")).kind], [1, 1, "unavailable"]);
 });

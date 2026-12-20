@@ -29,6 +29,11 @@ class Dataset:
     ref: IndexRef | None = None
     index_scope: str | None = None
     unavailable: str | None = None                       # for the log only
+    unavailable_code: str | None = None                  # for the answer: one of the codes below
+
+
+INDEX_NOT_REGISTERED = "index_not_registered"            # a registered data set without an index reference
+INDEX_CHECK_FAILED = "index_check_failed"                # the index or an original file did not pass, or is not readable
 
 
 FLOOD_COLUMNS = ("river_code", "river_name", "manager_code", "manager", "depth_class")
@@ -64,8 +69,12 @@ def flood(base: CommonBase, regions_file: Path, refs_file: Path) -> list[Dataset
                   "data_version": s["data_year"], "source_format": s["format"], "source_crs": "EPSG:6668",
                   "attribution": {"text": a31a.ATTRIBUTION}, "publish_state": PUBLISH_STATE}
         try:
-            if refs_error or sid not in refs:
-                raise FloodIndexError(refs_error or "no index reference")
+            if refs_error:
+                raise FloodIndexError(refs_error)
+            if sid not in refs:
+                out.append(Dataset(sid, tuple(s["service_prefectures"]), public, unavailable="no index reference",
+                                   unavailable_code=INDEX_NOT_REGISTERED))
+                continue
             meta = base.register("flood", [s], [refs[sid]], FLOOD_COLUMNS)[sid]
             if meta.get("registration") != registration_view(s):
                 raise FloodIndexError("the index was built from another registration")
@@ -76,8 +85,9 @@ def flood(base: CommonBase, regions_file: Path, refs_file: Path) -> list[Dataset
             editions = {f["spec_edition"] for f in meta["files"].values()}
             if len(editions) != 1:
                 raise FloodIndexError("the files of one data set use different class tables")
-        except (BaseError, FloodIndexError, OSError, KeyError) as exc:
-            out.append(Dataset(sid, tuple(s["service_prefectures"]), public, unavailable=str(exc) or type(exc).__name__))
+        except (BaseError, ValueError, OSError, KeyError, TypeError) as exc:      # FloodIndexError is a ValueError
+            out.append(Dataset(sid, tuple(s["service_prefectures"]), public, unavailable=str(exc) or type(exc).__name__,
+                               unavailable_code=INDEX_CHECK_FAILED))
             continue
         scheme = a31a.DEPTH_SCHEMES[editions.pop()]
         classes = [{"code": c, "label": label, "lower_m": lo, "upper_m": hi}

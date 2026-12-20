@@ -1,6 +1,6 @@
 # 区域表示API v0.1（Phase MAP-1B）
 
-- 状態: **`features` はローカル検証用に実装済み（OWNER判定: 条件付きPASS、2026-12-20）。`datasets` は未実装。** 外部公開・実データの提供は承認されていない。フィールド名はPROVISIONAL
+- 状態: **`features` はローカル検証用に実装済み（OWNER判定: 条件付きPASS、2026-12-20）。`datasets` もローカル検証用に実装済み（OWNER判定: PASS、2026-12-20）。** 外部公開・実データの提供は承認されていない。フィールド名はPROVISIONAL
 - 実装: `src/hererisk/map/`、テスト: `tests/contract/test_map_features.py`
 - 作成: 2026-12-20（Claude）。設計と根拠: [共通Polygon区域表示 基本設計](../architecture/map-polygon-display-design-v0.1.md)
 - 地図に公式の区域を描くためのAPI。**地点の判定ではない。** 判定は [Location API](location-api-v0.1.md) だけが行う
@@ -10,7 +10,7 @@
 | | 用途 | 段階 |
 |---|---|---|
 | `GET /api/v1/map/features` | 1つのデータセットの、表示範囲内の区域 | MAP-1B（実装済み） |
-| `GET /api/v1/map/datasets` | 表示範囲に関係するデータセットの一覧と、未整備の地域 | MAP-1D（未実装） |
+| `GET /api/v1/map/datasets` | 表示範囲に関係するデータセットの一覧と利用状態、登録のない地域 | MAP-1D（実装済み） |
 
 ## 2. `GET /api/v1/map/features`
 
@@ -137,34 +137,162 @@
 
 内部のパス・例外・座標は、応答にもログにも出さない。
 
-## 3. `GET /api/v1/map/datasets`（未実装・案）
+## 3. `GET /api/v1/map/datasets`（Phase MAP-1D）
+
+表示範囲に対して、登録されているデータセットと、その利用状態を返す。**区域の形状・地点の判定・優先順位は返さない。** 設計と根拠: [地図のデータセット一覧 基本設計](../architecture/map-dataset-discovery-design-v0.1.md)
 
 ```
-/api/v1/map/datasets?hazard=flood&bbox=139.7616,35.6784,139.7724,35.6836
+/api/v1/map/datasets?hazard=flood&bbox=139.64,35.58,139.70,35.62
 ```
+
+| 引数 | 規則 |
+|---|---|
+| `hazard` | 必須・1つ。`flood` / `tsunami` / `storm_surge` / `landslide`（暫定）。それ以外は拒否する。複数の指定・省略はできない |
+| `bbox` | 必須。形式は2と同じ。範囲は、ズーム14で縦横それぞれ2,048画素相当まで。`/features` が受け付ける範囲は、必ずここでも受け付ける |
+
+2つの引数を1回ずつ。不足・重複・未知の引数（`zoom` を含む）は拒否し、値を補正しない。都道府県境をまたぐ範囲は受け付ける。
+
+### 3.1 正常応答（200）
+
+説明用に組み立てた例（東京都と神奈川県にまたがる範囲）。2件目は利用不可の場合を示す。`classes` は6件中1件だけを書いた。
 
 ```json
 {
   "schema_version": "map-datasets-v0.1",
   "hazard": "flood",
-  "status": "partial",
+  "view": {"bbox": [139.64, 35.58, 139.7, 35.62]},
+  "region": {
+    "admin_coverage": "partial",
+    "unidentified_area": false,
+    "prefectures": [
+      {"prefecture_code": "13", "prefecture_name": "東京都", "registration": "registered"},
+      {"prefecture_code": "14", "prefecture_name": "神奈川県", "registration": "none_registered"}
+    ]
+  },
   "datasets": [
-    {"dataset_id": "local-a31a-2025-13", "organization": "東京都", "title": "洪水浸水想定区域（想定最大規模）東京都管理河川", "prefectures": ["13"], "available": true},
-    {"dataset_id": "local-a31a-2025-83", "organization": "国土交通省 関東地方整備局", "title": "洪水浸水想定区域（想定最大規模）関東地方整備局管理河川", "prefectures": ["13"], "available": true}
+    {
+      "dataset": {
+        "dataset_id": "local-a31a-2025-13",
+        "source_id": "local-a31a-2025-13",
+        "hazard": "flood",
+        "category": "flood_inundation",
+        "category_label": "洪水浸水想定区域",
+        "organization": "東京都",
+        "title": "洪水浸水想定区域（想定最大規模）東京都管理河川",
+        "scenario": "maximum",
+        "scenario_label": "想定最大規模",
+        "data_version": "2025",
+        "source_format": "ksj-a31a-geojson",
+        "source_crs": "EPSG:6668",
+        "attribution": {"text": "「国土数値情報（洪水浸水想定区域データ）」（国土交通省）を加工して作成"},
+        "publish_state": "local_verification_only",
+        "generation": "20261220T020004Z-3ee88915",
+        "classification": {
+          "attribute": "A31a_205",
+          "scheme_id": "ksj-a31a-water-depth-rank",
+          "scheme_version": "KS-PS-A31a-4.3",
+          "bounds_inclusion": "unspecified",
+          "classes": [{"code": "1", "label": "0～0.5m未満", "lower_m": 0.0, "upper_m": 0.5}]
+        }
+      },
+      "usability": {"state": "usable"},
+      "coverage": {"view": "partial", "service_prefectures": ["13"], "index_scope": "service_region", "assessed_extent": "unknown"}
+    },
+    {
+      "dataset": {
+        "dataset_id": "local-a31a-2025-83",
+        "source_id": "local-a31a-2025-83",
+        "hazard": "flood",
+        "category": "flood_inundation",
+        "category_label": "洪水浸水想定区域",
+        "organization": "国土交通省 関東地方整備局",
+        "title": "洪水浸水想定区域（想定最大規模）関東地方整備局管理河川",
+        "scenario": "maximum",
+        "scenario_label": "想定最大規模",
+        "data_version": "2025",
+        "source_format": "ksj-a31a-geojson",
+        "source_crs": "EPSG:6668",
+        "attribution": {"text": "「国土数値情報（洪水浸水想定区域データ）」（国土交通省）を加工して作成"},
+        "publish_state": "local_verification_only"
+      },
+      "usability": {"state": "unavailable", "reason": "index_check_failed"},
+      "coverage": {"view": "partial", "service_prefectures": ["13"], "index_scope": null, "assessed_extent": "unknown"}
+    }
   ],
-  "not_prepared": [{"prefecture_code": "14", "reason": "no_source_registered"}]
+  "notice": "登録されているデータの一覧です。公式情報がすべてそろっていることや、区域の有無・安全を示すものではありません。",
+  "data_use_notice": "公式データの利用条件は確認中です。ローカルでの検証に限ります（一般公開の承認はありません）。"
 }
 ```
 
-| `status` | 意味 |
+| 項目 | 規則 |
 |---|---|
-| `full` | 範囲にかかる都道府県すべてに、登録データがある |
-| `partial` | 一部の都道府県が未整備 |
-| `not_prepared` | 範囲内に登録データがない。「区域なし」ではない |
+| `region.prefectures` | 範囲にかかると**特定できた**都道府県。コード順 |
+| `registration` | そのハザードのデータが1件以上登録されているか（`registered` / `none_registered`）。利用不可のものも登録に数える。**`registered` は網羅の意味ではない** |
+| `unidentified_area` | 範囲に、都道府県を特定できない部分があるか。`admin_coverage` が `partial` の間は、海と行政区域索引にない県を区別できない。県名を推測しない |
+| `admin_coverage` | 行政区域索引が全国（`national`）か一部（`partial`）か。**ハザードデータの網羅ではない** |
+| `datasets` | 対象の都道府県が範囲に重なるものを**すべて**。利用不可のものも含める。登録順で、順位の意味はない。統合・代表の選択・打ち切りをしない |
+| `dataset` | `/features` の `dataset` と**同じ内容**。利用不可のときは `generation` と `classification` がない |
+| `usability` | `usable`: サーバ起動時の照合に合格した。区域の取得の成功は約束しない。`unavailable` のときだけ `reason` を持つ |
+| `coverage` | `/features` の同名の項目と同じ意味。`view` は `inside` / `partial`（`outside` のものは載せない）。範囲内の他県は `region` を見る |
 
-- 同じ地域に複数の原典があれば、すべて返す。優先順位・統合・代表の選択をしない。
-- 都道府県との対応は、行政区域の形状との交差で決める。行政区域の登録が全国そろうまでは、未登録の県と海を区別できない。その場合は `location_coverage: "partial"` を付ける。
-- 都道府県を決められないときは503とし、推測で選ばない。
+`usability.reason` の値:
+
+- `index_not_registered`: データセットの登録はあるが、索引の指定がない。
+- `index_check_failed`: 索引または元データが照合に合格しない、または読めない。
+
+これ以上の詳細は応答に出さず、サーバのログにだけ残す。
+
+### 3.2 状態の読み方
+
+全体を1つにまとめた `status` は作らない。旧案の `full` / `partial` / `not_prepared` と `available` は、登録・利用可否・網羅を混同させるため使わない。
+
+| 状況 | 応答 |
+|---|---|
+| 登録があり、使える | 該当の `datasets` が `usable` |
+| 登録はあるが、使えない | 該当の `datasets` が `unavailable` |
+| 県は特定できたが、登録がない | その県が `none_registered` |
+| 県を1つも特定できない（海、または索引にない県） | `prefectures: []`、`unidentified_area: true`、`datasets: []` |
+| 地域の判定に失敗した | 503 `region_undetermined`。`datasets` を返さない |
+| 区域があるかどうか | **この応答では分からない**。`/features` を見る |
+
+`datasets: []` は「区域なし」でも「安全」でもない。登録したデータセットがすべて利用不可でも200で、全件を `unavailable` と理由付きで返す。受け付けるハザードに登録が1件もない場合も200で、特定できた県はすべて `none_registered` になる。
+
+### 3.3 エラー
+
+形は2.3と同じで、`schema_version` は `map-datasets-v0.1`。
+
+```json
+{"schema_version": "map-datasets-v0.1", "error": {"code": "region_undetermined", "message": "この範囲の地域を判定できませんでした。"}}
+```
+
+| `code` | HTTP | 場合 |
+|---|---|---|
+| `invalid_input` | 422 | 引数の不足・重複・形式の誤り、未知の引数・ハザード |
+| `view_too_large` | 422 | 範囲が大きすぎる（`hint: zoom_in`） |
+| `region_undetermined` | 503 | 行政区域の読み込みの失敗、候補の上限超過。推測で選ばない |
+| `busy` | 503 | 受付件数の上限、予約待ち、期限切れ（`Retry-After: 2`） |
+| `read_failed` | 500 | 上記以外の内部の失敗 |
+| `method_not_allowed` | 405 | GET以外 |
+
+### 3.4 制限・セキュリティ
+
+- 受付枠（4件）と期限（3秒）は `/features` と共通。ハザードの区域索引は読まない。
+- `no-store`。クエリと範囲をログに出さず、パス・例外・ファイル名・SHA-256を応答に出さない（第5章と同じ）。
+- このAPIは公開を許可するものではない。`publish_state` は事実の表示で、現在は `local_verification_only` だけ。
+- UIサーバは、このパスだけを既存の固定の接続先へ中継する。
+
+### 3.5 UIとの連携
+
+- 一覧を受けてから、使えて表示ONのデータセットを `/features` で1件ずつ取得する。一覧の要求も含めて同時に2件まで。不要になった待機中の要求は送らずに取り消す。
+- 一覧と `/features` が食い違うときは、後から得た `/features` の事実を表示し、一覧を1回だけ取り直す。
+- 一覧の失敗時に、固定の一覧へ戻さない。失敗と再試行を示す。
+- ON/OFFはUIだけが持つ。詳細は[設計の第8章](../architecture/map-dataset-discovery-design-v0.1.md)。
+
+### 3.6 互換性
+
+- 新しいパスの追加だけで、`/features` の引数・応答・エラーは変えない。一覧を使わず `/features` だけを呼ぶ使い方も残る。
+- 旧案（`status`、`not_prepared`、`available`）は実装されていないので、移行は要らない。
+- 利用側は、未知の項目を無視し、未知の `usability.state` は使えないもの、未知の `reason` は理由不明の利用不可として扱う。`publish_state` の値は将来増える。
 
 ## 4. 出力制限
 

@@ -289,10 +289,126 @@ def test_a_broken_index_is_unavailable_and_the_other_still_answers(served) -> No
     api = served(log=logs.append).map_api
     assert ask(api, ALL, "src-b")[1]["error"]["code"] == "dataset_unavailable"
     assert ask(api, ALL)[0] == 200 and any("src-b: unavailable" in m for m in logs)
-    refs["indexes"] = [bad]
+    _, doc = listed(api, ALL)
+    assert [(i["dataset"]["dataset_id"], i["usability"]) for i in doc["datasets"]] == [
+        ("src-a", {"state": "usable"}), ("src-b", {"state": "unavailable", "reason": "index_check_failed"})]
+    refs["indexes"] = [bad]                                 # now neither is usable: served all the same, and told
     served.refs.write_text(json.dumps(refs))
-    with pytest.raises(ValueError, match="no usable data set"):
-        served()
+    logs.clear()
+    api = served(log=logs.append).map_api
+    status, doc = listed(api, ALL)
+    assert status == 200 and [i["usability"] for i in doc["datasets"]] == [
+        {"state": "unavailable", "reason": "index_not_registered"}, {"state": "unavailable", "reason": "index_check_failed"}]
+    assert all("generation" not in i["dataset"] and "classification" not in i["dataset"] for i in doc["datasets"])
+    assert doc["region"]["prefectures"][0]["registration"] == "registered"             # not "nothing registered"
+    assert "sha256" not in json.dumps(doc) and ".sqlite" not in json.dumps(doc) and any("no data set is usable" in m for m in logs)
+    assert {ask(api, ALL, d)[1]["error"]["code"] for d in ("src-a", "src-b")} == {"dataset_unavailable"}
+    served.refs.unlink()                                    # even the reference file is gone
+    _, doc = listed(served().map_api, ALL)
+    assert [i["usability"]["reason"] for i in doc["datasets"]] == ["index_check_failed"] * 2
+
+
+# --- the list of data sets (Phase MAP-1D) --------------------------------------------------------------------------
+def listed(api, bbox, hazard="flood"):
+    r = api.handle("GET", map_api.DATASETS_PATH, f"hazard={hazard}&bbox={','.join(map(str, bbox))}")
+    return r.status, r.json()
+
+
+def test_the_list_keeps_registered_usable_and_covered_apart(served) -> None:
+    api = served().map_api
+    r = api.handle("GET", map_api.DATASETS_PATH, "hazard=flood&bbox=139.001,35.001,139.009,35.009")
+    doc = r.json()
+    assert r.status == 200 and r.headers["Cache-Control"] == "no-store" and "status" not in doc and "features" not in doc
+    assert [i["dataset"]["dataset_id"] for i in doc["datasets"]] == ["src-a", "src-b"]                # both, as registered
+    for i in doc["datasets"]:
+        assert i["dataset"] == ask(api, ALL, i["dataset"]["dataset_id"])[1]["dataset"]                # the same object
+        assert i["usability"] == {"state": "usable"} and i["dataset"]["publish_state"] == "local_verification_only"
+        assert i["coverage"] == {"view": "inside", "service_prefectures": ["13"],
+                                 "index_scope": i["coverage"]["index_scope"], "assessed_extent": "unknown"}
+    assert doc["region"] == {"admin_coverage": "partial", "unidentified_area": False, "prefectures": [
+        {"prefecture_code": "13", "prefecture_name": "テスト都", "registration": "registered"}]}
+    _, doc = listed(api, (139.005, 35.001, 139.015, 35.002))                                          # over the border
+    assert [p["registration"] for p in doc["region"]["prefectures"]] == ["registered", "none_registered"]
+    assert [i["coverage"]["view"] for i in doc["datasets"]] == ["partial", "partial"]
+    _, doc = listed(api, (139.015, 35.001, 139.016, 35.002))                                          # only the other one
+    assert doc["datasets"] == [] and [p["prefecture_code"] for p in doc["region"]["prefectures"]] == ["14"]
+    assert doc["region"]["unidentified_area"] is False
+    _, doc = listed(api, (139.005, 34.999, 139.006, 35.002))                                          # over the outer edge
+    assert doc["region"]["unidentified_area"] is True and len(doc["datasets"]) == 2
+    _, doc = listed(api, (135.0, 34.0, 135.001, 34.001))                                              # nowhere known
+    assert (doc["datasets"], doc["region"]["prefectures"], doc["region"]["unidentified_area"]) == ([], [], True)
+    status, doc = listed(api, ALL, "tsunami")                                                         # known, none registered
+    assert (status, doc["datasets"], doc["region"]["prefectures"][0]["registration"]) == (200, [], "none_registered")
+
+
+def test_the_list_takes_any_hazard_and_several_prefectures(served) -> None:
+    """Only the registration grows: two more data sets, one of another hazard, one of two prefectures."""
+    server = served()
+    flood = list(server.map_api._datasets.values())
+    wide = replace(flood[0], dataset_id="src-wide", prefectures=("13", "14"), public={**flood[0].public, "dataset_id": "src-wide"})
+    wave = replace(flood[0], dataset_id="src-wave", prefectures=("14",), public={**flood[0].public, "dataset_id": "src-wave", "hazard": "tsunami"})
+    api = MapApi(server.common_base, [*flood, wide, wave])
+    border = (139.005, 35.001, 139.015, 35.002)
+    views = lambda h, b=border: [(i["dataset"]["dataset_id"], i["coverage"]["view"]) for i in listed(api, b, h)[1]["datasets"]]   # noqa: E731
+    assert views("flood") == [("src-a", "partial"), ("src-b", "partial"), ("src-wide", "inside")]
+    assert views("tsunami") == [("src-wave", "partial")]
+    assert views("flood", (139.015, 35.001, 139.016, 35.002)) == [("src-wide", "inside")]
+    with pytest.raises(ValueError, match="same id"):
+        MapApi(server.common_base, [*flood, flood[0]])
+
+
+def test_one_reading_of_the_region_says_what_cover_says(served) -> None:
+    from hererisk.map import cover
+    resolver = served().common_base.resolver
+    xs = [138.998, 139.0, 139.004, 139.00999, 139.01, 139.0101, 139.02, 139.03, 139.031]
+    ys = [34.998, 35.0, 35.005, 35.01, 35.0101]
+    states = set()
+    for box in [(a, c, b, d) for a in xs for b in xs if a < b for c in ys for d in ys if c < d]:
+        found = cover.region(resolver, box, time.monotonic() + 5)
+        for mine in (("13",), ("14",), ("13", "14"), ("47",)):
+            want = cover.cover(resolver, box, mine)
+            assert cover.relation(found, mine) == want.state, (box, mine)
+            states.add(want.state)
+    assert states == {"inside", "partial", "outside"}
+
+
+@pytest.mark.parametrize("query", [
+    "", "hazard=flood", "bbox=139,35,139.01,35.01", "hazard=flood&hazard=tsunami&bbox=139,35,139.01,35.01",
+    "hazard=flood,tsunami&bbox=139,35,139.01,35.01", "hazard=fire&bbox=139,35,139.01,35.01", "hazard=&bbox=139,35,139.01,35.01",
+    "hazard=flood&bbox=139,35,139.01,35.01&zoom=14", "hazard=flood&bbox=139.01,35,139,35.01", "hazard=flood&bbox=139,35,139.01",
+    "hazard=flood&bbox=139,35,inf,35.01", "hazard=flood&bbox=139,35,139.01,35.01" + "0" * 300])
+def test_bad_list_queries_are_refused(query) -> None:
+    r = MapApi(None, []).handle("GET", map_api.DATASETS_PATH, query)
+    assert (r.status, r.json()["error"]["code"], r.json()["schema_version"]) == (422, "invalid_input", "map-datasets-v0.1")
+
+
+def test_a_region_that_cannot_be_decided_is_an_error_not_an_empty_list(served, monkeypatch) -> None:
+    from hererisk.location.resolver import ResolverBusy, ResolverFailed
+    from hererisk.map import cover
+    server = served()
+    api = server.map_api
+    with monkeypatch.context() as m:
+        m.setattr(cover, "MAX_AREAS", 0)
+        assert [listed(api, ALL)[0], listed(api, ALL)[1]["error"]["code"]] == [503, "region_undetermined"]
+    late = MapApi(server.common_base, api._datasets.values(), MapLimits(deadline_s=-1))
+    assert listed(late, ALL)[1]["error"]["code"] == "busy"
+    for exc, want in ((ResolverBusy(), (503, "busy")), (ResolverFailed("read_failed"), (503, "region_undetermined")),
+                      (RuntimeError("/secret"), (500, "read_failed"))):
+        with monkeypatch.context() as m:
+            m.setattr(cover, "region", lambda *a, e=exc: (_ for _ in ()).throw(e))
+            status, doc = listed(api, ALL)
+            assert (status, doc["error"]["code"]) == want and "datasets" not in doc and "secret" not in json.dumps(doc)
+    assert listed(api, (139.0, 35.0, 139.17, 35.01))[0] == 200                  # what zoom 14 allows, and not more
+    assert listed(api, (139.0, 35.0, 139.2, 35.01))[1]["error"] == {**listed(api, (139.0, 35.0, 139.2, 35.01))[1]["error"],
+                                                                     "code": "view_too_large", "hint": "zoom_in"}
+    r = api.handle("POST", map_api.DATASETS_PATH, "")
+    assert (r.status, r.json()["schema_version"]) == (405, "map-datasets-v0.1")
+
+
+def test_the_list_opens_no_hazard_index(served, monkeypatch) -> None:
+    server = served()
+    monkeypatch.setattr(server.common_base, "loader", None)
+    assert listed(server.map_api, ALL)[0] == 200
 
 
 def test_http_concurrency_is_bounded_and_answers_are_equal(served, monkeypatch) -> None:

@@ -10,8 +10,9 @@
 * at most ``MAX_IN_FLIGHT`` requests are handled and sent at once (each may hold one response of up to 4 MiB);
   more wait ``IN_FLIGHT_WAIT_S`` and then get ``busy``
 * no request line, path, query or position is logged; only GET; no CORS header
-* a data set whose index does not pass its checks is reported on stderr and answers ``dataset_unavailable``; no
-  usable data set at all, or a wrong registration / admin index / setting, stops the start (exit 3)
+* a data set whose index does not pass its checks is reported on stderr, listed as ``unavailable`` and answers
+  ``dataset_unavailable``, also when no data set is usable (the list can tell so). No registered data set, or a
+  wrong registration / admin index / setting, stops the start (exit 3)
 """
 
 from __future__ import annotations
@@ -61,10 +62,10 @@ def make_handler(api: MapApi, slots: threading.BoundedSemaphore):
                 self.wfile.write(response.body)
 
         def _dispatch(self) -> None:
+            parts = urlsplit(self.path)
             if not slots.acquire(timeout=IN_FLIGHT_WAIT_S):
-                return self._send(error("busy"))
+                return self._send(error("busy", parts.path))
             try:
-                parts = urlsplit(self.path)
                 self._send(api.handle(self.command, parts.path, parts.query))
             finally:
                 slots.release()
@@ -95,8 +96,10 @@ def build_server(host: str, port: int, *, regions: Path, admin_index: Path, floo
         found = datasets.flood(base, regions, flood_index_refs)
         for d in found:
             log(f"dataset {d.dataset_id}: " + (f"unavailable ({d.unavailable})" if d.ref is None else "ready"))
+        if not found:
+            raise ValueError("no registered data set")
         if not any(d.ref for d in found):
-            raise ValueError("no usable data set")
+            log("no data set is usable: every one is listed as unavailable")
         api = MapApi(base, found, limits)
         server = MapServer((host, port), make_handler(api, threading.BoundedSemaphore(MAX_IN_FLIGHT)))
     except BaseException:

@@ -283,12 +283,16 @@ def test_the_map_relay_is_fixed_optional_and_passes_geojson_and_errors_on(api, f
             assert "connect-src 'self'" in h["content-security-policy"] and h["cache-control"] == "no-store"
         assert set(_Fake.seen) == {f"/api/v1/map/features?{q}"}
         n = len(_Fake.seen)
-        for path in ("/api/v1/map/datasets", "/api/v1/map/", "/api/v1/map/features/x", "/api/v1/map/../location"):
+        lq = "hazard=flood&bbox=139.76,35.67,139.77,35.68"
+        assert _get(port, f"/api/v1/map/datasets?{lq}")[0] == 503 and _Fake.seen[-1] == f"/api/v1/map/datasets?{lq}"
+        n = len(_Fake.seen)
+        for path in ("/api/v1/map/datasets/", "/api/v1/map/", "/api/v1/map/features/x", "/api/v1/map/../location"):
             assert _get(port, path)[0] == 404
-        assert _get(port, f"/api/v1/map/features?{q}", "POST")[0] == 405
+        assert _get(port, f"/api/v1/map/features?{q}", "POST")[0] == 405 == _get(port, f"/api/v1/map/datasets?{lq}", "POST")[0]
         assert _get(port, "/api/v1/location?lat=35&lon=139")[0] == 200 and len(_Fake.seen) == n   # not mixed up
-        s, _, b = _get(without.server_address[1], f"/api/v1/map/features?{q}")
-        assert s == 404 and json.loads(b)["error"]["code"] == "ui_map_not_configured"
+        for path in (f"features?{q}", f"datasets?{lq}"):
+            s, _, b = _get(without.server_address[1], f"/api/v1/map/{path}")
+            assert s == 404 and json.loads(b)["error"]["code"] == "ui_map_not_configured"
     finally:
         for x in (with_map, without):
             x.shutdown(), x.server_close()

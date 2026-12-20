@@ -13,7 +13,7 @@
   An unreachable / timed-out upstream -> 502 / 504 with this server's own small JSON
   (``{"error": {"code": "ui_upstream_unreachable" | "ui_upstream_timeout", ...}}``), never a guessed answer
 * second fixed relay, only with ``--map-api`` (Phase MAP-1C, local verification): ``GET`` / ``HEAD``
-  ``/api/v1/map/features`` to the one map display API (``http://127.0.0.1:<port>``, or ``http://map-api:<port>`` with
+  ``/api/v1/map/features`` and ``/api/v1/map/datasets`` (MAP-1D) to the one map display API (``http://127.0.0.1:<port>``, or ``http://map-api:<port>`` with
   ``--container``), under the same rules. Without ``--map-api``: 404 ``ui_map_not_configured``
 * loopback bind only, unless ``--container`` (then the host exposure is the compose port mapping,
   127.0.0.1 only). Local verification only: not a public deployment
@@ -43,7 +43,7 @@ from typing import Sequence
 from urllib.parse import urlsplit
 
 API_PATH = "/api/v1/location"
-MAP_PATH = "/api/v1/map/features"
+MAP_PATHS = ("/api/v1/map/features", "/api/v1/map/datasets")     # exactly these, to the one map display API
 MAX_QUERY_CHARS = 256                     # the Location API's own limit (api.MAX_QUERY_CHARS)
 UPSTREAM_TIMEOUT_S = 10.0                 # the API answers within its orchestrator deadline (2 s) + margin
 MAX_BODY_BYTES = 4 << 20
@@ -128,13 +128,13 @@ def make_handler(upstream: str, map_upstream: str | None = None):
                     return self._own_error(405, "ui_method_not_allowed", "このメソッドは利用できません。",
                                            {"Allow": "GET, HEAD"})
                 return self._relay(f"{upstream}{API_PATH}", parts.query, "Location API", ("application/json",))
-            if parts.path == MAP_PATH:
+            if parts.path in MAP_PATHS:
                 if self.command not in ("GET", "HEAD"):
                     return self._own_error(405, "ui_method_not_allowed", "このメソッドは利用できません。",
                                            {"Allow": "GET, HEAD"})
                 if map_upstream is None:
                     return self._own_error(404, "ui_map_not_configured", "区域表示APIは接続されていません。")
-                return self._relay(f"{map_upstream}{MAP_PATH}", parts.query, "区域表示API",
+                return self._relay(f"{map_upstream}{parts.path}", parts.query, "区域表示API",
                                    ("application/json", "application/geo+json"))
             if parts.path in STATIC and not parts.query:
                 if self.command not in ("GET", "HEAD"):
