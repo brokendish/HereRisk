@@ -38,7 +38,7 @@ test("the words keep 'none', 'unknown', 'not prepared' and 'failed' apart", () =
   assert.match(text("empty", doc({ counts: none })), /該当する区域はありません。安全を意味するものではありません/);
   assert.match(text("not_prepared", doc()), /未整備です（対象地域は東京都）。区域がないという意味ではありません/);
   const u = text("unknown", doc({ counts: { features: 3, areas: 0, pending: 3, pending_without_outline: 1 }, coverage: { view: "partial", service_prefectures: ["13", "47"] } }));
-  for (const w of ["ないとは言えません", "判定保留2件は", "表示できない判定保留が1件", "対象地域（東京都・沖縄県）の外が含まれます"]) assert.ok(u.includes(w), u);
+  for (const w of ["ないとは言えません", "判定保留2件は", "表示できない判定保留が1件", "対象地域（東京都・沖縄県）の外（海を含む）が含まれます"]) assert.ok(u.includes(w), u);
   assert.equal(text("too_wide").startsWith("表示範囲が広すぎます。地図を拡大してください。"), true);
   for (const k of ["too_wide", "busy", "failed"]) assert.ok(text(k).includes("区域は表示していません"));
   assert.equal(Z.describe({ loading: false, result: { kind: "failed" } }).retry, true);
@@ -48,10 +48,33 @@ test("the words keep 'none', 'unknown', 'not prepared' and 'failed' apart", () =
 test("classes follow the source; an unknown one is not put into another class", () => {
   const f = (v) => ({ properties: { source_attributes: { A31a_205: v } } });
   const d = { classification: CLASSES };
-  assert.deepEqual([1, "2", 7, null, undefined].map((v) => Z.classIndex(d, f(v))), [0, 1, 2, 2, 2]);
+  assert.deepEqual([1, "2", 7, null, undefined].map((v) => Z.classifier(d).indexOf(f(v))), [0, 1, 2, 2, 2]);
   assert.deepEqual(Z.classesOf(d).map((c) => c.label), ["一", "二", "区分を確認できない区域"]);
   assert.equal(new Set(Z.classesOf({ classification: { ...CLASSES, scheme_id: "other" } }).map((c) => c.fill)).size, 1);    // no colour guessed
   assert.equal(Z.classesOf({}).length, 1);
+});
+
+test("tsunami: the source's own wording by the very same text, colours only from the checked order (MAP-1E-C)", () => {
+  const f = (v) => ({ properties: { source_attributes: { A40_003: v } } });
+  const of = (labels) => ({ classification: { attribute: "A40_003", scheme_id: "ksj-a40-source-wording", labels } });
+  const words = ["～0.3m未満", "0.3m以上 ～ 0.5m未満", "0.5m以上 ～ 1m未満", "1m以上 ～ 3m未満", "3m以上 ～ 5m未満", "5m以上 ～ 10m未満", "10m以上 ～ 20m未満", "20m以上"];
+  const d = of(words.map((label, i) => ({ label, display_order: i + 1 })));
+  assert.deepEqual(Z.classesOf(d).map((c) => c.label), [...words, "区分を確認できない区域"]);
+  assert.deepEqual(Z.classesOf(d).map((c) => c.fill), ["#DCE3F8", "#BFCBF0", "#9FB0E6", "#7E93DA", "#6077CB", "#465DB6", "#31459A", "#1F2D72", "#B9BBBE"]);
+  // another wave dash, another space, a number, nothing: not put into the class that looks alike
+  assert.deepEqual([words[1], "0.3m以上 〜 0.5m未満", "0.3m以上～0.5m未満", 3, null, undefined].map((v) => Z.classifier(d).indexOf(f(v))), [1, 8, 8, 8, 8, 8]);
+  const unknown = Z.classesOf(of([{ label: "5m以上", display_order: null }, { label: "１ｍ", display_order: null }]));
+  assert.deepEqual(unknown.slice(0, 2).map((c) => [c.code, c.label, c.fill]), [["5m以上", "5m以上（表示順を確認していない区分）", "#B9BBBE"], ["１ｍ", "１ｍ（表示順を確認していない区分）", "#B9BBBE"]]);
+  assert.equal(new Set(Z.classesOf(of(Array.from({ length: 12 }, (_, i) => ({ label: `区分${i}`, display_order: i + 1 })))).map((c) => c.fill)).size, 13);
+});
+
+test("tsunami: no zone here is told in the server's words, the check of HereRisk as such", () => {
+  const none = { features: 0, areas: 0, pending: 0, pending_without_outline: 0 };
+  const dataset = { empty_notice: "区域は、この範囲にありません。影響がないことを意味しません。", holdings_note: { checked_on: "2026-12-20", text: "登録は島の周辺です。" } };
+  const lines = (d, kind = "empty") => Z.describe({ loading: false, result: { kind, data: doc({ counts: none, dataset: d }) } }).lines;
+  assert.deepEqual(lines(dataset), [dataset.empty_notice, "収録状況（HereRiskによる登録データの確認、2026-12-20）：登録は島の周辺です。"]);
+  assert.deepEqual(lines({ empty_notice: dataset.empty_notice }), [dataset.empty_notice]);
+  for (const kind of ["unknown", "not_prepared"]) assert.ok(!lines(dataset, kind).join("").includes("島の周辺"));
 });
 
 // ---- the list and the queue (Phase MAP-1D)
@@ -205,4 +228,33 @@ test("a list older than the zones is asked again once, not for ever", async () =
   await y.asked[0].answer({ error: { code: "dataset_unavailable" } }, 503);
   y.loader.update(VIEW, y.on);                                          // listed as usable, but the server says no: believed
   assert.deepEqual([y.asked.length, y.lists.length, Z.describe(y.entry("aaa")).kind], [1, 1, "unavailable"]);
+});
+
+test("two hazards: one queue of two, separate lists and failures (MAP-1E-C)", async () => {
+  const open = [], gate = Z.createGate(Z.MAX_AT_ONCE);
+  const fetcher = (u, { signal }) => new Promise((resolve, reject) => {
+    signal.addEventListener("abort", () => reject(new Error("aborted")));
+    open.push({ u, signal, answer: (d, status = 200) => { resolve({ status, json: async () => d }); return tick(); } });
+  });
+  const flood = Z.createLoader("flood", fetcher, () => {}, () => {}, gate), tsunami = Z.createLoader("tsunami", fetcher, () => {}, () => {}, gate);
+  const on = () => true, list = (hazard, ids) => listDoc(ids.map((i) => item(i, {}, { hazard })), { hazard });
+  flood.update(VIEW, on); tsunami.update(VIEW, on);
+  assert.deepEqual(open.map((a) => a.u.match(/hazard=(\w+)/)[1]), ["flood", "tsunami"]);
+  await open[0].answer(list("flood", ["aaa", "bbb"]));
+  assert.deepEqual([open.length, gate.counts()], [3, { running: 2, waiting: 1 }]);           // aaa; bbb waits behind the tsunami list
+  await open[1].answer({ error: { code: "read_failed" } }, 500);
+  assert.equal(Z.describeList(tsunami.list, tsunami.entries).lines[0], "データの一覧を取得できませんでした。区域は表示していません。");
+  await open[2].answer(doc()); await open[3].answer(doc());
+  assert.deepEqual(flood.entries.map((e) => e.result.kind), ["available", "available"]);       // flood is not touched by it
+  tsunami.update(VIEW, on); await open[4].answer(list("tsunami", ["ttt"]));
+  flood.update(moved(0.01), on); tsunami.update(moved(0.01), on);                              // ttt is given up, both lists asked
+  assert.ok(open[5].signal.aborted); await tick();
+  assert.deepEqual([open.length, gate.counts()], [8, { running: 2, waiting: 0 }]);
+  await open[6].answer(list("flood", ["aaa", "bbb"])); await open[7].answer(list("tsunami", ["ttt"]));
+  assert.deepEqual([open.length, gate.counts()], [10, { running: 2, waiting: 1 }]);            // ttt waits
+  tsunami.update(null, on);                                                                    // tsunami off: never sent
+  await open[8].answer(doc()); await open[9].answer({ error: { code: "busy" } }, 503);
+  assert.deepEqual([open.length, gate.counts()], [10, { running: 0, waiting: 0 }]);
+  assert.deepEqual(flood.entries.map((e) => e.result.kind), ["available", "busy"]);
+  assert.ok(!tsunami.entries[0].loading);
 });

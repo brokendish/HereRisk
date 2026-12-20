@@ -152,7 +152,7 @@ async function pressKey(s, key, code, vk) {
 }
 
 // a fake map display API (Phase MAP-1C): the answer follows mapApi.mode; every feature is built from the asked box
-const mapApi = { lists: [], list: null, now: 0, most: 0, mode: "available", seen: [], delays: [] };
+const mapApi = { lists: [], list: null, tsunami: null, tsunamiLists: [], tsunamiSeen: [], tsunamiMode: "available", now: 0, most: 0, mode: "available", seen: [], delays: [] };
 const MAP_ERRORS = { limit_exceeded: 422, busy: 503, read_failed: 500 };
 function mapAnswer(url) {
   const q = new URL(url, "http://x").searchParams, id = q.get("dataset"), zoom = Number(q.get("zoom")), bbox = q.get("bbox").split(",").map(Number);
@@ -181,18 +181,39 @@ function listAnswer(l) {
       usability: l.down.includes(id) ? { state: "unavailable", reason: "index_check_failed" } : { state: "usable" }, coverage: { view: "inside", service_prefectures: ["13"] } })),
     notice: "登録の一覧です", data_use_notice: "利用条件は確認中" };
 }
+// tsunami (Phase MAP-1E-C): one source with the wording of A40_003, on the same places as the flood zones (synthetic)
+const TSUNAMI_ID = "local-a40-2023-13", WORDS = ["～0.3m未満", "3m以上 ～ 5m未満", "20m以上"];
+const TSUNAMI = { dataset_id: TSUNAMI_ID, hazard: "tsunami", organization: "東京都", title: "津波浸水想定（試験）", attribution: { text: "津波の試験の出典" }, source_caution: "想定よりも大きい場合があります。",
+  empty_notice: "登録されている津波の区域は、この範囲にありません。影響がないことを意味しません。", holdings_note: { basis: "hererisk_check_of_registered_data", checked_on: "2026-12-20", text: "島しょ部の周辺にあります。" },
+  classification: { attribute: "A40_003", scheme_id: "ksj-a40-source-wording", scheme_version: "t", labels: [...WORDS.map((label, i) => ({ label, display_order: i + 1 })), { label: "原典の別の表記", display_order: null }] } };
+const TSUNAMI_NONE = { ids: [], down: [] }, TSUNAMI_ON = { ids: [TSUNAMI_ID], down: [] };
+function tsunamiList(l) {
+  const x = listAnswer({ ...l, ids: [] });
+  return { ...x, hazard: "tsunami", datasets: l.ids.map(() => ({ dataset: TSUNAMI, usability: l.down.length ? { state: "unavailable", reason: "index_check_failed" } : { state: "usable" }, coverage: { view: "inside", service_prefectures: ["13"] } })) };
+}
+function tsunamiAnswer(url) {
+  const keep = mapApi.mode; mapApi.mode = mapApi.tsunamiMode;
+  const x = mapAnswer(url); mapApi.mode = keep;
+  const wording = [WORDS[1], "原典の別の表記", "一覧にない表記"];
+  (x.features || []).forEach((f, i) => { f.properties.source_attributes = { A40_003: wording[i] || WORDS[0] }; });
+  // the second zone clockwise and the first with a hole: the hatching must fill both and leave the hole
+  if (x.features && x.counts.areas) { const [a, b] = x.features, r = a.geometry.coordinates[0], at = (u, v) => [r[0][0] + (r[2][0] - r[0][0]) * u, r[0][1] + (r[2][1] - r[0][1]) * v];
+    b.geometry.coordinates[0].reverse(); a.geometry.coordinates.push([at(0.1, 0.1), at(0.3, 0.1), at(0.3, 0.3), at(0.1, 0.3), at(0.1, 0.1)]); }
+  return { ...x, dataset: TSUNAMI };
+}
 const mapServer = createServer((req, res) => {
-  if (req.url.startsWith("/api/v1/map/datasets?")) {
-    mapApi.lists.push(req.url);
-    const l = mapApi.list, code = typeof l === "string" ? l : null;
-    res.writeHead(code ? 503 : 200, { "Content-Type": "application/json" });
-    return res.end(JSON.stringify(code ? { schema_version: "map-datasets-v0.1", error: { code } } : listAnswer(l)));
-  }
-  mapApi.seen.push(req.url);
   mapApi.now += 1; mapApi.most = Math.max(mapApi.most, mapApi.now);
   res.on("close", () => { mapApi.now -= 1; });
-  const m = mapApi.mode, bad = MAP_ERRORS[m];
-  const body = m === "broken" ? "{" : JSON.stringify(bad ? { schema_version: "map-features-v0.1", error: { code: m } } : mapAnswer(req.url));
+  const wave = req.url.includes("hazard=tsunami") || req.url.includes(TSUNAMI_ID);
+  if (req.url.startsWith("/api/v1/map/datasets?")) {
+    mapApi[wave ? "tsunamiLists" : "lists"].push(req.url);
+    const l = wave ? mapApi.tsunami : mapApi.list, code = typeof l === "string" ? l : null;
+    res.writeHead(code ? 503 : 200, { "Content-Type": "application/json" });
+    return res.end(JSON.stringify(code ? { schema_version: "map-datasets-v0.1", error: { code } } : wave ? tsunamiList(l) : listAnswer(l)));
+  }
+  mapApi[wave ? "tsunamiSeen" : "seen"].push(req.url);
+  const m = wave ? mapApi.tsunamiMode : mapApi.mode, bad = MAP_ERRORS[m];
+  const body = m === "broken" ? "{" : JSON.stringify(bad ? { schema_version: "map-features-v0.1", error: { code: m } } : (wave ? tsunamiAnswer : mapAnswer)(req.url));
   setTimeout(() => { res.writeHead(bad || 200, { "Content-Type": bad ? "application/json" : "application/geo+json" }); res.end(body); }, mapApi.delays.shift() || 0);
 });
 
@@ -819,7 +840,7 @@ async function main() {
     A("around: five sources drawn apart, the order of the panes fixed, marked as synthetic", (await js("['storm_surge','tsunami','flood','landslide'].map(h=>{const p=document.querySelector('.leaflet-u3-'+h+'-pane');return getComputedStyle(p).zIndex+':'+p.querySelectorAll('path').length}).join()")) ===
       "410:1,420:1,430:2,440:2" && (await shown("around-badge")) && (await shown("around-layers")) && !(await shown("around-none")));
     A("around: the patterns and broken lines", (await js("['tsunami','storm_surge','flood'].flatMap(h=>[...document.querySelectorAll('.leaflet-u3-'+h+'-pane path')]).map(p=>p.getAttribute('fill')+'/'+p.getAttribute('stroke-dasharray')).join()")) ===
-      "url(#u3-pt-tsunami)/null,url(#u3-pt-surge)/2 3,rgba(79,169,214,0.30)/null,rgba(79,169,214,0.22)/7 4" && (await js("document.querySelectorAll('#around-map pattern').length")) === 2);
+      "url(#u3-pt-tsunami)/null,url(#u3-pt-surge)/2 3,rgba(79,169,214,0.30)/null,rgba(79,169,214,0.22)/7 4" && (await js("document.querySelectorAll('#around-map pattern').length")) === 3);      // the third one: official tsunami zones only
     await click("around-legend-btn");
     A("around: the legend, one row per source", (await shown("around-legend")) && (await js("document.querySelectorAll('#around-legend .u3-lg svg rect').length")) === 5);
     await shot(s, `71-ui3c-map-open-${w}.png`, w);
@@ -986,7 +1007,7 @@ async function main() {
     const js = (e) => evaluate(s, e), click = (id) => js(`document.getElementById('${id}').click()`);
     const shown = (id) => js(`document.getElementById('${id}').getClientRects().length>0`);
     const st = () => js("(()=>{const x=window.HereRiskMap.around.state();return {...x,center:x.center&&[x.center.lat,x.center.lng]}})()");
-    const idle = async () => { await sleep(700); for (let i = 0; i < 200; i++) { const x = await st(); if (x.loaded && !x.list.loading && x.list.kind && x.zones.every((z) => !z.loading && z.kind)) return x; await sleep(25); } return st(); };
+    const idle = async () => { await sleep(700); for (let i = 0; i < 200; i++) { const x = await st(); if (x.loaded && Object.values(x.lists).every((l) => !l.on || (!l.loading && l.kind)) && x.zones.every((z) => !z.loading && z.kind)) return x; await sleep(25); } return st(); };
     const rows = () => js("[...document.querySelectorAll('.u3-zn')].map(e=>e.dataset.kind+'|'+e.innerText).join('\\n')");
     const paths = () => js("['zones','pending'].map(p=>document.querySelectorAll('.leaflet-u3-flood-'+p+'-pane path').length).join()");
     const calls = () => js("performance.getEntriesByType('resource').filter(e=>e.name.includes('/api/v1/location')).length");
@@ -996,7 +1017,7 @@ async function main() {
       for(let i=0;i<${n};i++){const from=c();document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowRight',code:'ArrowRight',keyCode:39,shiftKey:true,bubbles:true}));
         let last=from;for(let k=0;k<600;k++){await frame();const now=c();if(now!==from&&now===last)break;last=now}}
       return [...document.querySelectorAll('.u3-zn')].map(e=>e.dataset.kind+'|'+e.innerText).join(' ')})()`);
-    tiles.mode = "ok"; mapApi.mode = "available"; mapApi.seen = []; mapApi.lists = []; mapApi.list = LIST_DEFAULT; mapApi.delays = []; mapApi.most = 0;
+    tiles.mode = "ok"; mapApi.mode = "available"; mapApi.seen = []; mapApi.lists = []; mapApi.list = LIST_DEFAULT; mapApi.delays = []; mapApi.most = 0; mapApi.tsunami = TSUNAMI_NONE; mapApi.tsunamiMode = "available";
     s = await newPage(metrics);
     await open(s, P.ui5);
     await ask(s, "8", "139.767125");
@@ -1011,8 +1032,8 @@ async function main() {
       "#D3EBF7,#55A3D6,#B9BBBE,#D3EBF7,#55A3D6,#B9BBBE" && (await js("[...document.querySelectorAll('.leaflet-u3-flood-pending-pane path')].every(p=>p.getAttribute('fill')==='none')")), await paths());
     let t = await rows();
     A("told per source: areas, pending drawn, pending that cannot be drawn", (t.match(/区域を3件表示しています/g) || []).length === 2 && t.includes("判定保留1件は") && t.includes("地図に表示できない判定保留が1件") && t.includes("東京都管理河川") && t.includes("国土交通省 関東地方整備局") && mapApi.lists.length === 1, t);
-    A("no synthetic zone or badge; only the flood layer; the source and the notices", x.layers.length === 0 && !(await shown("around-badge")) && (await js("[...document.querySelectorAll('.u3-ly')].filter(b=>b.getClientRects().length).map(b=>b.dataset.hazard).join()")) === "flood" &&
-      (await js("document.getElementById('around-cite').innerText")).includes("試験の出典") && (await js("document.getElementById('around-none').innerText")) === "津波・高潮・土砂災害の区域の表示は準備中です。");
+    A("no synthetic zone or badge; only the flood and tsunami layers; the source and the notices", x.layers.length === 0 && !(await shown("around-badge")) && (await js("[...document.querySelectorAll('.u3-ly')].filter(b=>b.getClientRects().length).map(b=>b.dataset.hazard).join()")) === "flood,tsunami" &&
+      (await js("document.getElementById('around-cite').innerText")).includes("試験の出典") && (await js("document.getElementById('around-none').innerText")) === "高潮・土砂災害の区域の表示は準備中です。");
     await click("around-legend-btn");
     const legend = await js("document.getElementById('around-legend').innerText");
     A("the legend: the source's classes, lines, pending; not the synthetic text", ["浸水深 0.5～3.0m未満", "破線", "判定保留", "出典ごとに表示を切り替えて", "深さや正確さの順ではありません"].every((v) => legend.includes(v)) && !legend.includes("合成"), legend);
@@ -1055,10 +1076,10 @@ async function main() {
     await layer(); const offAll = await drawn(); await layer(); await idle();
     A("sources: the layer off hides all, on again brings back each as it was", offAll === "0,0/0" && (await boxes()) === "true,false" && (await drawn()) === "3,0/1", offAll);
     await flip(T);
-    A("sources: both off: nothing drawn, told that it is the display that is off", (await drawn()) === "0,0/0" && (await js("document.getElementById('around-off').innerText")).includes("洪水区域の表示をすべてOFFにしています") && !(await js("document.getElementById('around-zones').innerText")).includes("該当する区域はありません"));
+    A("sources: both off: nothing drawn, told that it is the display that is off", (await drawn()) === "0,0/0" && (await js("document.getElementById('around-off-flood').innerText")).includes("洪水区域の表示をすべてOFFにしています") && !(await js("document.getElementById('around-zones-flood').innerText")).includes("該当する区域はありません"));
     await shot(s, `83-map1c-both-off-${w}.png`, w);
     await flip(K); await idle();
-    A("sources: only the national rivers", (await drawn()) === "0,3/1" && (await boxes()) === "false,true" && !(await shown("around-off")));
+    A("sources: only the national rivers", (await drawn()) === "0,3/1" && (await boxes()) === "false,true" && !(await shown("around-off-flood")));
     await flip(T); await idle(); const m1 = mapApi.seen.length;
     for (const id of [T, K, T, K]) { await flip(id); await sleep(20); }
     await sleep(500);
@@ -1089,7 +1110,7 @@ async function main() {
       ["empty", "empty", "この範囲に該当する区域はありません。安全を意味するものではありません。", false, "0,0"],
       ["unknown", "unknown", "区域がないとは言えません", false, "0,2"],
       ["not_prepared", "not_prepared", "未整備です（対象地域は東京都）", false, "0,0"],
-      ["partial", "available", "対象地域（東京都）の外が含まれます", false, "6,2"],
+      ["partial", "available", "対象地域（東京都）の外（海を含む）が含まれます", false, "6,2"],
       ["limit_exceeded", "too_wide", "表示範囲が広すぎます。地図を拡大してください。", false, "0,0"],
       ["busy", "busy", "混み合っているため", true, "0,0"],
       ["broken", "failed", "区域を取得できませんでした", true, "0,0"],
@@ -1104,7 +1125,7 @@ async function main() {
     A("再試行 asks again and shows the zones", (await paths()) === "6,2");
 
     // the list of data sets (MAP-1D): more of them than requests at once, outside the view, not usable, not to be had
-    const head = () => js("(()=>{const e=document.getElementById('around-list');return e.hidden?'':e.dataset.kind+'|'+e.innerText})()");
+    const head = () => js("(()=>{const e=document.getElementById('around-list-flood');return e.hidden?'':e.dataset.kind+'|'+e.innerText})()");
     const visible = () => js("[...document.querySelectorAll('.u3-zn')].filter(e=>e.getClientRects().length).map(e=>e.dataset.dataset).join()");
     const MORE = ["local-a31a-2025-50", "local-x-1", "local-x-2"];
     mapApi.list = { ids: [...LIST_DEFAULT.ids, ...MORE], down: [] }; mapApi.most = 0; mapApi.delays = Array(5).fill(150); n = mapApi.seen.length;
@@ -1130,24 +1151,81 @@ async function main() {
     A("list: all of them not usable: told for all and for each, nothing asked or drawn", (await head()).includes("すべて現在利用できません") && (await head()).includes("区域がないという意味ではありません") && (await visible()) === [T, K].join() && mapApi.seen.length === n && (await paths()) === "0,0", await head());
     await shot(s, `85-map1d-none-usable-${w}.png`, w);
     mapApi.list = { ids: [], down: [], region: { prefectures: [{ prefecture_code: "14", prefecture_name: "神奈川県", registration: "none_registered" }] } }; await right(3); await idle();
-    A("list: nothing registered there", (await head()).includes("神奈川県の洪水の区域データは登録されていません") && (await visible()) === "" && (await paths()) === "0,0" && !(await shown("around-off")), await head());
+    A("list: nothing registered there", (await head()).includes("神奈川県の洪水の区域データは登録されていません") && (await visible()) === "" && (await paths()) === "0,0" && !(await shown("around-off-flood")), await head());
     for (const [code, kind, words] of [["region_undetermined", "region", "地域を判定できませんでした"], ["read_failed", "failed", "データの一覧を取得できませんでした"]]) {
       mapApi.list = code; n = mapApi.seen.length; await right(3); await idle();
-      A(`list: ${code}: told, no fixed list in its place`, (await head()).startsWith(kind) && (await head()).includes(words) && (await visible()) === "" && mapApi.seen.length === n && (await paths()) === "0,0" && (await shown("around-list-again")), await head());
+      A(`list: ${code}: told, no fixed list in its place`, (await head()).startsWith(kind) && (await head()).includes(words) && (await visible()) === "" && mapApi.seen.length === n && (await paths()) === "0,0" && (await shown("around-list-again-flood")), await head());
     }
     await shot(s, `86-map1d-list-failed-${w}.png`, w);
-    mapApi.list = LIST_DEFAULT; await click("around-list-again"); await idle();
+    mapApi.list = LIST_DEFAULT; await click("around-list-again-flood"); await idle();
     A("list: 再試行 brings the sources and the zones", (await visible()) === [T, K].join() && (await paths()) === "6,2" && (await boxes()).startsWith("true,"));
 
     n = mapApi.seen.length; let nl = mapApi.lists.length;
     await js("document.querySelector('.u3-ly[data-hazard=flood]').click()"); await right(); await right(); await sleep(600);
-    A("the layer off: nothing drawn or asked, told as off", (await paths()) === "0,0" && !(await shown("around-zones")) && (await js("document.getElementById('around-off').innerText")).includes("区域がないという意味でも、安全という意味でもありません") && mapApi.seen.length === n && mapApi.lists.length === nl);
+    A("the layer off: nothing drawn or asked, told as off", (await paths()) === "0,0" && !(await shown("around-zones-flood")) && (await js("document.getElementById('around-off-flood').innerText")).includes("区域がないという意味でも、安全という意味でもありません") && mapApi.seen.length === n && mapApi.lists.length === nl);
     await js("document.querySelector('.u3-ly[data-hazard=flood]').click()"); await idle();
     A("the layer on: asked for the present view", mapApi.seen.length === n + 2 && (await paths()) === "6,2");
     await js("document.querySelector('#around .leaflet-control-zoom-out').click()"); await sleep(500); await js("document.querySelector('#around .leaflet-control-zoom-out').click()"); await idle();
     n = mapApi.seen.length;
     await js("document.querySelector('#around .leaflet-control-zoom-out').click()"); x = await idle();
     A("zoom 13: not asked, told to zoom in, no old zone", x.zoom === 13 && mapApi.seen.length === n && (await rows()).includes("地図を拡大してください") && (await paths()) === "0,0");
+
+    // tsunami with flood (MAP-1E-C): the same places in both, so every pair of classes overlaps somewhere
+    const W = TSUNAMI_ID, wave = () => js("document.querySelector('.u3-ly[data-hazard=tsunami]').click()");
+    const count = () => js("['flood-zones','tsunami-zones','tsunami-hatch','flood-pending','tsunami-pending'].map(p=>document.querySelectorAll('.leaflet-u3-'+p+'-pane path').length).join()");
+    const part1 = (h) => js(`document.querySelector('.u3-hzg[data-hazard=${h}]').innerText`);
+    mapApi.tsunami = TSUNAMI_ON; mapApi.mode = "available";
+    await js("document.querySelector('#around .leaflet-control-zoom-in').click()"); await sleep(500); await js("document.querySelector('#around .leaflet-control-zoom-in').click()"); await sleep(500);
+    await js("document.querySelector('#around .leaflet-control-zoom-in').click()"); await idle(); mapApi.most = 0; mapApi.delays = Array(3).fill(250); await right(3); await idle();
+    A("tsunami: listed by the server, drawn under the flood zones, one path of hatching above both", (await count()) === "6,3,1,2,1" && (await part1("tsunami")).includes("東京都\n津波浸水想定（試験）") && mapApi.most === 2 &&
+      (await js("[...document.querySelector('.leaflet-u3-official-pane').children].map(p=>p.className.match(/u3-(\\w+)-zones/)[1]).join()")) === "tsunami,flood" &&
+      (await js("['official','tsunami-hatch','flood-pending','tsunami-pending'].map(p=>getComputedStyle(document.querySelector('.leaflet-u3-'+p+'-pane')).zIndex).join()")) === "431,432,435,435", `${await count()} at most ${mapApi.most}`);
+    const tints = await js("[...document.querySelectorAll('.leaflet-u3-tsunami-zones-pane path')].map(p=>p.getAttribute('fill')).join()");
+    A("tsunami: colours by the order, grey for a wording without one and for one not listed", tints === "#6F85D3,#B9BBBE,#B9BBBE", tints);
+    A("tsunami: the caution of the source, pending told", ((t) => t.includes("原典の注意書き：想定よりも大きい場合があります。") && t.includes("判定保留1件は") && t.includes("表示できない判定保留が1件"))(await part1("tsunami")), await part1("tsunami"));
+    A("overlap: the hatching covers the zones of both turns, not the hole; not the places without a zone", (await js(`(()=>{const p=document.querySelector('.leaflet-u3-tsunami-hatch-pane path'),b=p.getBBox(),svg=p.ownerSVGElement;
+      // the box of the path: x from 0.1 to 0.8 of the answer, y likewise (north is up)
+      const at=(u,v)=>{const q=svg.createSVGPoint();q.x=b.x+b.width*(u-0.1)/0.7;q.y=b.y+b.height*(0.8-v)/0.7;return p.isPointInFill(q)};
+      return [getComputedStyle(p).fillRule,p.getAttribute('fill'),at(0.5,0.3),at(0.7,0.7),at(0.5,0.5),at(0.28,0.28),at(0.7,0.3)].join()})()`)).replace(/["']/g, "") === "nonzero,url(#u3-pt-hatch),true,true,true,false,false");
+    await click("around-legend-btn");
+    const both = await js("document.getElementById('around-legend').innerText");
+    A("overlap: the legend: both hazards, the wording as it is, what an overlap looks like", [...WORDS, "原典の別の表記（表示順を確認していない区分）", "浸水深 0.5～3.0m未満", "津波（斜線）", "洪水の区分の色の上に津波の斜線", "危険度や信頼性の順ではありません"].every((v) => both.includes(v)), both);
+    await js("document.getElementById('around').scrollIntoView({block:'start',behavior:'instant'})");
+    await shot(s, `87-map1ec-overlap-${w}.png`, w);
+    await click("around-legend-btn");
+    const c1 = await calls(), r1 = await result(); n = mapApi.seen.length; nl = mapApi.tsunamiSeen.length;
+    await layer(); await sleep(400);
+    A("flood off: tsunami alone, unchanged", (await count()) === "0,3,1,0,1" && (await part1("flood")).includes("洪水区域の表示をすべてOFF") && !(await part1("tsunami")).includes("OFF"), await count());
+    await shot(s, `88-map1ec-tsunami-only-${w}.png`, w);
+    await layer(); await idle(); await wave(); await sleep(400);
+    A("tsunami off: flood alone, unchanged", (await count()) === "6,0,0,2,0" && (await part1("tsunami")).includes("津波区域の表示をすべてOFF"), await count());
+    await wave(); await idle(); await flip(W); await flip(K); await layer(); await wave(); await layer(); await wave(); await idle();
+    A("each hazard off and on again: every source as it was", (await count()) === "3,0,0,1,0" && (await told(W)).includes("表示をOFFにしています") && (await told(W)).includes("原典の注意書き"), await count());
+    await flip(W); await flip(K); await idle();
+    A("both on again: nothing asked twice, the point's result stays", (await count()) === "6,3,1,2,1" && mapApi.seen.length === n && mapApi.tsunamiSeen.length === nl && (await result()) === r1 && (await calls()) === c1, await count());
+    await click("around-full"); await idle(); await click("around-close"); await idle(); await click("around-toggle"); await sleep(100); await click("around-toggle"); await idle();
+    A("both through full screen and folding", (await count()) === "6,3,1,2,1");
+
+    for (const [set, kind, words, left] of [
+      [() => { mapApi.tsunamiMode = "read_failed"; }, "tsunami", "区域を取得できませんでした", "6,0,0,2,0"],
+      [() => { mapApi.tsunamiMode = "available"; mapApi.mode = "read_failed"; }, "flood", "区域を取得できませんでした", "0,3,1,0,1"],
+      [() => { mapApi.mode = "available"; mapApi.tsunami = "read_failed"; }, "tsunami", "データの一覧を取得できませんでした", "6,0,0,2,0"],
+      [() => { mapApi.tsunami = TSUNAMI_ON; mapApi.list = "read_failed"; }, "flood", "データの一覧を取得できませんでした", "0,3,1,0,1"],
+      [() => { mapApi.list = LIST_DEFAULT; mapApi.tsunami = { ids: [TSUNAMI_ID], down: [TSUNAMI_ID] }; }, "tsunami", "現在利用できません", "6,0,0,2,0"],
+      [() => { mapApi.tsunami = { ids: [], down: [], region: { prefectures: [{ prefecture_code: "14", prefecture_name: "神奈川県", registration: "none_registered" }] } }; }, "tsunami", "神奈川県の津波の区域データは登録されていません。区域がないという意味ではありません。", "6,0,0,2,0"]]) {
+      set(); await right(3); await idle();
+      const other = kind === "flood" ? "tsunami" : "flood";
+      A(`only ${kind}: ${words}`, (await count()) === left && (await part1(kind)).includes(words) && !(await part1(other)).includes(words) && (await part1(other)).includes("区域を3件表示しています"), `${await count()} ${await part1(kind)}`);
+    }
+    mapApi.tsunami = TSUNAMI_ON; mapApi.tsunamiMode = "empty"; await right(3); await idle();
+    t = await part1("tsunami");
+    A("no tsunami zone here: the words of the server, HereRisk's check, the source's caution, each as such", [TSUNAMI.empty_notice, "収録状況（HereRiskによる登録データの確認、2026-12-20）：島しょ部の周辺にあります。", "原典の注意書き：想定よりも大きい場合があります。"].every((v) => t.includes(v)) && !t.includes("この範囲に該当する区域はありません"), t);
+    mapApi.tsunamiMode = "available"; mapApi.delays = Array(3).fill(700); n = mapApi.seen.length; nl = mapApi.tsunamiSeen.length;
+    await right(3); for (let i = 0; i < 60 && mapApi.seen.length < n + 2; i++) await sleep(50);
+    x = await st(); await wave(); await sleep(1600);
+    A("tsunami off while its request waits behind flood: never sent, flood comes", x.queue.running === 2 && x.queue.waiting === 1 && mapApi.tsunamiSeen.length === nl && (await count()) === "6,0,0,2,0", JSON.stringify(x.queue));
+    mapApi.delays = []; await wave(); await idle();
+    A("tsunami on again: asked for the present view", mapApi.tsunamiSeen.length === nl + 1 && (await count()) === "6,3,1,2,1");
     A("no horizontal scroll, no CSP violation", (await noHScroll(s)) && (await js("window.__csp.length")) === 0);
 
     // a sample answer: the synthetic zones only, even where a map display API is connected
@@ -1156,7 +1234,7 @@ async function main() {
     await open(s, P.ui6); await ask(s, "35.681236", "139.767125"); await click("around-toggle");
     for (let i = 0; i < 100 && (await st()).layers.length < 4; i++) await sleep(50);
     await sleep(500);
-    A("a sample answer: the synthetic zones, nothing asked", (await st()).layers.length === 4 && (await shown("around-badge")) && (await paths()) === "0,0" && mapApi.seen.length === n && mapApi.lists.length === nl && !(await shown("around-list")) && !(await shown("around-zones")) && !(await shown("around-off")) && !(await shown("around-cite")));
+    A("a sample answer: the synthetic zones, nothing asked", (await st()).layers.length === 4 && (await shown("around-badge")) && (await paths()) === "0,0" && mapApi.seen.length === n && mapApi.lists.length === nl && !(await shown("around-official")) && !(await shown("around-zones-flood")) && !(await shown("around-off-flood")) && !(await shown("around-cite")));
   }
 
   if (part("screen")) {

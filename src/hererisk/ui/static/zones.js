@@ -18,7 +18,7 @@
   const SCHEMA = "map-features-v0.1";
   const LIST_PATH = "/api/v1/map/datasets";
   const LIST_SCHEMA = "map-datasets-v0.1";
-  const LABELS = { flood: "洪水" };          // the hazards whose official zones this page shows
+  const LABELS = { flood: "洪水", tsunami: "津波" };          // the hazards whose official zones this page shows
   const MAX_AT_ONCE = 2;                    // requests of this page under way: what the API reads side by side
   const MIN_ZOOM = 14, MAX_PX = 2048;       // the API's own limits (a larger request would only be refused)
   const MARGIN = 0.1;                       // asked beyond each edge of the view: the cut edges stay out of sight
@@ -29,20 +29,33 @@
   // ---- display settings per classification scheme. One hue, light to dark in the order of the source's classes:
   // which class a zone has, not how dangerous a place is
   const FILLS = { "ksj-a31a-water-depth-rank": { 1: "#D3EBF7", 2: "#8FC8EA", 3: "#55A3D6", 4: "#2E7AB5", 5: "#1F5C96", 6: "#14386B" } };
+  // a source whose classes are its own wording (tsunami, A40_003): the wording is never read as a number; the place in
+  // this ramp comes from the server's display_order, a person's check. Without one: grey, with the wording
+  const RAMP = ["#DCE3F8", "#BFCBF0", "#9FB0E6", "#7E93DA", "#6077CB", "#465DB6", "#31459A", "#1F2D72"];
+  const UNORDERED = "（表示順を確認していない区分）";
   const NO_CLASS = { code: null, fill: "#B9BBBE", label: "区分を確認できない区域" };
 
-  /* the classes of an answer's data set, in the source's order, then NO_CLASS */
+  /* the colour of place `order` of 1..most: the ramp divided evenly */
+  function rampColour(order, most) {
+    const at = most > 1 ? (order - 1) / (most - 1) * (RAMP.length - 1) : 0, i = Math.min(Math.floor(at), RAMP.length - 2);
+    const part = (hex, k) => parseInt(hex.slice(1 + 2 * k, 3 + 2 * k), 16);
+    return "#" + [0, 1, 2].map((k) => Math.round(part(RAMP[i], k) + (part(RAMP[i + 1], k) - part(RAMP[i], k)) * (at - i)).toString(16).padStart(2, "0")).join("").toUpperCase();
+  }
+  /* the classes of an answer's data set {code, label, fill}, in the source's or the server's order, then NO_CLASS */
   function classesOf(dataset) {
     const c = (dataset && dataset.classification) || {};
-    const fills = FILLS[c.scheme_id] || {};
-    return [...(c.classes || []).map((k) => ({ code: String(k.code), label: String(k.label), fill: fills[k.code] || NO_CLASS.fill })), NO_CLASS];
+    const fills = FILLS[c.scheme_id] || {}, ordered = (k) => Number.isInteger(k.display_order) && k.display_order > 0;
+    const most = Math.max(0, ...(c.labels || []).filter(ordered).map((k) => k.display_order));
+    return [...(c.classes || []).map((k) => ({ code: String(k.code), label: String(k.label), fill: fills[k.code] || NO_CLASS.fill })),
+      ...(c.labels || []).map((k) => ({ code: String(k.label), label: ordered(k) ? String(k.label) : `${k.label}${UNORDERED}`,
+        fill: ordered(k) ? rampColour(k.display_order, most) : NO_CLASS.fill })), NO_CLASS];
   }
-  /* -> the index in classesOf(dataset) of one feature's class (the last one: none that is known) */
-  function classIndex(dataset, feature) {
-    const classes = classesOf(dataset);
-    const v = feature.properties.source_attributes[((dataset || {}).classification || {}).attribute];
-    const i = classes.findIndex((k) => k.code !== null && k.code === String(v));
-    return i < 0 ? classes.length - 1 : i;
+  /* -> {classes, indexOf(feature)}: the place of a feature's class in classes, by the very same text (the last one:
+   * none that is known) */
+  function classifier(dataset) {
+    const classes = classesOf(dataset), attribute = ((dataset || {}).classification || {}).attribute;
+    const places = new Map(classes.filter((k) => k.code !== null).map((k, i) => [k.code, i]));
+    return { classes, indexOf(feature) { const i = places.get(String(feature.properties.source_attributes[attribute])); return i === undefined ? classes.length - 1 : i; } };
   }
 
   // ---- the request of a view
@@ -119,6 +132,14 @@
     return { kind: here.length && !here.every((e) => e.unusable) ? "listed" : "nothing", lines, retry: false };
   }
 
+  /* no zone of a data set here: the server's words where it has some (what the source does not say; what HereRisk found
+   * in the registered data, told as HereRisk's own check) */
+  function noZone(dataset) {
+    const note = dataset.holdings_note;
+    return [dataset.empty_notice || "この範囲に該当する区域はありません。安全を意味するものではありません。",
+      ...(note && note.text ? [`収録状況（HereRiskによる登録データの確認、${note.checked_on}）：${note.text}`] : [])];
+  }
+
   /* what one source's state is, in words -> {kind, lines, retry} */
   function describe(entry) {
     const r = entry.result;
@@ -130,10 +151,10 @@
     if (c && c.pending > c.pending_without_outline) pending.push(`判定保留${c.pending - c.pending_without_outline}件は、元データの形状に問題があるため輪郭線だけを表示しています。`);
     if (c && c.pending_without_outline) pending.push(`地図に表示できない判定保留が${c.pending_without_outline}件あります。この範囲全体が区域に含まれる可能性もあります。`);
     const beyond = r.data && r.data.coverage.view !== "inside" && r.kind !== "not_prepared"
-      ? [`表示範囲に対象地域（${area}）の外が含まれます。対象地域の外は区域データが未整備です。`] : [];
+      ? [`表示範囲に対象地域（${area}）の外（海を含む）が含まれます。対象地域の外は区域データが未整備です。`] : [];
     switch (r.kind) {
       case "available": return { kind: r.kind, lines: [`区域を${c.areas}件表示しています。`, ...pending, ...beyond], retry: false };
-      case "empty": return { kind: r.kind, lines: ["この範囲に該当する区域はありません。安全を意味するものではありません。"], retry: false };
+      case "empty": return { kind: r.kind, lines: noZone(r.data.dataset), retry: false };
       case "unknown": return { kind: r.kind, lines: ["この範囲に区域がないとは言えません。", ...pending, ...beyond], retry: false };
       case "not_prepared": return { kind: r.kind, lines: [`この範囲は区域データが未整備です（対象地域は${area}）。区域がないという意味ではありません。`], retry: false };
       case "too_wide": return { kind: r.kind, lines: ["表示範囲が広すぎます。地図を拡大してください。区域は表示していません。"], retry: false };
@@ -300,7 +321,7 @@
   }
 
   const get = (u, options) => root.fetch(u, options);
-  const api = { get, LABELS, classesOf, classIndex, request, address, covers, read, readList, describe, describeList, createGate, createLoader };
+  const api = { get, LABELS, MAX_AT_ONCE, classesOf, classifier, request, address, covers, read, readList, describe, describeList, createGate, createLoader };
   if (typeof module !== "undefined" && module.exports) module.exports = api;       // node --test
   else root.HereRiskZones = api;
 })(typeof window !== "undefined" ? window : globalThis);

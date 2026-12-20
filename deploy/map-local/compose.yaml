@@ -1,13 +1,13 @@
-# HereRisk Phase MAP-1C: the result screen with the OFFICIAL flood zones of Tokyo, on this Mac only.
+# HereRisk Phase MAP-1C / MAP-1E-C: the result screen with the OFFICIAL flood and tsunami zones of Tokyo, on this Mac only.
 #
 #   docker compose -f deploy/map-local/compose.yaml up -d       # then http://127.0.0.1:8032
 #   docker compose -f deploy/map-local/compose.yaml down
 #
-# LOCAL VERIFICATION ONLY: the conditions of use of the flood data are not confirmed. Never run this on the VPS,
+# LOCAL VERIFICATION ONLY: the conditions of use of the data are not confirmed. Never run this on the VPS,
 # never publish a port other than 127.0.0.1. Separate project: the services of the repository's compose.yaml
 # (ui-sample on 8020 and others) are neither used nor changed.
 # Needs: the image hererisk-app:local, the registered originals (~/hererisk-data) and the local indexes of
-# Phase MAP-1B (~/.hererisk-local/map1b). The code is mounted from this working tree, read only.
+# Phase MAP-1B (~/.hererisk-local/map1b) and MAP-1E-B (~/.hererisk-local/map1e/tsunami). The code is mounted from this working tree, read only.
 name: hererisk-map-local
 
 x-base: &base
@@ -30,14 +30,15 @@ x-data: &data
     - ../../env/samples:/w/env/samples:ro
     - ${HERERISK_DATA_DIR:-${HOME}/hererisk-data}:/data:ro
     - ${HERERISK_MAP_INDEX_DIR:-${HOME}/.hererisk-local/map1b}:/index:ro
+    - ${HERERISK_TSUNAMI_INDEX_DIR:-${HOME}/.hererisk-local/map1e/tsunami}:/index-tsunami:ro
 
 services:
   location-api:
     <<: [*base, *data]
     mem_limit: 1g
     command: ["hererisk.location.server", "--host", "0.0.0.0", "--port", "8001", "--container",
-              "--address-regions", "/data/regions.json", "--admin-index", "/index/admin/admin.sqlite",
-              "--flood-index-refs", "/index/flood/refs.json",
+              "--address-regions", "/data/regions-tsunami.json", "--admin-index", "/index/admin/admin.sqlite",
+              "--flood-index-refs", "/index/flood/refs.json", "--tsunami-index-refs", "/index-tsunami/refs.json",
               "--resources-env", "/w/env/samples/location-resources.local-verification.json"]
     networks: [inner]
 
@@ -46,8 +47,8 @@ services:
     mem_limit: 512m
     memswap_limit: 512m
     command: ["hererisk.map.server", "--host", "0.0.0.0", "--port", "8030", "--container",
-              "--regions", "/data/regions.json", "--admin-index", "/index/admin/admin.sqlite",
-              "--flood-index-refs", "/index/flood/refs.json",
+              "--regions", "/data/regions-tsunami.json", "--admin-index", "/index/admin/admin.sqlite",
+              "--flood-index-refs", "/index/flood/refs.json", "--tsunami-index-refs", "/index-tsunami/refs.json",
               "--resources-env", "/w/env/samples/map-resources.local-verification.json"]
     networks: [inner]
 

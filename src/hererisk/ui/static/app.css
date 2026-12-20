@@ -316,9 +316,16 @@ html{scroll-behavior:smooth}
 .u3-lmap .leaflet-u3-tsunami-pane{z-index:420}
 .u3-lmap .leaflet-u3-flood-pane{z-index:430}
 .u3-lmap .leaflet-u3-landslide-pane{z-index:440}
-/* official zones (MAP-1C): solid fills under one common opacity, so overlapping zones do not add up to a darker class */
-.u3-lmap .leaflet-u3-flood-zones-pane{z-index:431;opacity:.62}
-.u3-lmap .leaflet-u3-flood-pending-pane{z-index:435}
+/* official zones (MAP-1C, MAP-1E-C): solid fills under one common opacity, so overlapping zones never mix into the colour
+   of another class; inside it tsunami, then flood. The tsunami hatching is above both fills: an overlap shows both */
+.u3-lmap .leaflet-u3-official-pane{z-index:431;opacity:.62}
+.u3-lmap .leaflet-u3-tsunami-hatch-pane{z-index:432}
+.u3-lmap .leaflet-u3-tsunami-pending-pane,.u3-lmap .leaflet-u3-flood-pending-pane{z-index:435}
+.u3-hzg{margin:12px 0 0}
+.u3-hzg h3{margin:0 var(--hr-s3) -4px;font-size:14px;line-height:1.5;color:var(--hr-text)}
+.u3-hzg[data-hazard="tsunami"] .u3-zn-pick input{accent-color:#2852A0}
+.u3-zn-src{margin-top:2px;font-size:12.5px;color:var(--hr-text-2)}
+.u3-lg-head{font-weight:700;color:var(--hr-text)}
 .u3-zones{margin:10px var(--hr-s3) 0;display:flex;flex-direction:column;gap:6px;font-size:13px;line-height:1.5}
 .u3-zn{border:1px solid var(--hr-line);border-radius:var(--hr-r-ctl);padding:2px var(--hr-s3) 6px;background:var(--hr-surface);color:var(--hr-text-2)}
 .u3-zn-pick{display:flex;align-items:center;gap:8px;min-height:40px;color:var(--hr-text);font-weight:700;cursor:pointer}
