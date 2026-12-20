@@ -7,6 +7,7 @@
 <title>HereRisk</title>
 <link rel="stylesheet" href="/app.css">
 <script src="/view.js" defer></script>
+<script src="/zones.js" defer></script>
 <script src="/map.js" defer></script>
 <script src="/app.js" defer></script>
 </head>
@@ -82,12 +83,14 @@
             <button type="button" class="u3-ly hz-land" data-hazard="landslide" aria-pressed="true"><span class="u3-sw" aria-hidden="true"></span>土砂</button>
             <button type="button" id="around-legend-btn" class="u3-ly-legend" aria-expanded="false" aria-controls="around-legend">凡例</button>
           </div>
+          <p id="around-off" class="u3-zoff" role="status" hidden></p>
+          <div id="around-zones" class="u3-zones" role="group" aria-label="洪水の出典ごとの表示" hidden></div>
           <div id="around-legend" class="u3-legend" hidden>
-            <div>地図の区域は合成データです。実際の区域ではありません。</div>
-            <div>浸水深の区分ごとの色分けは、実データの形が決まってから検討します。</div>
+            <div class="u3-lg-sample">地図の区域は合成データです。実際の区域ではありません。浸水深の区分ごとの色分けはありません。</div>
           </div>
           <p id="around-none" class="u3-mnone" hidden>ハザードの区域の表示は準備中です。地図には判定地点だけを表示しています。</p>
-          <p class="u3-mnote">地図を動かしても判定地点は変わりません。色と模様は公式データの区域の範囲で、危険度ではありません。地点の判定は下の「公式の想定区域との関係」を確認してください。</p>
+          <div id="around-cite" class="u3-mcite" hidden></div>
+          <p class="u3-mnote">地図を動かしても判定地点は変わりません。色と模様は公式データの区域の範囲と区分で、危険度ではありません。地点の判定は下の「公式の想定区域との関係」を確認してください。</p>
           </div>
         </div>
       </section>

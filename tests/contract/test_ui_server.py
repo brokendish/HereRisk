@@ -140,7 +140,7 @@ def test_static_files_and_security_headers(ui_server) -> None:
     assert "img-src 'self' data: https://cyberjapandata.gsi.go.jp;" in csp and "connect-src 'self';" in csp
     assert "style-src 'self';" in csp and "frame-ancestors 'none'" in csp and "unsafe" not in csp
     for path, ctype in (("/app.js", "text/javascript"), ("/view.js", "text/javascript"), ("/app.css", "text/css"),
-                        ("/map.js", "text/javascript"), ("/vendor/leaflet-1.9.4/leaflet.js", "text/javascript"),
+                        ("/map.js", "text/javascript"), ("/zones.js", "text/javascript"), ("/vendor/leaflet-1.9.4/leaflet.js", "text/javascript"),
                         ("/vendor/leaflet-1.9.4/leaflet.css", "text/css"), ("/vendor/leaflet-1.9.4/LICENSE", "text/plain")):
         s, hh, b = _get(port, path)
         assert s == 200 and hh["content-type"].startswith(ctype) and b == (STATIC / path[1:]).read_bytes()
@@ -167,6 +167,11 @@ def test_the_page_has_no_inline_script_and_no_secret() -> None:
     assert app.count("fetch(") == 1 and "fetch(`/api/v1/location?${q}`" in app       # the only request: the location
     # UI-2: no inline style in any form, nothing loaded from elsewhere (CSP default-src 'self'; no external fonts)
     assert ".style" not in app and "setAttribute(\"style\"" not in app and "<style" not in html
+    # MAP-1C: zones.js asks only the map relay, of the same origin; it draws nothing and stores nothing
+    zones = (STATIC / "zones.js").read_text("utf-8")
+    assert zones.count("fetch(") == 1 and 'PATH = "/api/v1/map/features"' in zones and "/api/v1/location" not in zones
+    for bad in ("console.", "innerHTML", "document.", "localStorage", "sendBeacon", "XMLHttpRequest", "geolocation"):
+        assert bad not in zones, bad
     for f in (p for p in STATIC.iterdir() if p.is_file() and p.name != "map.js"):
         text = f.read_text("utf-8")
         assert "@import" not in text and "@font-face" not in text and "url(" not in text, f.name
@@ -259,6 +264,59 @@ def test_upstream_failures_are_the_relay_own_errors(fake, monkeypatch) -> None:
         u.shutdown(), u.server_close()
 
 
+# 2b. the second relay: the map display API (Phase MAP-1C) ---------------------------------------------------
+def test_the_map_relay_is_fixed_optional_and_passes_geojson_and_errors_on(api, fake, monkeypatch) -> None:
+    q = "dataset=local-a31a-2025-13&bbox=139.76,35.67,139.77,35.68&zoom=16"
+    loc = f"http://127.0.0.1:{api.server_address[1]}"
+    with_map = _serve(ui.build_server("127.0.0.1", 0, loc, map_api=f"http://127.0.0.1:{fake.server_address[1]}"))
+    without = _serve(ui.build_server("127.0.0.1", 0, loc))
+    try:
+        port = with_map.server_address[1]
+        body = json.dumps({"type": "FeatureCollection", "features": []}).encode()
+        for status, ctype in ((200, "application/geo+json; charset=utf-8"), (422, "application/json; charset=utf-8"),
+                              (503, "application/json")):
+            monkeypatch.setattr(_Fake, "do_GET", lambda self, s=status, c=ctype: (
+                _Fake.seen.append(self.path), self.send_response(s), self.send_header("Content-Type", c),
+                self.send_header("Content-Length", str(len(body))), self.end_headers(), self.wfile.write(body)))
+            s, h, b = _get(port, f"/api/v1/map/features?{q}")
+            assert (s, b) == (status, body) and h["content-type"].split(";")[0] == ctype.split(";")[0]
+            assert "connect-src 'self'" in h["content-security-policy"] and h["cache-control"] == "no-store"
+        assert set(_Fake.seen) == {f"/api/v1/map/features?{q}"}
+        n = len(_Fake.seen)
+        for path in ("/api/v1/map/datasets", "/api/v1/map/", "/api/v1/map/features/x", "/api/v1/map/../location"):
+            assert _get(port, path)[0] == 404
+        assert _get(port, f"/api/v1/map/features?{q}", "POST")[0] == 405
+        assert _get(port, "/api/v1/location?lat=35&lon=139")[0] == 200 and len(_Fake.seen) == n   # not mixed up
+        s, _, b = _get(without.server_address[1], f"/api/v1/map/features?{q}")
+        assert s == 404 and json.loads(b)["error"]["code"] == "ui_map_not_configured"
+    finally:
+        for x in (with_map, without):
+            x.shutdown(), x.server_close()
+    assert ui.check_upstream("http://map-api:8030", container=True, option="--map-api", hosts=ui.CONTAINER_MAP_HOSTS)
+    for url, container in (("http://map-api:8030", False), ("http://10.0.0.5:8030", True), ("http://location-api:8030", True)):
+        with pytest.raises(ValueError, match="--map-api"):
+            ui.build_server("127.0.0.1", 0, loc, map_api=url, container=container)
+
+
+def test_the_location_relay_does_not_accept_geojson(fake, monkeypatch) -> None:
+    monkeypatch.setattr(_Fake, "do_GET", lambda self: (self.send_response(200), self.send_header("Content-Type", "application/geo+json"),
+                                                        self.send_header("Content-Length", "2"), self.end_headers(), self.wfile.write(b"{}")))
+    u = _ui_to(fake.server_address[1])
+    try:
+        assert _get(u.server_address[1], "/api/v1/location?lat=1&lon=2")[0] == 502
+    finally:
+        u.shutdown(), u.server_close()
+
+
+def test_the_local_compose_file_publishes_one_loopback_port() -> None:
+    """deploy/map-local: official data on this Mac only (Phase MAP-1C); nothing of it in the VPS files."""
+    text = (REPO / "deploy/map-local/compose.yaml").read_text("utf-8")
+    assert [x.strip() for x in text.splitlines() if x.strip().startswith("ports:")] == ['ports: ["127.0.0.1:8032:8020"]']
+    assert "inner: {internal: true}" in text and "mem_limit: 512m" in text
+    for f in (p for d in ("ui-sample-vps", "fixture-vps") for p in (REPO / "deploy" / d).rglob("*") if p.is_file()):
+        assert b"map-api" not in f.read_bytes(), f
+
+
 def test_no_request_is_logged(ui_server, capfd) -> None:
     capfd.readouterr()
     _get(ui_server.server_address[1], "/api/v1/location?lat=35.681236&lon=139.767125")
@@ -293,7 +351,7 @@ def test_the_location_api_is_unchanged_by_the_ui() -> None:
 # 4. the screen's view model (node) and the browser checks (Chrome) ----------------------------------------
 @pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
 def test_view_model_with_node() -> None:
-    out = subprocess.run(["node", "--test", str(REPO / "tests/ui/view.test.js")], capture_output=True, text=True,
+    out = subprocess.run(["node", "--test", str(REPO / "tests/ui/view.test.js"), str(REPO / "tests/ui/zones.test.js")], capture_output=True, text=True,
                          timeout=120)
     assert out.returncode == 0, out.stdout[-3000:] + out.stderr[-2000:]
 

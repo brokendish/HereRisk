@@ -15,8 +15,8 @@
 (function () {
   "use strict";
 
-  // ---- synthetic hazard zones (Phase UI-3C): made here, only for a `mode: sample` answer. There is no API that
-  // returns zones yet, so nothing is drawn for real data. Rings are [east, north] metres from the asked point (the
+  // ---- synthetic hazard zones (Phase UI-3C): made here, only for a `mode: sample` answer. Any other answer gets the
+  // official zones (Phase MAP-1C, zones.js) or none: never these in their place. Rings are [east, north] metres from the asked point (the
   // shapes of the design reference); every feature says `synthetic: true`. One entry per source: never merged.
   const METRES_PER_DEGREE = 111320;
   const SYNTHETIC_SOURCES = [
@@ -42,6 +42,7 @@
   if (typeof module !== "undefined" && module.exports) { module.exports = { syntheticZones }; return; }   // node --test
 
   const V = window.HereRiskView;
+  const Z = window.HereRiskZones;
   const $ = (id) => document.getElementById(id);
   const LEAFLET_JS = "/vendor/leaflet-1.9.4/leaflet.js";
   const LEAFLET_CSS = "/vendor/leaflet-1.9.4/leaflet.css";
@@ -218,6 +219,7 @@
   const START_ZOOM = 16;
   const OFF_CENTRE_PX = 24;
   const HINT_MS = 1600;
+  const SETTLE_MS = 300;              // after the last move or zoom, before the zones of the new view are asked
   // bottom to top; the marker (Leaflet's markerPane, 600) is above all. Colours name the hazard type, no severity
   const LAYERS = [
     { hazard: "storm_surge", color: "#33357A", weight: 1.6, dash: "2 3", fills: ["url(#u3-pt-surge)"] },
@@ -228,7 +230,9 @@
   const LAYER = Object.fromEntries(LAYERS.map((l) => [l.hazard, l]));
   const paneOf = (hazard) => `u3-${hazard}`;
   const around = { open: false, full: false, point: null, mode: null, map: null, marker: null, view: null, tileState: null,
-                   renderers: {}, groups: {}, on: { flood: true, tsunami: true, storm_surge: true, landslide: true } };
+                   renderers: {}, groups: {}, drawn: new Map(), on: { flood: true, tsunami: true, storm_surge: true, landslide: true },
+                   offSources: new Set() };        // data set ids hidden by the user; kept while the page is open, also under a layer that is off
+  let settleTimer = null;
   let hintTimer = null, inerted = [], scrollBefore = 0;
 
   function svgEl(name, attrs, ...children) {
@@ -298,6 +302,14 @@
       m.createPane(paneOf(l.hazard));                    // its z-index: app.css
       around.renderers[l.hazard] = L.svg({ pane: paneOf(l.hazard) }).addTo(m);
     }
+    // the official zones: one pane per source in the fixed order of Z.SOURCES, whichever answer comes first; inside it
+    // one drawing per class, in the source's order. Depths of two sources are never compared. The lines of pending
+    // geometries (no area) are above them
+    const zonesPane = m.createPane("u3-flood-zones");
+    for (const x of Z.SOURCES) m.createPane(sourcePane(x), zonesPane);
+    m.createPane("u3-flood-pending");
+    m.on("move", () => { if (real() && aroundShown()) loader.moved(presentView()); });
+    m.on("moveend", () => { clearTimeout(settleTimer); settleTimer = setTimeout(updateZones, SETTLE_MS); });
     m.getPane(paneOf("storm_surge")).querySelector("svg").prepend(patterns());
     const label = document.createElement("span");
     label.className = "u3-pin-label";
@@ -322,9 +334,150 @@
     if (on) hintTimer = setTimeout(() => { $("around-hint").hidden = true; }, HINT_MS);
   }
 
+  // ---- the official zones (zones.js asks; this part draws and tells)
+  const real = () => around.mode !== null && around.mode !== "sample";
+  const loader = Z.createLoader(Z.SOURCES, Z.get, zoneChanged);
+  const sourcePane = (source) => `u3-src-${source.dataset}`;
+  const isOn = (source) => around.on[source.hazard] && !around.offSources.has(source.dataset);
+  const firstOf = (source) => Z.SOURCES.find((x) => x.hazard === source.hazard) === source;
+
+  function presentView() {
+    const b = around.map.getBounds(), size = around.map.getSize();
+    return { west: b.getWest(), south: b.getSouth(), east: b.getEast(), north: b.getNorth(), width: size.x, height: size.y, zoom: around.map.getZoom() };
+  }
+  function updateZones() {
+    if (around.map && real()) loader.update(aroundShown() ? presentView() : null, isOn);
+  }
+
+  function zoneRenderer(key, pane) {
+    return around.renderers[key] = around.renderers[key] || window.L.svg({ pane });
+  }
+  const PENDING_LINE = { color: "#8A4A0B", weight: 1.2, dashArray: "3 3", fill: false };
+  function zoneLayer(source, data) {
+    const edge = { color: "#1F6E94", weight: firstOf(source) ? 0.7 : 1, dashArray: firstOf(source) ? null : "5 3" };
+    const classes = Z.classesOf(data.dataset);
+    const renderer = (i) => zoneRenderer(`${source.dataset}-${i}`, sourcePane(source));
+    classes.forEach((_, i) => renderer(i).addTo(around.map));     // created in the order of the classes
+    return window.L.geoJSON(data.features, { interactive: false, smoothFactor: 0, style: (f) => {
+      if (f.properties.display !== "area") return { ...PENDING_LINE, renderer: zoneRenderer("pending", "u3-flood-pending") };
+      const i = Z.classIndex(data.dataset, f);
+      return { ...edge, fillColor: classes[i].fill, fillOpacity: 1, renderer: renderer(i) };
+    } });
+  }
+
+  function zoneChanged(entry) {
+    const { source, result } = entry, features = result && result.data && result.data.features;
+    const old = around.drawn.get(source.dataset);
+    if (!old || old.features !== features) {
+      if (old) old.layer.remove();
+      around.drawn.delete(source.dataset);
+      if (features) {
+        const t = performance.now(), layer = zoneLayer(source, result.data);
+        if (isOn(source)) layer.addTo(around.map);
+        around.drawn.set(source.dataset, { source, features, layer, ms: performance.now() - t });
+      }
+    }
+    tellZones();
+  }
+
+  // one row per source, made once (the focus stays on a checkbox that is used): shown or not, and its state in words
+  const sourceRows = new Map();
+  function buildSourceRows() {
+    for (const source of Z.SOURCES) {
+      const row = document.createElement("div"), pick = document.createElement("label"), box = document.createElement("input"), name = document.createElement("span");
+      row.className = "u3-zn";
+      row.dataset.dataset = source.dataset;
+      pick.className = "u3-zn-pick";
+      box.type = "checkbox";
+      box.checked = true;
+      box.addEventListener("change", () => { around.offSources[box.checked ? "delete" : "add"](source.dataset); showDrawn(); });
+      name.textContent = source.name;
+      pick.append(box, name, sourceLine(source));
+      const words = document.createElement("div"), again = document.createElement("button");
+      words.setAttribute("role", "status");
+      again.type = "button";
+      again.className = "hr-btn hr-btn-sm";
+      again.textContent = "再試行";
+      again.addEventListener("click", updateZones);
+      row.append(pick, words, again);
+      sourceRows.set(source.dataset, { row, words, again });
+      $("around-zones").append(row);
+    }
+  }
+  const sourceLine = (source) => svgEl("svg", { viewBox: "0 0 34 16", "aria-hidden": "true" }, svgEl("line", { x1: 1, y1: 8, x2: 33, y2: 8,
+    stroke: "#1F6E94", "stroke-width": 2, "stroke-dasharray": firstOf(source) ? null : "5 3" }));
+
+  /* after a checkbox or the layer's button: what is already here is shown or hidden; asked only if the view needs it */
+  function showDrawn() {
+    for (const d of around.drawn.values()) if (isOn(d.source)) d.layer.addTo(around.map); else d.layer.remove();
+    updateZones();
+    tellZones();
+  }
+
+  function tellZones() {
+    const shown = real() && zonesConfigured();
+    const ROW = { unknown: "warn", too_wide: "warn", not_prepared: "na", off: "na", busy: "err", failed: "err" };
+    for (const e of loader.entries) {
+      const { row, words, again } = sourceRows.get(e.source.dataset);
+      const d = isOn(e.source) ? Z.describe(e) || { kind: "", lines: [], retry: false } : { kind: "off", lines: ["表示をOFFにしています。"], retry: false };
+      row.className = `u3-zn ${ROW[d.kind] || ""}`;
+      row.dataset.kind = d.kind;
+      if ([...words.children].map((x) => x.textContent).join("\n") !== d.lines.join("\n")) {      // unchanged words are not read out again
+        words.replaceChildren(...d.lines.map((t) => { const l = document.createElement("div"); l.textContent = t; return l; }));
+      }
+      again.hidden = !d.retry;
+    }
+    const entries = shown ? loader.entries.filter((e) => isOn(e.source)) : [];
+    $("around-zones").hidden = !shown || !around.on.flood;
+    $("around-off").hidden = !shown || entries.length > 0;
+    $("around-off").textContent = $("around-off").hidden ? "" : "洪水区域の表示をすべてOFFにしています。区域がないという意味でも、安全という意味でもありません。";
+    const answers = entries.map((e) => e.result && e.result.data).filter(Boolean);
+    const said = (f) => [...new Set(answers.map(f).filter(Boolean))].map((t) => { const l = document.createElement("div"); l.textContent = t; return l; });
+    $("around-cite").replaceChildren(...said((d) => d.dataset.attribution && `出典：${d.dataset.attribution.text}`), ...said((d) => d.notice), ...said((d) => d.data_use_notice));
+    $("around-cite").hidden = !answers.length;
+    const known = loader.entries.find((e) => e.result && e.result.data);
+    drawLegend(known && known.result.data.dataset);
+    layerControls();
+  }
+
+  function legendRow(text, paint) {
+    const row = document.createElement("div");
+    row.className = "u3-lg";
+    row.append(svgEl("svg", { viewBox: "0 0 34 16", "aria-hidden": "true" }, svgEl("rect", { x: 1, y: 2, width: 32, height: 12, rx: 2, ...paint })),
+      document.createTextNode(text));
+    return row;
+  }
+  /* sample: one row per synthetic source; real: the source's own classes, the lines of the sources, pending */
+  function drawLegend(dataset) {
+    const rows = !real() ? syntheticZones("sample", 0, 0).map((z) => {
+      const s = zoneStyle(z.hazard, z.order);
+      return legendRow(z.legend, { fill: s.fill, stroke: s.color, "stroke-width": s.weight, "stroke-dasharray": s.dash });
+    }) : !dataset ? [] : [
+      ...Z.classesOf(dataset).map((c) => legendRow(c.code === null ? c.label : `浸水深 ${c.label}`, { fill: c.fill, "fill-opacity": 0.62, stroke: "#1F6E94", "stroke-width": 0.7 })),
+      legendNote("色は原典の浸水深区分です。重なった区域は出典ごとに表示を切り替えて確認できます。"),
+      ...Z.SOURCES.map((x) => legendRow(`${x.name}（${firstOf(x) ? "実線" : "破線"}）`, { fill: "none", stroke: "#1F6E94", "stroke-width": 1.4, "stroke-dasharray": firstOf(x) ? null : "5 3" })),
+      legendRow("判定保留（輪郭線だけ。区域の内外は確認できません）", { fill: "none", stroke: PENDING_LINE.color, "stroke-width": PENDING_LINE.weight, "stroke-dasharray": PENDING_LINE.dashArray }),
+      legendNote(`重ね順：同じ出典の中では浸水深の大きい区分が上です。出典どうしは決まった順（${Z.SOURCES.at(-1).name}が上）で、深さや正確さの順ではありません。`),
+    ];
+    if (real() && !dataset) rows.push(legendNote("区域を取得すると、凡例を表示します。"));
+    $("around-legend").querySelector(".u3-lg-sample").hidden = real();
+    for (const old of $("around-legend").querySelectorAll(".u3-lg,.u3-lg-note")) old.remove();
+    $("around-legend").prepend(...rows);
+  }
+  function legendNote(text) {
+    const n = document.createElement("div");
+    n.className = "u3-lg-note";
+    n.textContent = text;
+    return n;
+  }
+
+  const zonesConfigured = () => !loader.entries.some((e) => e.result && e.result.kind === "not_configured");
+
   function drawZones() {
     for (const g of Object.values(around.groups)) g.remove();
     around.groups = {};
+    clearTimeout(settleTimer);
+    if (real()) updateZones(); else loader.clear();
     for (const z of syntheticZones(around.mode, ...pointLatLng())) {
       const s = zoneStyle(z.hazard, z.order);
       const layer = window.L.geoJSON(z.data, { renderer: around.renderers[z.hazard], interactive: false,
@@ -348,17 +501,20 @@
   }
 
   function showAroundMap() {
-    if (around.map) restoreView(); else openAround();
+    if (around.map) { restoreView(); updateZones(); } else openAround();
   }
 
   function layerControls() {
     const sample = around.mode === "sample";
-    $("around-layers").hidden = !sample;
+    const zones = sample || zonesConfigured();
+    $("around-layers").hidden = !zones;
     $("around-none").hidden = sample;
-    $("around-legend").hidden = !sample || $("around-legend-btn").getAttribute("aria-expanded") !== "true";
+    $("around-none").textContent = zones ? "津波・高潮・土砂災害の区域の表示は準備中です。" : "ハザードの区域の表示は準備中です。地図には判定地点だけを表示しています。";
+    $("around-legend").hidden = !zones || $("around-legend-btn").getAttribute("aria-expanded") !== "true";
     for (const b of $("around-layers").querySelectorAll(".u3-ly")) {
       b.setAttribute("aria-pressed", String(around.on[b.dataset.hazard]));
       b.classList.toggle("on", around.on[b.dataset.hazard]);
+      b.hidden = !sample && !Z.SOURCES.some((x) => x.hazard === b.dataset.hazard);
     }
     $("around-badge").hidden = !sample || !Object.values(around.on).includes(true);
   }
@@ -367,6 +523,7 @@
     around.on[hazard] = !around.on[hazard];
     const g = around.groups[hazard];
     if (g) { if (around.on[hazard]) g.addTo(around.map); else g.remove(); }
+    if (real()) showDrawn();
     layerControls();
   }
 
@@ -376,7 +533,7 @@
     $("around-body").hidden = !open;
     $("around-toggle").setAttribute("aria-expanded", String(open));
     $("around-toggle").querySelector("span").textContent = open ? "折りたたむ" : "表示する";
-    if (open) showAroundMap();
+    if (open) showAroundMap(); else updateZones();          // folded: a request under way is given up
   }
 
   function setFull(full) {
@@ -409,6 +566,7 @@
     if (around.map) {
       for (const h of [around.map.dragging, around.map.scrollWheelZoom]) h[full ? "enable" : "disable"]();
       restoreView();
+      updateZones();
     }
     $(full ? "around-close" : "around-full").focus({ preventScroll: true });
   }
@@ -419,17 +577,20 @@
     around.mode = mode;
     around.view = { center: pointLatLng(), zoom: around.view ? around.view.zoom : START_ZOOM };
     $("around").hidden = false;
-    layerControls();
-    if (around.map) { around.marker.setLatLng(pointLatLng()); drawZones(); }
-    if (around.open) showAroundMap();
+    if (around.map) around.marker.setLatLng(pointLatLng());
+    if (around.map && around.open) restoreView();
+    if (around.map) drawZones(); else if (around.open) openAround();
+    tellZones();
   }
 
   function hideAround() {
     keepView();
     $("around").hidden = true;
+    updateZones();
   }
 
   function initAround() {
+    buildSourceRows();
     $("around-toggle").addEventListener("click", () => setOpen(!around.open));
     $("around-full").addEventListener("click", () => setFull(true));
     $("around-close").addEventListener("click", () => setFull(false));
@@ -443,15 +604,6 @@
       e.currentTarget.setAttribute("aria-expanded", String(e.currentTarget.getAttribute("aria-expanded") !== "true"));
       layerControls();
     });
-    const rows = syntheticZones("sample", 0, 0).map((z) => {
-      const s = zoneStyle(z.hazard, z.order);
-      const row = document.createElement("div");
-      row.className = "u3-lg";
-      row.append(svgEl("svg", { viewBox: "0 0 34 16", "aria-hidden": "true" }, svgEl("rect", { x: 1, y: 2, width: 32, height: 12, rx: 2,
-        fill: s.fill, stroke: s.color, "stroke-width": s.weight, "stroke-dasharray": s.dash })), document.createTextNode(z.legend));
-      return row;
-    });
-    $("around-legend").prepend(...rows);
   }
 
   document.addEventListener("DOMContentLoaded", () => { init(); initAround(); });
@@ -461,5 +613,8 @@
     pointToLatLng: (x, y) => (map ? map.containerPointToLatLng([x, y]) : null) }),
     around: { show: showAround, hide: hideAround, state: () => ({ loaded: !!around.map, open: around.open, full: around.full,
       tileState: around.tileState, center: around.map && around.map.getCenter(), zoom: around.map && around.map.getZoom(),
+      zones: loader.entries.map((e) => ({ dataset: e.source.dataset, loading: e.loading, kind: e.result && e.result.kind, request: e.request,
+        counts: (e.result && e.result.data && e.result.data.counts) || null,
+        drawMs: around.drawn.has(e.source.dataset) ? around.drawn.get(e.source.dataset).ms : null })),
       layers: Object.keys(around.groups).filter((h) => around.map.hasLayer(around.groups[h])) }) } };
 })();

@@ -316,6 +316,21 @@ html{scroll-behavior:smooth}
 .u3-lmap .leaflet-u3-tsunami-pane{z-index:420}
 .u3-lmap .leaflet-u3-flood-pane{z-index:430}
 .u3-lmap .leaflet-u3-landslide-pane{z-index:440}
+/* official zones (MAP-1C): solid fills under one common opacity, so overlapping zones do not add up to a darker class */
+.u3-lmap .leaflet-u3-flood-zones-pane{z-index:431;opacity:.62}
+.u3-lmap .leaflet-u3-flood-pending-pane{z-index:435}
+.u3-zones{margin:10px var(--hr-s3) 0;display:flex;flex-direction:column;gap:6px;font-size:13px;line-height:1.5}
+.u3-zn{border:1px solid var(--hr-line);border-radius:var(--hr-r-ctl);padding:2px var(--hr-s3) 6px;background:var(--hr-surface);color:var(--hr-text-2)}
+.u3-zn-pick{display:flex;align-items:center;gap:8px;min-height:40px;color:var(--hr-text);font-weight:700;cursor:pointer}
+.u3-zn-pick input{width:20px;height:20px;margin:0;flex-shrink:0;accent-color:#1F6E94;cursor:pointer}
+.u3-zn-pick input:focus-visible{outline:2px solid var(--hr-link);outline-offset:2px}
+.u3-zn-pick span{flex:1 1 auto;min-width:0;overflow-wrap:anywhere}
+.u3-zn-pick svg{width:34px;height:16px;flex-shrink:0}
+.u3-zoff{margin:10px var(--hr-s3) 0;padding:var(--hr-s2) var(--hr-s3);border:1px dashed var(--hr-na-bd);border-radius:var(--hr-r-ctl);background:var(--hr-subtle);font-size:13px;line-height:1.5;color:var(--hr-text-2)}
+.u3-zn.warn{background:var(--hr-hold-bg);border-color:var(--hr-hold-bd);color:var(--hr-hold-fg)}
+.u3-zn.na{background:var(--hr-subtle);border:1px dashed var(--hr-na-bd)}
+.u3-zn.err{background:var(--hr-err-bg);border-color:var(--hr-err-bd);color:var(--hr-err-fg)}
+.u3-mcite{padding:8px var(--hr-s3) 0;font-size:12px;line-height:1.55;color:var(--hr-text-3)}
 .u3-pin-label{position:absolute;left:34px;top:2px;background:var(--hr-primary);color:#FFFFFF;font-size:12px;font-weight:700;line-height:20px;padding:0 7px;border-radius:5px;white-space:nowrap}
 .u3-mapsec .u3-lmap .leaflet-bar{border:1px solid var(--hr-line-strong);border-radius:var(--hr-r-ctl);overflow:hidden;box-shadow:0 1px 3px rgba(0,0,0,.12);margin:0 8px 8px 0}
 .u3-mapsec .u3-lmap .leaflet-bar a{width:40px;height:40px;line-height:40px;font-size:20px;color:var(--hr-text)}

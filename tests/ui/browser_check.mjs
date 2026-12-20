@@ -1,7 +1,7 @@
 // Phase UI-1 / UI-2 browser checks of the result screen: headless Chrome driven over the DevTools protocol (no
 // extra package), at a phone width (390 px) and a desktop width (1280 px). Test only.
 //   node tests/ui/browser_check.mjs [--out DIR] [--chrome PATH] [--real-api http://127.0.0.1:PORT]
-//       [--part screen|places|list|map|around]   (one part only: parts are independent and can run side by side)
+//       [--part screen|places|list|map|around|zones]   (one part only: parts are independent and can run side by side)
 // Starts: the Location API skeleton in sample mode, a fake Location API (tests/ui/fake_location_api.py), and
 // UI servers (to the sample API, to the fake one, to a port where nothing listens; with --real-api also one to
 // an already running real Location API, for screenshots only). Exit 1 on a failure.
@@ -10,6 +10,7 @@ import { mkdtempSync, readFileSync, writeFileSync, existsSync, mkdirSync } from 
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { deflateSync } from "node:zlib";
+import { createServer } from "node:http";
 
 const args = process.argv.slice(2);
 const opt = (k, d) => { const i = args.indexOf(k); return i >= 0 ? args[i + 1] : d; };
@@ -23,7 +24,7 @@ const ENV = { ...process.env, PYTHONPATH: resolve("src"), PYTHONDONTWRITEBYTECOD
 mkdirSync(OUT, { recursive: true });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const port0 = 20000 + Math.floor(Math.random() * 20000);
-const P = { sample: port0, fake: port0 + 1, ui1: port0 + 2, ui2: port0 + 3, ui3: port0 + 4, dead: port0 + 5, ui4: port0 + 6 };
+const P = { sample: port0, fake: port0 + 1, ui1: port0 + 2, ui2: port0 + 3, ui3: port0 + 4, dead: port0 + 5, ui4: port0 + 6, ui5: port0 + 7, ui6: port0 + 8, map: port0 + 9 };
 const PHONE = { width: 390, height: 844, deviceScaleFactor: 2, mobile: true };
 const DESKTOP = { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false };
 const procs = [];
@@ -148,12 +149,44 @@ async function pressKey(s, key, code, vk) {
   await send("Input.dispatchKeyEvent", { type: "keyUp", key, code, windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk }, s);
 }
 
+// a fake map display API (Phase MAP-1C): the answer follows mapApi.mode; every feature is built from the asked box
+const mapApi = { mode: "available", seen: [], delays: [] };
+const MAP_ERRORS = { limit_exceeded: 422, busy: 503, read_failed: 500 };
+function mapAnswer(url) {
+  const q = new URL(url, "http://x").searchParams, id = q.get("dataset"), zoom = Number(q.get("zoom")), bbox = q.get("bbox").split(",").map(Number);
+  const [w, s, e, n] = bbox, at = (x, y) => [w + (e - w) * x, s + (n - s) * y];
+  const f = (ref, display, rank, geometry) => ({ type: "Feature", id: ref, geometry, properties: { feature_id: ref, dataset_id: id, source_id: id,
+    geometry_state: display === "area" ? "valid" : "invalid_geometry", display, source_attributes: { A31a_202: "<b>川</b>", A31a_205: rank } } });
+  const box = (a, b, c, d) => ({ type: "Polygon", coordinates: [[at(a, b), at(c, b), at(c, d), at(a, d), at(a, b)]] });
+  const all = [f("a", "area", 3, box(0.2, 0.2, 0.6, 0.6)), f("b", "area", 1, box(0.4, 0.4, 0.8, 0.8)), f("c", "area", 9, box(0.1, 0.1, 0.15, 0.15)),
+    f("d", "outline", 2, { type: "LineString", coordinates: [at(0.3, 0.1), at(0.7, 0.1), at(0.7, 0.3)] }), f("e", "hidden", 2, null)];
+  const m = mapApi.mode, areas = m === "available" || m === "partial";
+  const features = m === "not_prepared" ? null : m === "empty" ? [] : areas ? all : all.slice(3);
+  const beyond = m === "partial" ? "partial" : m === "not_prepared" ? "outside" : "inside";
+  return { ...(features ? { type: "FeatureCollection" } : {}), schema_version: "map-features-v0.1", status: m === "partial" ? "available" : m,
+    dataset: { dataset_id: id, attribution: { text: "試験の出典" }, classification: { attribute: "A31a_205", scheme_id: "ksj-a31a-water-depth-rank",
+      classes: [["1", "0～0.5m未満"], ["2", "0.5～3.0m未満"], ["3", "3.0～5.0m未満"]].map(([code, label]) => ({ code, label })) } },
+    view: { bbox, zoom }, coverage: { view: beyond, service_prefectures: ["13"] }, notice: "表示用の区域", data_use_notice: "利用条件は確認中",
+    ...(features ? { counts: { features: features.length, areas: areas ? 3 : 0, pending: features.length ? 2 : 0, pending_without_outline: features.length ? 1 : 0 } } : {}), features };
+}
+const mapServer = createServer((req, res) => {
+  mapApi.seen.push(req.url);
+  const m = mapApi.mode, bad = MAP_ERRORS[m];
+  const body = m === "broken" ? "{" : JSON.stringify(bad ? { schema_version: "map-features-v0.1", error: { code: m } } : mapAnswer(req.url));
+  setTimeout(() => { res.writeHead(bad || 200, { "Content-Type": bad ? "application/json" : "application/geo+json" }); res.end(body); }, mapApi.delays.shift() || 0);
+});
+
 async function main() {
   start(PY, ["-m", "hererisk.location.server", "--port", String(P.sample), "--sample-data"]);
   start(PY, ["tests/ui/fake_location_api.py", "--port", String(P.fake)]);
   start(PY, ["-m", "hererisk.ui.server", "--port", String(P.ui1), "--location-api", `http://127.0.0.1:${P.sample}`]);
   start(PY, ["-m", "hererisk.ui.server", "--port", String(P.ui2), "--location-api", `http://127.0.0.1:${P.fake}`]);
   start(PY, ["-m", "hererisk.ui.server", "--port", String(P.ui3), "--location-api", `http://127.0.0.1:${P.dead}`]);
+  if (part("zones")) {
+    await new Promise((r) => mapServer.listen(P.map, "127.0.0.1", r));
+    for (const [ui, api] of [[P.ui5, P.fake], [P.ui6, P.sample]]) start(PY, ["-m", "hererisk.ui.server", "--port", String(ui), "--location-api", `http://127.0.0.1:${api}`, "--map-api", `http://127.0.0.1:${P.map}`]);
+    for (const p of [P.ui5, P.ui6]) await waitHttp(p);
+  }
   if (REAL) start(PY, ["-m", "hererisk.ui.server", "--port", String(P.ui4), "--location-api", REAL]);
   for (const p of [P.ui1, P.ui2, P.ui3, ...(REAL ? [P.ui4] : [])]) await waitHttp(p);
   await waitHttp(P.sample).catch(() => {});
@@ -925,6 +958,149 @@ async function main() {
     await click("around-toggle");
     await shot(s, `75-ui3c-failures-${w}.png`, w);
     A("around: no horizontal scroll, no CSP violation (real data)", (await noHScroll(s)) && (await js("window.__csp.length")) === 0);
+  }
+
+  // the official zones on the surroundings map (Phase MAP-1C), from the fake map display API
+  if (part("zones")) for (const [metrics, w] of [[PHONE, 390], [DESKTOP, 1280]]) {
+    const A = (name, ok, detail) => check(`[${w}] zones: ${name}`, ok, detail);
+    const js = (e) => evaluate(s, e), click = (id) => js(`document.getElementById('${id}').click()`);
+    const shown = (id) => js(`document.getElementById('${id}').getClientRects().length>0`);
+    const st = () => js("(()=>{const x=window.HereRiskMap.around.state();return {...x,center:x.center&&[x.center.lat,x.center.lng]}})()");
+    const idle = async () => { await sleep(700); for (let i = 0; i < 200; i++) { const x = await st(); if (x.loaded && x.zones.every((z) => !z.loading && z.kind)) return x; await sleep(25); } return st(); };
+    const rows = () => js("[...document.querySelectorAll('.u3-zn')].map(e=>e.dataset.kind+'|'+e.innerText).join('\\n')");
+    const paths = () => js("['zones','pending'].map(p=>document.querySelectorAll('.leaflet-u3-flood-'+p+'-pane path').length).join()");
+    const calls = () => js("performance.getEntriesByType('resource').filter(e=>e.name.includes('/api/v1/location')).length");
+    // n times 240 px to the east (Shift + arrow), each as soon as the last has come to rest; -> the rows right then
+    const right = (n = 1) => js(`(async()=>{const c=()=>window.HereRiskMap.around.state().center.lng,frame=()=>new Promise(r=>requestAnimationFrame(r));
+      document.getElementById('around-map').focus({preventScroll:true});
+      for(let i=0;i<${n};i++){const from=c();document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowRight',code:'ArrowRight',keyCode:39,shiftKey:true,bubbles:true}));
+        let last=from;for(let k=0;k<600;k++){await frame();const now=c();if(now!==from&&now===last)break;last=now}}
+      return [...document.querySelectorAll('.u3-zn')].map(e=>e.dataset.kind+'|'+e.innerText).join(' ')})()`);
+    tiles.mode = "ok"; mapApi.mode = "available"; mapApi.seen = []; mapApi.delays = [];
+    s = await newPage(metrics);
+    await open(s, P.ui5);
+    await ask(s, "8", "139.767125");
+    await sleep(400);
+    A("nothing asked while folded", mapApi.seen.length === 0 && !(await js("!!window.L")));
+    await click("around-toggle");
+    let x = await idle();
+    const q = mapApi.seen.map((u) => new URL(u, "http://x").searchParams);
+    A("opening asks each data set once, the view and a margin", q.length === 2 && q.map((p) => p.get("dataset")).sort().join() === "local-a31a-2025-13,local-a31a-2025-83" && q.every((p) => p.get("zoom") === "16") &&
+      ((b) => b[0] < 139.767125 && b[2] > 139.767125 && b[1] < 8 && b[3] > 8)(q[0].get("bbox").split(",").map(Number)), mapApi.seen.join(" "));
+    A("areas filled by class, pending as lines only", (await paths()) === "6,2" && (await js("[...document.querySelectorAll('.leaflet-u3-flood-zones-pane path')].map(p=>p.getAttribute('fill')).join()")) ===
+      "#D3EBF7,#55A3D6,#B9BBBE,#D3EBF7,#55A3D6,#B9BBBE" && (await js("[...document.querySelectorAll('.leaflet-u3-flood-pending-pane path')].every(p=>p.getAttribute('fill')==='none')")), await paths());
+    let t = await rows();
+    A("told per source: areas, pending drawn, pending that cannot be drawn", (t.match(/区域を3件表示しています/g) || []).length === 2 && t.includes("判定保留1件は") && t.includes("地図に表示できない判定保留が1件") && t.includes("東京都管理河川") && t.includes("国土交通省 関東地方整備局管理河川"), t);
+    A("no synthetic zone or badge; only the flood layer; the source and the notices", x.layers.length === 0 && !(await shown("around-badge")) && (await js("[...document.querySelectorAll('.u3-ly')].filter(b=>b.getClientRects().length).map(b=>b.dataset.hazard).join()")) === "flood" &&
+      (await js("document.getElementById('around-cite').innerText")).includes("試験の出典") && (await js("document.getElementById('around-none').innerText")) === "津波・高潮・土砂災害の区域の表示は準備中です。");
+    await click("around-legend-btn");
+    const legend = await js("document.getElementById('around-legend').innerText");
+    A("the legend: the source's classes, lines, pending; not the synthetic text", ["浸水深 0.5～3.0m未満", "破線", "判定保留", "出典ごとに表示を切り替えて", "深さや正確さの順ではありません"].every((v) => legend.includes(v)) && !legend.includes("合成"), legend);
+    await js("document.getElementById('around').scrollIntoView({block:'center',behavior:'instant'})");
+    await shot(s, `80-map1c-available-${w}.png`, w);
+    await click("around-legend-btn");
+
+    const n0 = await calls(), place = await js("document.getElementById('place').innerText");
+    let n = mapApi.seen.length;
+    A("as soon as the view has left the fetched box, the zones are told to be old", (await right(3)).includes("まだ前の表示範囲"));
+    x = await idle();
+    A("quick moves: one request per source after the last; the Location API is not asked, the result stays", mapApi.seen.length === n + 2 && (await calls()) === n0 && (await js("document.getElementById('place').innerText")) === place, `${mapApi.seen.length - n}`);
+
+    n = mapApi.seen.length; const before = await st();
+    await click("around-full"); await idle(); const nf = mapApi.seen.length;
+    await click("around-close"); await idle(); await click("around-full"); await idle(); await click("around-close"); await idle();
+    await click("around-toggle"); await sleep(100); await click("around-toggle"); await idle();
+    A("full screen asks for the larger view once; back, again and folding reuse it", nf <= n + 2 && mapApi.seen.length === nf && (await st()).zoom === before.zoom && (await paths()) === "6,2", `${nf - n} ${mapApi.seen.length - nf}`);
+
+    // each source on its own (the two data sets lie on the same places here)
+    const T = "local-a31a-2025-13", K = "local-a31a-2025-83";
+    const flip = (id) => js(`document.querySelector('.u3-zn[data-dataset="${id}"] input').click()`);
+    const layer = () => js("document.querySelector('.u3-ly[data-hazard=flood]').click()");
+    const drawn = () => js(`['${T}','${K}'].map(d=>document.querySelectorAll('.leaflet-u3-src-'+d+'-pane path').length).join()+'/'+document.querySelectorAll('.leaflet-u3-flood-pending-pane path').length`);
+    const boxes = () => js("[...document.querySelectorAll('.u3-zn input')].map(b=>b.checked).join()");
+    const told = (id) => js(`document.querySelector('.u3-zn[data-dataset="${id}"]').innerText`);
+    const result = () => js("['place','relation','hazards'].map(i=>document.getElementById(i).innerText).join()");
+    const r0 = await result(), c0 = await calls(); n = mapApi.seen.length;
+    A("sources: both on at first, the pending lines too", (await boxes()) === "true,true" && (await drawn()) === "3,3/2");
+    A("sources: the order of drawing: source after source, each by its own classes", (await js("[...document.querySelector('.leaflet-u3-flood-zones-pane').children].map(p=>p.className.match(/2025-\\d+/)[0]+':'+[...p.querySelectorAll('path')].map(x=>x.getAttribute('fill')).join()).join(' ')")) ===
+      "2025-13:#D3EBF7,#55A3D6,#B9BBBE 2025-83:#D3EBF7,#55A3D6,#B9BBBE");
+    await flip(K);
+    A("sources: only Tokyo: the other's areas and pending line are gone, told as off", (await drawn()) === "3,0/1" && (await told(K)).includes("表示をOFFにしています") && (await told(T)).includes("区域を3件表示しています"));
+    await click("around-full"); await idle(); const inFull = [await boxes(), await drawn(), await js("document.querySelectorAll('.u3-zn input')[1].getClientRects().length>0")].join();
+    await shot(s, `82-map1c-tokyo-only-full-${w}.png`, w);
+    await click("around-close"); await idle(); await click("around-toggle"); await sleep(100); await click("around-toggle"); await idle();
+    A("sources: kept in full screen, when folded and shown again", inFull === "true,false,3,0/1,true" && (await boxes()) === "true,false" && (await drawn()) === "3,0/1", inFull);
+    const m0 = mapApi.seen.length; await right(3); await idle(); await js("document.querySelector('#around .leaflet-control-zoom-in').click()"); await idle();
+    A("sources: kept after a move and a zoom; the hidden one is not asked", (await boxes()) === "true,false" && (await drawn()) === "3,0/1" && mapApi.seen.length === m0 + 2 && mapApi.seen.slice(m0).every((u) => u.includes(T)), `${mapApi.seen.length - m0}`);
+    await layer(); const offAll = await drawn(); await layer(); await idle();
+    A("sources: the layer off hides all, on again brings back each as it was", offAll === "0,0/0" && (await boxes()) === "true,false" && (await drawn()) === "3,0/1", offAll);
+    await flip(T);
+    A("sources: both off: nothing drawn, told that it is the display that is off", (await drawn()) === "0,0/0" && (await js("document.getElementById('around-off').innerText")).includes("洪水区域の表示をすべてOFFにしています") && !(await js("document.getElementById('around-zones').innerText")).includes("該当する区域はありません"));
+    await shot(s, `83-map1c-both-off-${w}.png`, w);
+    await flip(K); await idle();
+    A("sources: only the national rivers", (await drawn()) === "0,3/1" && (await boxes()) === "false,true" && !(await shown("around-off")));
+    await flip(T); await idle(); const m1 = mapApi.seen.length;
+    for (const id of [T, K, T, K]) { await flip(id); await sleep(20); }
+    await sleep(500);
+    A("sources: switching on and off in one view asks nothing again", mapApi.seen.length === m1 && (await drawn()) === "3,3/2");
+    A("sources: the result of the point and the Location API are not touched", (await result()) === r0 && (await calls()) === c0);
+    await js("document.querySelector('.u3-zn input').focus()"); await pressKey(s, " ", "Space", 32);
+    A("sources: by the keyboard, the focus stays", (await boxes()) === "false,true" && (await js("document.activeElement===document.querySelector('.u3-zn input')")));
+    await flip(T);
+    await js("document.querySelector('#around .leaflet-control-zoom-out').click()"); await idle();
+    mapApi.delays = [700, 0]; await right(3); await idle();       // one source answers late: the order of drawing stays
+    A("sources: the order of drawing does not depend on who answers first", (await js("[...document.querySelector('.leaflet-u3-flood-zones-pane').children].map(p=>p.className.match(/2025-\\d+/)[0]+p.querySelectorAll('path').length).join()")) === "2025-133,2025-833");
+
+    // an old answer arriving late: the first request is slow and says something else
+    mapApi.delays = [2500, 2500]; mapApi.mode = "empty"; n = mapApi.seen.length;
+    await right(2); for (let i = 0; i < 60 && mapApi.seen.length < n + 2; i++) await sleep(50);
+    mapApi.mode = "available";
+    await right(2); x = await idle(); await sleep(2600);
+    A("a late answer to an older view is not used", mapApi.seen.length === n + 4 && (await st()).zones.every((z) => z.kind === "available") && (await paths()) === "6,2", JSON.stringify([(mapApi.seen.length - n), (await st()).zones.map((z) => z.kind)]));
+    // folded while asking
+    mapApi.delays = [800, 800]; n = mapApi.seen.length;
+    await right(2); for (let i = 0; i < 60 && mapApi.seen.length < n + 2; i++) await sleep(50);
+    await click("around-toggle"); await sleep(1000);
+    A("folding gives up the request under way and asks nothing", mapApi.seen.length === n + 2 && (await st()).zones.every((z) => !z.loading));
+    await click("around-toggle"); await idle();
+    A("shown again: asked for the present view", mapApi.seen.length === n + 4 && (await paths()) === "6,2", `${mapApi.seen.length - n}`);
+
+    for (const [mode, kind, words, retry, left] of [
+      ["empty", "empty", "この範囲に該当する区域はありません。安全を意味するものではありません。", false, "0,0"],
+      ["unknown", "unknown", "区域がないとは言えません", false, "0,2"],
+      ["not_prepared", "not_prepared", "未整備です（対象地域は東京都）", false, "0,0"],
+      ["partial", "available", "対象地域（東京都）の外が含まれます", false, "6,2"],
+      ["limit_exceeded", "too_wide", "表示範囲が広すぎます。地図を拡大してください。", false, "0,0"],
+      ["busy", "busy", "混み合っているため", true, "0,0"],
+      ["broken", "failed", "区域を取得できませんでした", true, "0,0"],
+      ["read_failed", "failed", "区域を取得できませんでした", true, "0,0"]]) {
+      mapApi.mode = mode;
+      await right();
+      x = await idle(); t = await rows();
+      A(`${mode}: told, and only what belongs to it is drawn`, x.zones.every((z) => z.kind === kind) && t.includes(words) && (await paths()) === left && (await js("[...document.querySelectorAll('.u3-zn button')].filter(b=>b.getClientRects().length).length")) === (retry ? 2 : 0), `${await paths()} ${t}`);
+      if (["not_prepared", "limit_exceeded", "read_failed", "unknown"].includes(mode)) await shot(s, `81-map1c-${mode}-${w}.png`, w);
+    }
+    mapApi.mode = "available"; await js("document.querySelector('.u3-zn button').click()"); await idle();
+    A("再試行 asks again and shows the zones", (await paths()) === "6,2");
+
+    n = mapApi.seen.length;
+    await js("document.querySelector('.u3-ly[data-hazard=flood]').click()"); await right(); await right(); await sleep(600);
+    A("the layer off: nothing drawn or asked, told as off", (await paths()) === "0,0" && !(await shown("around-zones")) && (await js("document.getElementById('around-off').innerText")).includes("区域がないという意味でも、安全という意味でもありません") && mapApi.seen.length === n);
+    await js("document.querySelector('.u3-ly[data-hazard=flood]').click()"); await idle();
+    A("the layer on: asked for the present view", mapApi.seen.length === n + 2 && (await paths()) === "6,2");
+    await js("document.querySelector('#around .leaflet-control-zoom-out').click()"); await sleep(500); await js("document.querySelector('#around .leaflet-control-zoom-out').click()"); await idle();
+    n = mapApi.seen.length;
+    await js("document.querySelector('#around .leaflet-control-zoom-out').click()"); x = await idle();
+    A("zoom 13: not asked, told to zoom in, no old zone", x.zoom === 13 && mapApi.seen.length === n && (await rows()).includes("地図を拡大してください") && (await paths()) === "0,0");
+    A("no horizontal scroll, no CSP violation", (await noHScroll(s)) && (await js("window.__csp.length")) === 0);
+
+    // a sample answer: the synthetic zones only, even where a map display API is connected
+    n = mapApi.seen.length;
+    s = await newPage(metrics);
+    await open(s, P.ui6); await ask(s, "35.681236", "139.767125"); await click("around-toggle");
+    for (let i = 0; i < 100 && (await st()).layers.length < 4; i++) await sleep(50);
+    await sleep(500);
+    A("a sample answer: the synthetic zones, nothing asked", (await st()).layers.length === 4 && (await shown("around-badge")) && (await paths()) === "0,0" && mapApi.seen.length === n && !(await shown("around-zones")) && !(await shown("around-off")) && !(await shown("around-cite")));
   }
 
   if (part("screen")) {
